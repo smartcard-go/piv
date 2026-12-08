@@ -30,7 +30,7 @@ var examples = map[string]string{
 	"pin forget":            "piv pin forget",
 	"puk change":            "piv puk change",
 	"bio show":              "piv bio show face\npiv --json bio show fingerprints",
-	"bio export":            "piv bio export face --out face.jp2",
+	"bio export":            "piv bio export face --out face.jp2\npiv bio export face --png --out face.png",
 	"bio verify":            "piv bio verify --roots ca.pem",
 	"occ status":            "piv occ status\npiv --secure occ status",
 	"occ verify":            "piv occ verify minutiae.bin\npiv --secure occ verify --finger secondary minutiae.bin",

@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg" // a facial image in JPEG, for --png
+	"image/png"
 	"io"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/smartcard-go/iso7816"
+	_ "github.com/smartcard-go/jpeg2000" // a facial or iris image in JPEG 2000, for --png
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -94,12 +99,14 @@ func bioCommand() *cli.Command {
 				Usage:     "write a facial or iris image, as the card holds it (JPEG or JPEG 2000), or the fingerprint minutiae record",
 				ArgsUsage: "fingerprints|face|iris",
 				Description: "--index picks among the images of a record that holds more than one; the image is " +
-					"binary, so it goes to --out or a redirect." + pinNote,
+					"binary, so it goes to --out or a redirect. --png writes the image decoded, as PNG, JPEG 2000 " +
+					"included, for a viewer that reads no JPEG 2000." + pinNote,
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "modality"}},
 				ShellComplete: completeArgs(modalityNames),
 				Flags: []cli.Flag{
 					outFlag,
 					&cli.IntFlag{Name: "index", Usage: "the image's `INDEX`, from 0"},
+					&cli.BoolFlag{Name: "png", Usage: "decode the image and write it as PNG"},
 				},
 				Action: bioExport,
 			},
@@ -177,7 +184,28 @@ func bioExport(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	if cmd.Bool("png") {
+		if m.name == "fingerprints" {
+			return usage("--png: the fingerprints are a minutiae record, not an image")
+		}
+		if data, err = asPNG(data); err != nil {
+			return err
+		}
+	}
 	return outputBinary(cmd, data)
+}
+
+// asPNG is an image, JPEG or JPEG 2000 as the card holds it, as PNG.
+func asPNG(data []byte) ([]byte, error) {
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("the image: %w", err)
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, fmt.Errorf("the image, %s, as PNG: %w", format, err)
+	}
+	return out.Bytes(), nil
 }
 
 // exportOf is what export writes of r: the image at index, or the minutiae
