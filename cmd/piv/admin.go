@@ -368,10 +368,20 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	var value []byte
+	var prompt pinPrompt
 	if err := onCard(ctx, cmd, func(c *piv.Card) error {
 		var err error
 		value, err = c.Object(ctx, object)
-		return err
+		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+			// The PIN guards it: ask, verify, and read it again, as show does.
+			if err = verifyPrimary(ctx, c, &prompt); err == nil {
+				value, err = c.Object(ctx, object)
+			}
+		}
+		if err != nil {
+			return prompt.explain(err)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}

@@ -165,6 +165,11 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 	if err != nil || !says(out, "name A. Person") {
 		t.Errorf("show = %q, %v", out, err)
 	}
+	// get verifies the PIN as show does.
+	out, err = execute(t, "object", "get", "--reader", "Reader 0", "printed-information")
+	if err != nil || !strings.Contains(out, "A. Person") {
+		t.Errorf("get = %q, %v", out, err)
+	}
 	bad := file(t, "bad.json", []byte(`{"Code": "1234"}`))
 	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--from-json", bad, "pairing-code"); err == nil {
 		t.Error("a pairing code of four digits was written")
