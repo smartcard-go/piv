@@ -73,7 +73,8 @@ func exitCode(err error) int {
 		return exitNoCard
 	case errors.Is(err, iso7816.ErrFileNotFound), errors.Is(err, piv.ErrEmpty):
 		return exitEmpty
-	case errors.Is(err, piv.ErrSignature), errors.Is(err, cms.ErrVerification), errors.Is(err, piv.ErrAdministratorNotAuthenticated):
+	case errors.Is(err, piv.ErrSignature), errors.Is(err, cms.ErrVerification), errors.Is(err, piv.ErrAdministratorNotAuthenticated),
+		errors.Is(err, errRevoked), errors.Is(err, piv.ErrSecureMessaging):
 		return exitNotVerified
 	}
 	return exitFailure

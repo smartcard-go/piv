@@ -333,6 +333,10 @@ is what its length says, AES-192 then 3DES for 24 bytes, unless
 PIN where the card has both; otherwise it is the one the Discovery Object puts
 first.
 
+**Revocation.** `card authenticate` and `card verify` check the path they
+validate for revoked certificates with `--crl FILE`, a CRL for each CA, or
+`--fetch-crls`, from the distribution points the certificates name.
+
 **Secure messaging.** `--secure` sends every command under secure messaging,
 the card's CVC checked against the signer it holds; `piv card authenticate
 --sm --roots` checks that signer too. `--pair` opens the virtual contact

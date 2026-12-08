@@ -288,23 +288,23 @@ func cardCommand() *cli.Command {
 			Description: "The slot's certificate is validated against --roots, then the card signs a random " +
 				"challenge that is checked with the certificate's public key. With --sm, the card establishes secure " +
 				"messaging keys with its secure messaging key, whose CVC is checked against the Secure Messaging " +
-				"Certificate Signer, which is validated against --roots. Revocation is not checked.",
-			Flags: []cli.Flag{
+				"Certificate Signer, which is validated against --roots. --crl or --fetch-crls checks the path for revoked certificates.",
+			Flags: append([]cli.Flag{
 				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
 				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
 				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
 				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
-			},
+			}, revocationFlags...),
 			Action: cardAuthenticate,
 		}, {
 			Name:  "verify",
 			Usage: "check the issuer's signatures: the CHUID's, and the Security Object's over the objects it hashes",
 			Description: "The CHUID's content signing certificate is validated against --roots. The Security " +
 				"Object hashes objects the PIN guards, so the PIN is asked for, or read from PIV_PIN.",
-			Flags: []cli.Flag{
+			Flags: append([]cli.Flag{
 				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
 				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
-			},
+			}, revocationFlags...),
 			Action: cardVerify,
 		}},
 	}
@@ -322,12 +322,14 @@ func cardVerify(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 	var prompt pinPrompt
-	return onCard(ctx, cmd, func(c *piv.Card) error {
+	var chains [][]*x509.Certificate
+	err = onCard(ctx, cmd, func(c *piv.Card) error {
 		chuid, err := c.CHUID(ctx)
 		if err != nil {
 			return fmt.Errorf("the CHUID: %w", err)
 		}
-		signer, _, err := chuid.VerifySignature(verify)
+		signer, cs, err := chuid.VerifySignature(verify)
+		chains = cs
 		if err != nil {
 			return err
 		}
@@ -351,6 +353,10 @@ func cardVerify(ctx context.Context, cmd *cli.Command) error {
 		_, err = fmt.Fprintf(w, "Security Object  signed by the same key; hashes match: %s\n", strings.Join(names, ", "))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	return checkRevocation(ctx, cmd, chains)
 }
 
 // objectName is the name the command gives the object tagged t, or its tag.
@@ -390,15 +396,19 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	var prompt pinPrompt
+	var chains [][]*x509.Certificate
 	cert, err := withCard(ctx, cmd, r, func(c *piv.Card) (*x509.Certificate, error) {
-		cert, _, err := c.Authenticate(ctx, slot, verify, prompt.option())
+		cert, cs, err := c.Authenticate(ctx, slot, verify, prompt.option())
+		chains = cs
 		return cert, err
 	})
 	if err != nil {
 		return prompt.explain(err)
 	}
-	_, err = fmt.Fprintf(cmd.Root().Writer, "%s: the card holds the key of %s, issued by %s\n", mechanism, cert.Subject, cert.Issuer)
-	return err
+	if _, err = fmt.Fprintf(cmd.Root().Writer, "%s: the card holds the key of %s, issued by %s\n", mechanism, cert.Subject, cert.Issuer); err != nil {
+		return err
+	}
+	return checkRevocation(ctx, cmd, chains)
 }
 
 // certPool reads the PEM certificates in path.
