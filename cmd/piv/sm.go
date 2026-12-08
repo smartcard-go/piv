@@ -278,21 +278,14 @@ func occVerify(ctx context.Context, cmd *cli.Command) error {
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		if err := c.VerifyFinger(ctx, ref, minutiae); err != nil {
-			if n, failed := retriesOf(err); failed {
-				return explained{msg: fmt.Sprintf("the finger does not match: %d tries left", n), err: err}
+			if r, _ := piv.RefusalOf(err); errors.Is(err, iso7816.ErrVerificationFailed) {
+				return explained{msg: fmt.Sprintf("the finger does not match: %d tries left", r.Retries), err: err}
 			}
 			return err
 		}
 		_, err := fmt.Fprintf(cmd.Root().Writer, "%v: verified\n", ref)
 		return err
 	})
-}
-
-func retriesOf(err error) (int, bool) {
-	if s, ok := errors.AsType[iso7816.Status](err); ok {
-		return s.RetriesLeft()
-	}
-	return 0, false
 }
 
 // issueCVCCommand makes the card's secure messaging CVC.

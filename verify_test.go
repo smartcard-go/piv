@@ -58,6 +58,9 @@ func TestAWrongPINCostsATryAndSaysHowManyRemain(t *testing.T) {
 	if n, failed := s.RetriesLeft(); !ok || !failed || n != 2 || !errors.Is(err, iso7816.ErrVerificationFailed) {
 		t.Fatalf("Verify = %v, want a failed verification with 2 tries left", err)
 	}
+	if r, ok := piv.RefusalOf(err); !ok || r.Retries != 2 || r.Blocked {
+		t.Errorf("RefusalOf = %+v, %v", r, ok)
+	}
 	st, err := c.VerificationStatus(t.Context(), piv.ApplicationPIN)
 	if err != nil || st.Verified || st.Retries != 2 || st.Blocked {
 		t.Errorf("VerificationStatus = %+v, %v", st, err)
@@ -71,9 +74,19 @@ func TestABlockedPIN(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetPIN("123456", 1)
 	c := selected(t, card)
-	_ = c.Verify(t.Context(), piv.ApplicationPIN, []byte("000000"))
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrAuthenticationBlocked) {
+	err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("000000"))
+	if r, ok := piv.RefusalOf(err); !ok || !r.Blocked || r.Retries != 0 {
+		t.Errorf("RefusalOf the last try = %+v, %v", r, ok)
+	}
+	err = c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456"))
+	if !errors.Is(err, iso7816.ErrAuthenticationBlocked) {
 		t.Errorf("Verify of a blocked PIN = %v, want ErrAuthenticationBlocked", err)
+	}
+	if r, ok := piv.RefusalOf(err); !ok || !r.Blocked {
+		t.Errorf("RefusalOf a blocked PIN = %+v, %v", r, ok)
+	}
+	if _, ok := piv.RefusalOf(iso7816.ErrFileNotFound); ok {
+		t.Error("RefusalOf an error that is no refusal is ok")
 	}
 	st, err := c.VerificationStatus(t.Context(), piv.ApplicationPIN)
 	if err != nil || !st.Blocked || st.Retries != 0 {

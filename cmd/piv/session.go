@@ -65,7 +65,7 @@ func exitCode(err error) int {
 		return exitInterrupted
 	case errors.Is(err, errUsage):
 		return exitUsage
-	case errors.Is(err, iso7816.ErrAuthenticationBlocked), lastTry(err):
+	case blocked(err):
 		return exitBlocked
 	case errors.Is(err, iso7816.ErrVerificationFailed), errors.Is(err, errWrongSecret):
 		return exitWrongSecret
@@ -80,11 +80,11 @@ func exitCode(err error) int {
 	return exitFailure
 }
 
-// lastTry reports whether err is a wrong PIN or PUK that used the last try.
-func lastTry(err error) bool {
-	s, ok := errors.AsType[iso7816.Status](err)
-	n, failed := s.RetriesLeft()
-	return ok && failed && n == 0
+// blocked reports whether err is a blocked PIN or PUK, or a wrong one that
+// used the last try.
+func blocked(err error) bool {
+	r, _ := piv.RefusalOf(err)
+	return r.Blocked
 }
 
 // withCard connects to the card in r and runs fn on its PIV application, in

@@ -64,15 +64,26 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 	if err == nil {
 		return VerificationStatus{Verified: true, Retries: -1}, nil
 	}
-	if errors.Is(err, iso7816.ErrAuthenticationBlocked) {
-		return VerificationStatus{Blocked: true}, nil
-	}
-	if s, ok := errors.AsType[iso7816.Status](err); ok {
-		if n, failed := s.RetriesLeft(); failed {
-			return VerificationStatus{Retries: n, Blocked: n == 0}, nil
-		}
+	if s, ok := RefusalOf(err); ok {
+		return s, nil
 	}
 	return VerificationStatus{}, fmt.Errorf("piv: status of %v: %w", ref, err)
+}
+
+// RefusalOf is what err says of a reference the card refused, from
+// [Card.Verify], [Card.VerifyFinger], or an operation given a PIN with
+// [WithPIN]: the tries left where the value was wrong, or that the reference
+// is blocked. ok is false where err is not such a refusal.
+func RefusalOf(err error) (s VerificationStatus, ok bool) {
+	if errors.Is(err, iso7816.ErrAuthenticationBlocked) {
+		return VerificationStatus{Blocked: true}, true
+	}
+	status, isStatus := errors.AsType[iso7816.Status](err)
+	n, failed := status.RetriesLeft()
+	if !isStatus || !failed {
+		return VerificationStatus{}, false
+	}
+	return VerificationStatus{Retries: n, Blocked: n == 0}, true
 }
 
 // ResetSecurityStatus sets ref's security status to false, with VERIFY and P1

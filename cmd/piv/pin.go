@@ -68,16 +68,15 @@ func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Referenc
 // explainPIN says what a failed PIN means, in words, keeping the cause.
 func explainPIN(ref piv.Reference, err error) error {
 	say := func(format string, args ...any) error { return explained{msg: fmt.Sprintf(format, args...), err: err} }
-	switch s, _ := errors.AsType[iso7816.Status](err); {
+	switch r, _ := piv.RefusalOf(err); {
 	case errors.Is(err, iso7816.ErrVerificationFailed):
-		n, _ := s.RetriesLeft()
-		if n == 0 && ref == piv.ApplicationPIN {
+		if r.Blocked && ref == piv.ApplicationPIN {
 			return say("wrong %v, which is now blocked: set a new one with piv pin unblock", ref)
 		}
-		if n == 0 {
+		if r.Blocked {
 			return say("wrong %v, which is now blocked", ref)
 		}
-		return say("wrong %v: %d tries left", ref, n)
+		return say("wrong %v: %d tries left", ref, r.Retries)
 	case errors.Is(err, iso7816.ErrAuthenticationBlocked) && ref == piv.ApplicationPIN:
 		return say("the %v is blocked: set a new one with piv pin unblock", ref)
 	case errors.Is(err, iso7816.ErrAuthenticationBlocked):
