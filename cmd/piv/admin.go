@@ -251,13 +251,22 @@ func objectCommand() *cli.Command {
 		"A value is the object's, without the 53 (or 7E, 7F61) it is wrapped in."
 	return &cli.Command{
 		Name:        "object",
-		Usage:       "the card's data objects: list, get and put",
+		Usage:       "the card's data objects: list, show, get and put",
 		Description: desc,
 		Commands: []*cli.Command{
 			{
 				Name:   "list",
 				Usage:  "list the objects the card holds, and their sizes",
 				Action: objectList,
+			},
+			{
+				Name:      "show",
+				Usage:     "show OBJECT decoded, as JSON",
+				ArgsUsage: "OBJECT",
+				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
+					"it, or reads PIV_PIN.",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "object"}},
+				Action:    objectShow,
 			},
 			{
 				Name:      "get",
@@ -273,8 +282,10 @@ func objectCommand() *cli.Command {
 				ArgsUsage:   "OBJECT [FILE]",
 				Description: desc + " The card's management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
 				Arguments:   []cli.Argument{&cli.StringArg{Name: "object"}, &cli.StringArg{Name: "file"}},
-				Flags:       administrationFlags,
-				Action:      objectPut,
+				Flags: append([]cli.Flag{
+					&cli.StringFlag{Name: "json", Usage: "write the object as `FILE`'s JSON has it, as show writes it"},
+				}, administrationFlags...),
+				Action: objectPut,
 			},
 		},
 	}
@@ -331,6 +342,9 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 }
 
 func objectPut(ctx context.Context, cmd *cli.Command) error {
+	if cmd.String("json") != "" {
+		return objectPutJSON(ctx, cmd)
+	}
 	object, err := objectArg(cmd)
 	if err != nil {
 		return err

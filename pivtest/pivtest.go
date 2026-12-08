@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"uuid"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -267,28 +266,18 @@ func (c *Card) setCertificate(s piv.Slot, der []byte, info byte) {
 	c.SetObject(object, marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request}))
 }
 
-// SetCHUID gives the card a CHUID with ch's data elements, laid out as SP
-// 800-73-4 has them: the FASC-N, 30; the GUID, 34; the expiration date, 35;
-// the Cardholder UUID, 36, where ch has one; then an empty issuer signature,
-// 3E, since this card cannot sign, and the error detection code, FE. A ch
-// without a FASC-N gets 25 bytes of zeros, since the element is mandatory.
-// Signed is not used.
-func (c *Card) SetCHUID(ch piv.CHUID) {
-	fascn := ch.FASCN
-	if len(fascn) == 0 {
-		fascn = make([]byte, 25)
+// SetCHUID gives the card ch as its CHUID, laid out as SP 800-73-5 part 1
+// table 10 has it: Set(ch).
+func (c *Card) SetCHUID(ch piv.CHUID) { c.Set(ch) }
+
+// Set gives the card v, any of package piv's data objects, as its
+// MarshalBinary has it. It panics where v cannot be written.
+func (c *Card) Set(v piv.DataObject) {
+	value, err := v.MarshalBinary()
+	if err != nil {
+		panic(fmt.Sprintf("pivtest: %v", err))
 	}
-	w := wire.CHUID{
-		FASCN:          fascn,
-		GUID:           ch.CardUUID,
-		Expiry:         ch.Expiry.Format(wire.ExpiryLayout),
-		Signature:      wire.Request, // this card cannot sign
-		ErrorDetection: wire.Request,
-	}
-	if ch.CardholderUUID != (uuid.UUID{}) {
-		w.CardholderUUID = ch.CardholderUUID[:]
-	}
-	c.SetObject(piv.ObjectCHUID, marshal(w))
+	c.SetObject(v.Tag(), value)
 }
 
 // marshal is v's encoding, which a struct of package wire always has.

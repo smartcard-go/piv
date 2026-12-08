@@ -66,11 +66,16 @@ func parseCertificate(value []byte) (*x509.Certificate, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	der := w.Certificate
+	return certificateOf(w.Certificate, w.CertInfo)
+}
+
+// certificateOf is the certificate in der, inflated where its CertInfo says it
+// is compressed, SP 800-73-5 part 1 Appendix A.
+func certificateOf(der []byte, info byte) (*x509.Certificate, error) {
 	if len(der) == 0 {
 		return nil, ErrEmpty
 	}
-	if w.CertInfo&wire.CertInfoCompressed != 0 {
+	if info&wire.CertInfoCompressed != 0 {
 		var err error
 		if der, err = gunzip(der); err != nil {
 			return nil, fmt.Errorf("the compressed certificate: %w", err)

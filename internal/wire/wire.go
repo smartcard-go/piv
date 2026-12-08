@@ -200,3 +200,81 @@ type PublicKeyTemplate struct {
 	Exponent []byte `tlv:"82,optional"`
 	Point    []byte `tlv:"86,optional"`
 }
+
+// CapabilityContainer is the Card Capability Container, part 1 table 9. An
+// element of no value is written as one: most are present and empty.
+type CapabilityContainer struct {
+	CardIdentifier         []byte `tlv:"F0,optional"`
+	ContainerVersion       []byte `tlv:"F1,optional"`
+	GrammarVersion         []byte `tlv:"F2,optional"`
+	ApplicationsCardURL    []byte `tlv:"F3,optional"`
+	PKCS15                 []byte `tlv:"F4,optional"`
+	DataModel              byte   `tlv:"F5"`
+	AccessControlRuleTable []byte `tlv:"F6,optional"`
+	CardAPDUs              []byte `tlv:"F7,optional"`
+	Redirection            []byte `tlv:"FA,optional"`
+	CapabilityTuples       []byte `tlv:"FB,optional"`
+	StatusTuples           []byte `tlv:"FC,optional"`
+	NextCCC                []byte `tlv:"FD,optional"`
+	ErrorDetection         []byte `tlv:"FE,optional"`
+}
+
+// PrintedInformation is part 1 table 15.
+type PrintedInformation struct {
+	Name                     string `tlv:"01"`
+	EmployeeAffiliation      string `tlv:"02"`
+	Expiry                   string `tlv:"04"` // YYYYMMMDD, such as 2030JAN01
+	AgencyCardSerialNumber   string `tlv:"05"`
+	IssuerIdentification     string `tlv:"06"`
+	OrganizationAffiliation1 string `tlv:"07,optional"`
+	OrganizationAffiliation2 string `tlv:"08,optional"`
+	ErrorDetection           []byte `tlv:"FE,optional"`
+}
+
+// PrintedExpiryLayout is Printed Information's expiration date, as time.Parse
+// takes it once its month is in title case.
+const PrintedExpiryLayout = "2006Jan02"
+
+// KeyHistory is the Key History Object, part 1 table 20.
+type KeyHistory struct {
+	OnCardCerts    byte   `tlv:"C1"`
+	OffCardCerts   byte   `tlv:"C2"`
+	OffCardCertURL string `tlv:"F3,optional"`
+	ErrorDetection []byte `tlv:"FE,optional"`
+}
+
+// SecurityObject is part 1 table 13: the DG-number-to-container-ID mapping,
+// three bytes for each object, and the LDS Security Object, a CMS SignedData.
+type SecurityObject struct {
+	Mapping        []byte `tlv:"BA"`
+	SignedData     []byte `tlv:"BB"`
+	ErrorDetection []byte `tlv:"FE,optional"`
+}
+
+// Biometric is the fingerprints, facial image and iris images objects, part 1
+// tables 12, 14 and 41: a CBEFF record of SP 800-76.
+type Biometric struct {
+	Record         []byte `tlv:"BC"`
+	ErrorDetection []byte `tlv:"FE,optional"`
+}
+
+// BiometricGroup is the BIT Group Template's value, part 1 table 42.
+type BiometricGroup struct {
+	Fingers byte     `tlv:"02"`
+	BITs    [][]byte `tlv:"7F60"`
+}
+
+// SecureMessagingSigner is the Secure Messaging Certificate Signer, part 1
+// table 43.
+type SecureMessagingSigner struct {
+	Certificate     []byte `tlv:"70"`
+	CertInfo        byte   `tlv:"71,optional"`
+	IntermediateCVC []byte `tlv:"7F21,optional"`
+	ErrorDetection  []byte `tlv:"FE,optional"`
+}
+
+// PairingCode is the Pairing Code Reference Data Container, part 1 table 44.
+type PairingCode struct {
+	Code           string `tlv:"99"`
+	ErrorDetection []byte `tlv:"FE,optional"`
+}

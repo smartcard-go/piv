@@ -239,7 +239,7 @@ func chuid(ctx context.Context, c *piv.Card) string {
 		return err.Error()
 	}
 	s := fmt.Sprintf("card %s, expires %s", ch.CardUUID, ch.Expiry.Format("2006-01-02"))
-	if ch.Signed {
+	if ch.Signature != nil {
 		s += ", signed"
 	}
 	return s

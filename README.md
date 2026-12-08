@@ -135,6 +135,24 @@ is Appendix A.1, for a card that does only that. SP 800-73 has no command
 that changes the administration key, and lets a key be generated in 9A, 9C,
 9D and 9E only.
 
+### Typed objects
+
+Every object of SP 800-73-5 part 1 is a type, read and written by one generic
+method each:
+
+```go
+history, err := card.Get[piv.KeyHistory](ctx)            // any of them
+printed, err := card.Get[piv.PrintedInformation](ctx)    // after the PIN
+
+err = card.Put(ctx, &piv.PrintedInformation{Name: "A. Person", Expiry: expiry}) // as the administrator
+```
+
+They are `CapabilityContainer`, `CHUID`, `Discovery`, `PrintedInformation`,
+`KeyHistory`, `SecurityObject`, `BiometricGroup`, `SecureMessagingSigner`,
+`PairingCode`, and the biometric records `Fingerprints`, `FacialImage` and
+`IrisImages`. Each checks its elements' sizes as the part 1 tables give them,
+and writes the empty ones they require.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -192,7 +210,8 @@ piv key agree 9d PEER    # the ECDH secret with PEER's public key, in hex
 piv card authenticate --roots CA.pem   # PKI-AUTH; --card for PKI-CAK
 piv key generate 9c      # a new key pair (--algorithm); writes its public key
 piv object list          # the objects the card holds
-piv object get chuid     # an object's value; put to replace it
+piv object show chuid    # an object decoded, as JSON; put --json FILE writes one
+piv object get chuid     # an object's raw value; put to replace it
 ```
 
 A PIN, or the management key in hex, is asked for without echo, a new PIN

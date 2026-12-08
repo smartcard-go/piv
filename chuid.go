@@ -2,6 +2,7 @@ package piv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -29,25 +30,68 @@ type CHUID struct {
 	// Expiry is the date the card expires on.
 	Expiry time.Time
 
-	// Signed reports that the issuer signed the CHUID.
-	Signed bool
+	// Signature is the issuer's asymmetric signature, a CMS SignedData,
+	// SP 800-73-5 part 1 §3.1.2.1; nil where the CHUID is not signed.
+	Signature []byte
 }
 
-// CHUID reads the card's CHUID. A card that has none fails with an error
-// matching [iso7816.ErrFileNotFound].
+// CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
+// an error matching [iso7816.ErrFileNotFound].
 func (c *Card) CHUID(ctx context.Context) (*CHUID, error) {
-	return c.Read(ctx, ObjectCHUID, parseCHUID)
+	return c.Get[CHUID](ctx)
 }
 
-// parseCHUID reads the CHUID's data elements, passing over any it does not
-// use, such as the buffer length, organization and DUNS that SP 800-73-5
+// Tag is the CHUID's.
+func (CHUID) Tag() tlv.Tag { return ObjectCHUID }
+
+// MarshalBinary writes the CHUID's data elements, SP 800-73-5 part 1 table
+// 10. A CHUID without a FASC-N gets 25 bytes of zeros, since the element is
+// mandatory; one without an expiry date fails.
+func (c CHUID) MarshalBinary() ([]byte, error) {
+	fascn := c.FASCN
+	if len(fascn) == 0 {
+		fascn = make([]byte, lengthFASCN)
+	}
+	if len(fascn) != lengthFASCN {
+		return nil, fmt.Errorf("piv: a FASC-N of %d bytes, not %d", len(fascn), lengthFASCN)
+	}
+	if c.Expiry.IsZero() {
+		return nil, errors.New("piv: a CHUID without its expiration date")
+	}
+	w := wire.CHUID{
+		FASCN:          fascn,
+		GUID:           c.CardUUID,
+		Expiry:         c.Expiry.Format(wire.ExpiryLayout),
+		Signature:      orEmpty(c.Signature),
+		ErrorDetection: empty,
+	}
+	if c.CardholderUUID != (uuid.UUID{}) {
+		w.CardholderUUID = c.CardholderUUID[:]
+	}
+	return tlv.Marshal(w)
+}
+
+// lengthFASCN is the FASC-N's, table 10.
+const lengthFASCN = 25
+
+// UnmarshalBinary reads the CHUID's data elements, passing over any it does
+// not use, such as the buffer length, organization and DUNS that SP 800-73-5
 // dropped.
+func (c *CHUID) UnmarshalBinary(value []byte) error {
+	ch, err := parseCHUID(value)
+	if err != nil {
+		return err
+	}
+	*c = *ch
+	return nil
+}
+
 func parseCHUID(value []byte) (*CHUID, error) {
 	var w wire.CHUID
 	if err := tlv.Unmarshal(value, &w); err != nil {
 		return nil, err
 	}
-	c := CHUID{FASCN: slices.Clone(w.FASCN), CardUUID: w.GUID, Signed: len(w.Signature) > 0}
+	c := CHUID{FASCN: slices.Clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
 	}

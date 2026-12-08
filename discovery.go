@@ -25,9 +25,48 @@ type Discovery struct {
 	GlobalPINPrimary bool
 }
 
-// Discovery reads the card's Discovery Object.
+// Discovery reads the card's Discovery Object: Get[Discovery].
 func (c *Card) Discovery(ctx context.Context) (*Discovery, error) {
-	return c.Read(ctx, ObjectDiscovery, parseDiscovery)
+	return c.Get[Discovery](ctx)
+}
+
+// Tag is the Discovery Object's.
+func (Discovery) Tag() tlv.Tag { return ObjectDiscovery }
+
+// MarshalBinary writes the AID and the PIN usage policy, SP 800-73-5 part 1
+// table 19 and §3.3.2.
+func (d Discovery) MarshalBinary() ([]byte, error) {
+	w := wire.Discovery{AID: d.AID}
+	for _, f := range []struct {
+		set bool
+		bit byte
+	}{
+		{d.ApplicationPIN, wire.PolicyApplicationPIN},
+		{d.GlobalPIN, wire.PolicyGlobalPIN},
+		{d.OnCardComparison, wire.PolicyOCC},
+		{d.VCI, wire.PolicyVCI},
+	} {
+		if f.set {
+			w.PINPolicy[0] |= f.bit
+		}
+	}
+	if d.GlobalPIN {
+		w.PINPolicy[1] = wire.PolicyApplicationPINFirst
+		if d.GlobalPINPrimary {
+			w.PINPolicy[1] = wire.PolicyGlobalPINFirst
+		}
+	}
+	return tlv.Marshal(w)
+}
+
+// UnmarshalBinary reads the AID and the PIN usage policy.
+func (d *Discovery) UnmarshalBinary(value []byte) error {
+	v, err := parseDiscovery(value)
+	if err != nil {
+		return err
+	}
+	*d = *v
+	return nil
 }
 
 // parseDiscovery reads the AID and the PIN usage policy of SP 800-73-5 part 1

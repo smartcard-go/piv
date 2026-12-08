@@ -141,3 +141,29 @@ func TestObjectPutGetAndList(t *testing.T) {
 		t.Error("an unknown object name was taken")
 	}
 }
+
+func TestObjectShowAndPutJSON(t *testing.T) {
+	card := readers(t)
+	managementKey(t)
+	card.Set(piv.KeyHistory{OnCardCerts: 1})
+	out, err := execute(t, "object", "show", "--reader", "Reader 0", "key-history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !says(out, `"OnCardCerts": 1`) {
+		t.Errorf("show:\n%s", out)
+	}
+	path := file(t, "printed.json", []byte(`{"Name": "A. Person", "Expiry": "2030-01-01T00:00:00Z", "IssuerIdentification": "NIST"}`))
+	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--json", path, "printed-information"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PIV_PIN", "123456") // the PIN guards it
+	out, err = execute(t, "object", "show", "--reader", "Reader 0", "printed-information")
+	if err != nil || !says(out, `"Name": "A. Person"`) {
+		t.Errorf("show = %q, %v", out, err)
+	}
+	bad := file(t, "bad.json", []byte(`{"Code": "1234"}`))
+	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--json", bad, "pairing-code"); err == nil {
+		t.Error("a pairing code of four digits was written")
+	}
+}

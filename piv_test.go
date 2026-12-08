@@ -173,7 +173,7 @@ func TestCHUID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ch.CardUUID != id || ch.CardholderUUID != holder || len(ch.FASCN) != 25 || ch.Signed {
+	if ch.CardUUID != id || ch.CardholderUUID != holder || len(ch.FASCN) != 25 || ch.Signature != nil {
 		t.Errorf("CHUID %+v", ch)
 	}
 	if ch.Expiry.Format("2006-01-02") != "2030-01-01" {
