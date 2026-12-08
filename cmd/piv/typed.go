@@ -73,11 +73,42 @@ func objectShow(ctx context.Context, cmd *cli.Command) error {
 				v, err = t.get(ctx, c)
 			}
 		}
-		if err != nil {
+		var note error
+		switch {
+		case errors.Is(err, piv.ErrNonconformant):
+			note = err // shown, with what it lacks
+		case err != nil:
 			return prompt.explain(err)
 		}
-		return report(cmd, v, func(w io.Writer) error { return writeFields(w, v) })
+		if record, modality, ok := recordOf(v); ok {
+			out, err := describeRecord(modality, record)
+			if err != nil {
+				return err
+			}
+			return report(cmd, out, out.write)
+		}
+		if err := report(cmd, v, func(w io.Writer) error { return writeFields(w, v) }); err != nil {
+			return err
+		}
+		if note != nil {
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", strings.TrimPrefix(note.Error(), "piv: "))
+		}
+		return nil
 	})
+}
+
+// recordOf is v's CBEFF record and modality, where v is one of the
+// biometric objects.
+func recordOf(v any) (record []byte, modality string, ok bool) {
+	switch o := v.(type) {
+	case *piv.Fingerprints:
+		return o.Record, "fingerprints", true
+	case *piv.FacialImage:
+		return o.Record, "face", true
+	case *piv.IrisImages:
+		return o.Record, "iris", true
+	}
+	return nil, "", false
 }
 
 // verifyPrimary asks for the card's primary PIN and verifies it.

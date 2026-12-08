@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/urfave/cli/v3"
@@ -117,8 +116,9 @@ func bioCommand() *cli.Command {
 	}
 }
 
-// readBiometric reads m's record, verifying the PIN the card guards it with.
-func readBiometric(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) (*biometric.Record, error) {
+// readBiometricRaw reads m's record, verifying the PIN the card guards it
+// with.
+func readBiometricRaw(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) ([]byte, error) {
 	raw, err := m.read(ctx, c)
 	if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		if err = verifyPrimary(ctx, c, prompt); err == nil {
@@ -128,22 +128,16 @@ func readBiometric(ctx context.Context, c *piv.Card, m modality, prompt *pinProm
 	if err != nil {
 		return nil, prompt.explain(err)
 	}
-	return biometric.Parse(raw)
+	return raw, nil
 }
 
-type cbeffJSON struct {
-	Modality   string    `json:"modality"`
-	Format     string    `json:"format"` // owner:type, such as 001B:0201
-	Signed     bool      `json:"signed"`
-	Encrypted  bool      `json:"encrypted"`
-	Created    time.Time `json:"created"`
-	ValidFrom  time.Time `json:"valid_from"`
-	ValidUntil time.Time `json:"valid_until"`
-	Quality    int8      `json:"quality"`
-	Creator    string    `json:"creator"`
-	DataLength int       `json:"data_length"`
-	Fingers    []any     `json:"fingers,omitempty"`
-	Images     []any     `json:"images,omitempty"`
+// readBiometric reads m's record, parsed.
+func readBiometric(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) (*biometric.Record, error) {
+	raw, err := readBiometricRaw(ctx, c, m, prompt)
+	if err != nil {
+		return nil, err
+	}
+	return biometric.Parse(raw)
 }
 
 func bioShow(ctx context.Context, cmd *cli.Command) error {
@@ -153,92 +147,16 @@ func bioShow(ctx context.Context, cmd *cli.Command) error {
 	}
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		r, err := readBiometric(ctx, c, m, &prompt)
+		raw, err := readBiometricRaw(ctx, c, m, &prompt)
 		if err != nil {
 			return err
 		}
-		h := r.Header
-		out := cbeffJSON{
-			Modality: m.name, Format: fmt.Sprintf("%04X:%04X", h.FormatOwner, h.FormatType),
-			Signed: h.SecurityOptions&0x01 != 0, Encrypted: h.SecurityOptions&0x02 != 0,
-			Created: h.Created, ValidFrom: h.ValidFrom, ValidUntil: h.ValidUntil,
-			Quality: h.Quality, Creator: h.Creator, DataLength: len(r.Data),
-		}
-		if err := decodeRecord(r, &out); err != nil {
+		out, err := describeRecord(m.name, raw)
+		if err != nil {
 			return err
 		}
-		return report(cmd, &out, out.write)
+		return report(cmd, out, out.write)
 	})
-}
-
-// decodeRecord adds what the record's data block holds.
-func decodeRecord(r *biometric.Record, out *cbeffJSON) error {
-	type finger struct {
-		Position byte `json:"position"`
-		Quality  byte `json:"quality"`
-		Minutiae int  `json:"minutiae"`
-	}
-	type image struct {
-		Label  string `json:"label"`
-		Format string `json:"format"`
-		Width  uint16 `json:"width"`
-		Height uint16 `json:"height"`
-		Size   int    `json:"size"`
-	}
-	switch r.Header.FormatType {
-	case biometric.FormatMinutiae:
-		m, err := r.Minutiae()
-		if err != nil {
-			return err
-		}
-		for _, v := range m.Views {
-			out.Fingers = append(out.Fingers, finger{Position: v.Position, Quality: v.Quality, Minutiae: len(v.Minutiae)})
-		}
-	case biometric.FormatFacial:
-		f, err := r.Facial()
-		if err != nil {
-			return err
-		}
-		for i, img := range f.Images {
-			format := map[byte]string{biometric.ImageJPEG: "JPEG", biometric.ImageJPEG2000: "JPEG 2000"}[img.DataType]
-			out.Images = append(out.Images, image{Label: fmt.Sprintf("face %d", i), Format: format, Width: img.Width, Height: img.Height, Size: len(img.Image)})
-		}
-	case biometric.FormatIris:
-		ir, err := r.Iris()
-		if err != nil {
-			return err
-		}
-		for _, img := range ir.Images {
-			eye := map[byte]string{1: "left eye", 2: "right eye"}[img.EyeLabel]
-			out.Images = append(out.Images, image{Label: eye, Format: "JPEG 2000", Width: img.Width, Height: img.Height, Size: len(img.Image)})
-		}
-	}
-	return nil
-}
-
-func (c *cbeffJSON) write(w io.Writer) error {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	signed := "signed"
-	if !c.Signed {
-		signed = "not signed"
-	}
-	if c.Encrypted {
-		signed += ", encrypted"
-	}
-	_, _ = fmt.Fprintf(tw, "record\t%s, format %s, %s\n", c.Modality, c.Format, signed)
-	_, _ = fmt.Fprintf(tw, "created\t%s\n", c.Created.Format(time.DateTime))
-	if !c.ValidUntil.IsZero() {
-		_, _ = fmt.Fprintf(tw, "valid\t%s to %s\n", c.ValidFrom.Format(time.DateOnly), c.ValidUntil.Format(time.DateOnly))
-	}
-	_, _ = fmt.Fprintf(tw, "creator\t%s\n", c.Creator)
-	_, _ = fmt.Fprintf(tw, "quality\t%d\n", c.Quality)
-	for _, f := range c.Fingers {
-		_, _ = fmt.Fprintf(tw, "finger\t%+v\n", f)
-	}
-	for _, i := range c.Images {
-		_, _ = fmt.Fprintf(tw, "image\t%+v\n", i)
-	}
-	return tw.Flush()
 }
 
 func bioExport(ctx context.Context, cmd *cli.Command) error {

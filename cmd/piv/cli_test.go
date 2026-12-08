@@ -281,7 +281,7 @@ func TestBio(t *testing.T) {
 	t.Setenv("PIV_PIN", "123456")
 
 	out, err := execute(t, "bio", "show", "face")
-	if err != nil || !says(out, "record face, format 001B:0501, signed") || !strings.Contains(out, "Width:420") {
+	if err != nil || !says(out, "record face: INCITS 385 facial images (001B:0501), signed") || !says(out, "face 1: JPEG 2000, 420×560") {
 		t.Errorf("show = %q, %v", out, err)
 	}
 	path := t.TempDir() + "/face.jp2"

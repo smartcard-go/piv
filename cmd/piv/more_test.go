@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -235,4 +236,17 @@ func minutiaeRecord(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestShowingANonconformingObject(t *testing.T) {
+	card := readers(t)
+	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(nil, 0x01, []byte("A. Person")))
+	t.Setenv("PIV_PIN", "123456")
+	out, err := execute(t, "object", "show", "printed-information")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !says(out, "Name A. Person") || !strings.Contains(out, "note: object 5FC109 is not as SP 800-73-5 part 1 has it: the employee affiliation (02) is missing") {
+		t.Errorf("show:\n%s", out)
+	}
 }

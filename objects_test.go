@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,5 +189,38 @@ func TestDiscoveryAndCHUIDAreDataObjects(t *testing.T) {
 	ch.CardUUID[0] = 0x42
 	if got := roundTrip(t, &ch); got.CardUUID != ch.CardUUID || !got.Expiry.Equal(ch.Expiry) || len(got.FASCN) != 25 {
 		t.Errorf("CHUID = %+v", got)
+	}
+}
+
+// Part 1 table 15 makes the employee affiliation mandatory; a card that
+// leaves it out is still read, with what it lacks said.
+func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(tlv.Append(nil, 0x01, []byte("A. Person")), 0x04, []byte("2030JAN01")))
+	card.SetObject(piv.ObjectKeyHistory, tlv.Append(nil, 0xC1, []byte{2}))
+	c := selected(t, card)
+	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.Get[piv.PrintedInformation](t.Context())
+	if !errors.Is(err, piv.ErrNonconformant) || p == nil || p.Name != "A. Person" || p.Expiry.Year() != 2030 {
+		t.Fatalf("Get = %+v, %v", p, err)
+	}
+	if nc, ok := errors.AsType[*piv.NonconformantError](err); !ok || len(nc.Problems) != 3 || !strings.Contains(nc.Problems[0], "employee affiliation (02)") {
+		t.Errorf("the problems: %v", err)
+	}
+	kh, err := c.Get[piv.KeyHistory](t.Context())
+	if !errors.Is(err, piv.ErrNonconformant) || kh == nil || kh.OnCardCerts != 2 {
+		t.Errorf("Key History = %+v, %v", kh, err)
+	}
+	// What is written is whole: every element table 15 requires.
+	value, err := (piv.PrintedInformation{Name: "A. Person", Expiry: time.Now()}).MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []tlv.Tag{0x01, 0x02, 0x04, 0x05, 0x06, 0xFE} {
+		if _, ok := tlv.Find(value, tag); !ok {
+			t.Errorf("no %v written", tag)
+		}
 	}
 }

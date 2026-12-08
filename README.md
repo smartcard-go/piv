@@ -151,7 +151,10 @@ They are `CapabilityContainer`, `CHUID`, `Discovery`, `PrintedInformation`,
 `KeyHistory`, `SecurityObject`, `BiometricGroup`, `SecureMessagingSigner`,
 `PairingCode`, and the biometric records `Fingerprints`, `FacialImage` and
 `IrisImages`. Each checks its elements' sizes as the part 1 tables give them,
-and writes the empty ones they require.
+and writes the empty ones they require. Reading is as strict, but says rather
+than refuses: an object a card holds that leaves a mandatory element out is
+returned with a `piv.ErrNonconformant` naming what is missing, so it can still
+be read.
 
 ### The issuer's signatures
 

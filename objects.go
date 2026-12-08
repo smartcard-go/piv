@@ -70,7 +70,7 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 		GrammarVersion:         orEmpty(c.GrammarVersion),
 		ApplicationsCardURL:    orEmpty(c.ApplicationsCardURL),
 		PKCS15:                 orEmpty(c.PKCS15),
-		DataModel:              c.DataModel,
+		DataModel:              []byte{c.DataModel},
 		AccessControlRuleTable: orEmpty(c.AccessControlRuleTable),
 		CardAPDUs:              empty,
 		Redirection:            empty,
@@ -93,10 +93,16 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 		GrammarVersion:         clone(w.GrammarVersion),
 		ApplicationsCardURL:    clone(w.ApplicationsCardURL),
 		PKCS15:                 clone(w.PKCS15),
-		DataModel:              w.DataModel,
 		AccessControlRuleTable: clone(w.AccessControlRuleTable),
 	}
-	return nil
+	check := conformance{object: ObjectCapability}
+	check.require("the registered data model number (F5)", w.DataModel)
+	if len(w.DataModel) == 1 {
+		c.DataModel = w.DataModel[0]
+	} else if w.DataModel != nil {
+		check.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
+	}
+	return check.err()
 }
 
 // clone is b's copy, or nil for an element of no value.
@@ -140,37 +146,55 @@ func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 		}
 	}
 	return tlv.Marshal(wire.PrintedInformation{
-		Name:                     p.Name,
-		EmployeeAffiliation:      p.EmployeeAffiliation,
-		Expiry:                   strings.ToUpper(p.Expiry.Format(wire.PrintedExpiryLayout)),
-		AgencyCardSerialNumber:   p.AgencyCardSerialNumber,
-		IssuerIdentification:     p.IssuerIdentification,
-		OrganizationAffiliation1: p.OrganizationAffiliation1,
-		OrganizationAffiliation2: p.OrganizationAffiliation2,
+		Name:                     orEmpty([]byte(p.Name)),
+		EmployeeAffiliation:      orEmpty([]byte(p.EmployeeAffiliation)),
+		Expiry:                   []byte(strings.ToUpper(p.Expiry.Format(wire.PrintedExpiryLayout))),
+		AgencyCardSerialNumber:   orEmpty([]byte(p.AgencyCardSerialNumber)),
+		IssuerIdentification:     orEmpty([]byte(p.IssuerIdentification)),
+		OrganizationAffiliation1: optionalText(p.OrganizationAffiliation1),
+		OrganizationAffiliation2: optionalText(p.OrganizationAffiliation2),
 		ErrorDetection:           empty,
 	})
 }
 
-// UnmarshalBinary reads the elements of table 15.
+// optionalText is an optional element of s, or none where s is empty.
+func optionalText(s string) []byte {
+	if s == "" {
+		return nil
+	}
+	return []byte(s)
+}
+
+// UnmarshalBinary reads the elements of table 15. One that leaves a
+// mandatory element out, or holds a date that is not YYYYMMMDD, is read as
+// far as it goes, with an error matching ErrNonconformant.
 func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 	var w wire.PrintedInformation
 	if err := tlv.Unmarshal(value, &w); err != nil {
 		return err
 	}
-	expiry, err := parsePrintedDate(w.Expiry)
-	if err != nil {
-		return err
-	}
 	*p = PrintedInformation{
-		Name:                     w.Name,
-		EmployeeAffiliation:      w.EmployeeAffiliation,
-		Expiry:                   expiry,
-		AgencyCardSerialNumber:   w.AgencyCardSerialNumber,
-		IssuerIdentification:     w.IssuerIdentification,
-		OrganizationAffiliation1: w.OrganizationAffiliation1,
-		OrganizationAffiliation2: w.OrganizationAffiliation2,
+		Name:                     string(w.Name),
+		EmployeeAffiliation:      string(w.EmployeeAffiliation),
+		AgencyCardSerialNumber:   string(w.AgencyCardSerialNumber),
+		IssuerIdentification:     string(w.IssuerIdentification),
+		OrganizationAffiliation1: string(w.OrganizationAffiliation1),
+		OrganizationAffiliation2: string(w.OrganizationAffiliation2),
 	}
-	return nil
+	check := conformance{object: ObjectPrintedInformation}
+	check.require("the name (01)", w.Name)
+	check.require("the employee affiliation (02)", w.EmployeeAffiliation)
+	check.require("the expiration date (04)", w.Expiry)
+	check.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
+	check.require("the issuer identification (06)", w.IssuerIdentification)
+	if w.Expiry != nil {
+		expiry, err := parsePrintedDate(string(w.Expiry))
+		if err != nil {
+			check.notef("%v", err)
+		}
+		p.Expiry = expiry
+	}
+	return check.err()
 }
 
 // parsePrintedDate reads a date as YYYYMMMDD, such as 2030JAN01.
@@ -214,8 +238,8 @@ func (k KeyHistory) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	return tlv.Marshal(wire.KeyHistory{
-		OnCardCerts:    byte(k.OnCardCerts),  //nolint:gosec // checked above
-		OffCardCerts:   byte(k.OffCardCerts), //nolint:gosec // checked above
+		OnCardCerts:    []byte{byte(k.OnCardCerts)},  //nolint:gosec // checked above
+		OffCardCerts:   []byte{byte(k.OffCardCerts)}, //nolint:gosec // checked above
 		OffCardCertURL: k.OffCardCertURL,
 		ErrorDetection: empty,
 	})
@@ -227,8 +251,26 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	if err := tlv.Unmarshal(value, &w); err != nil {
 		return err
 	}
-	*k = KeyHistory{OnCardCerts: int(w.OnCardCerts), OffCardCerts: int(w.OffCardCerts), OffCardCertURL: w.OffCardCertURL}
-	return nil
+	*k = KeyHistory{OffCardCertURL: w.OffCardCertURL}
+	check := conformance{object: ObjectKeyHistory}
+	for _, f := range []struct {
+		name    string
+		element []byte
+		into    *int
+	}{
+		{"keysWithOnCardCerts (C1)", w.OnCardCerts, &k.OnCardCerts},
+		{"keysWithOffCardCerts (C2)", w.OffCardCerts, &k.OffCardCerts},
+	} {
+		switch {
+		case f.element == nil:
+			check.require(f.name, nil)
+		case len(f.element) != 1:
+			check.notef("%s is %d bytes, not 1", f.name, len(f.element))
+		default:
+			*f.into = int(f.element[0])
+		}
+	}
+	return check.err()
 }
 
 // DataGroup maps a data group of the LDS Security Object to the PIV data

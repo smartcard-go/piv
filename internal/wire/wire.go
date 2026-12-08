@@ -209,7 +209,7 @@ type CapabilityContainer struct {
 	GrammarVersion         []byte `tlv:"F2,optional"`
 	ApplicationsCardURL    []byte `tlv:"F3,optional"`
 	PKCS15                 []byte `tlv:"F4,optional"`
-	DataModel              byte   `tlv:"F5"`
+	DataModel              []byte `tlv:"F5,optional"` // one byte, mandatory
 	AccessControlRuleTable []byte `tlv:"F6,optional"`
 	CardAPDUs              []byte `tlv:"F7,optional"`
 	Redirection            []byte `tlv:"FA,optional"`
@@ -220,14 +220,18 @@ type CapabilityContainer struct {
 }
 
 // PrintedInformation is part 1 table 15.
+//
+// Every element is optional here so that a card that leaves a mandatory one
+// out can still be read; package piv says what is missing, and writes them
+// all.
 type PrintedInformation struct {
-	Name                     string `tlv:"01"`
-	EmployeeAffiliation      string `tlv:"02"`
-	Expiry                   string `tlv:"04"` // YYYYMMMDD, such as 2030JAN01
-	AgencyCardSerialNumber   string `tlv:"05"`
-	IssuerIdentification     string `tlv:"06"`
-	OrganizationAffiliation1 string `tlv:"07,optional"`
-	OrganizationAffiliation2 string `tlv:"08,optional"`
+	Name                     []byte `tlv:"01,optional"`
+	EmployeeAffiliation      []byte `tlv:"02,optional"`
+	Expiry                   []byte `tlv:"04,optional"` // YYYYMMMDD, such as 2030JAN01
+	AgencyCardSerialNumber   []byte `tlv:"05,optional"`
+	IssuerIdentification     []byte `tlv:"06,optional"`
+	OrganizationAffiliation1 []byte `tlv:"07,optional"`
+	OrganizationAffiliation2 []byte `tlv:"08,optional"`
 	ErrorDetection           []byte `tlv:"FE,optional"`
 }
 
@@ -236,9 +240,10 @@ type PrintedInformation struct {
 const PrintedExpiryLayout = "2006Jan02"
 
 // KeyHistory is the Key History Object, part 1 table 20.
+// Its counts are optional here, as the Printed Information's elements are.
 type KeyHistory struct {
-	OnCardCerts    byte   `tlv:"C1"`
-	OffCardCerts   byte   `tlv:"C2"`
+	OnCardCerts    []byte `tlv:"C1,optional"` // one byte
+	OffCardCerts   []byte `tlv:"C2,optional"` // one byte
 	OffCardCertURL string `tlv:"F3,optional"`
 	ErrorDetection []byte `tlv:"FE,optional"`
 }
