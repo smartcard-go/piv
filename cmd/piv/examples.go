@@ -53,7 +53,7 @@ var examples = map[string]string{
 	"object put":            "piv object put chuid chuid.bin\npiv object put key-history --from-json key-history.json",
 	"card authenticate":     "piv card authenticate --roots ca.pem\npiv card authenticate --card --roots ca.pem\npiv card authenticate --sm --roots ca.pem\npiv card authenticate --card --roots ca.pem --fetch-crls",
 	"card verify":           "piv card verify --roots ca.pem\npiv card verify --roots ca.pem --crl ca.crl",
-	"admin authenticate":    "piv admin authenticate\npiv admin authenticate --one-way --management-algorithm 3des",
+	"admin authenticate":    "piv admin authenticate\npiv admin authenticate --one-way --admin-algorithm 3des",
 	"issue cvc":             "piv issue cvc --generate cs2 --signer-cert sm-signer.pem --signer-key sm-signer.key --out card.cvc\npiv issue cvc --public-key 04.pub --intermediate intermediate.cvc --intermediate-key intermediate.key --signer-cert sm-signer.pem --signer-key sm-signer.key",
 	"issue chuid":           "piv issue chuid --expiry 2031-12-31 --signer-cert signer.pem --signer-key signer.key",
 	"issue security-object": "piv issue security-object --signer-cert signer.pem --signer-key signer.key",
