@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/smartcard-go/iso7816/tlv"
+	"github.com/smartcard-go/pcsc/pcsctest"
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/pivtest"
@@ -65,6 +66,25 @@ func TestA24ByteManagementKeyIsTriedAsBoth(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Some cards refuse another algorithm with 6A80 rather than §3.2.4's 6A86.
+func TestAnotherAlgorithmRefusedWith6A80IsPassedOver(t *testing.T) {
+	svc := pcsctest.Use(t)
+	card := pivtest.NewCard()
+	key := bytes.Repeat([]byte{0x11, 0x22, 0x33}, 8)
+	card.SetAdministrationKey(piv.TripleDES, key)
+	svc.AddReader("Reader 0", &pcsctest.Card{ATR: "\x3B\xFD", Respond: func(command []byte) ([]byte, error) {
+		answer, err := card.Respond(command)
+		if n := len(answer); err == nil && n >= 2 && answer[n-2] == 0x6A && answer[n-1] == 0x86 {
+			answer[n-1] = 0x80
+		}
+		return answer, err
+	}})
+	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(key))
+	if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9e"); err != nil {
+		t.Fatal(err)
 	}
 }
 

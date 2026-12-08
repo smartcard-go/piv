@@ -93,8 +93,11 @@ func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte) 
 	}
 	var err error
 	for _, alg := range tries {
-		// Another algorithm than the card's is refused before any key is tried.
-		if err = c.AuthenticateAdministrator(ctx, alg, key); !errors.Is(err, iso7816.ErrIncorrectP1P2) {
+		// Another algorithm than the card's is refused at the first exchange,
+		// before any key is tried: with 6A86, as SP 800-73-5 §3.2.4 has it, or
+		// 6A80, as some cards answer. A wrong key fails later, with 6982.
+		err = c.AuthenticateAdministrator(ctx, alg, key)
+		if !errors.Is(err, iso7816.ErrIncorrectP1P2) && !errors.Is(err, iso7816.ErrIncorrectData) {
 			break
 		}
 	}
@@ -107,8 +110,8 @@ func explainAdministration(err error) error {
 		return nil
 	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
 		return errors.New("the card does not take that management key")
-	case errors.Is(err, iso7816.ErrIncorrectP1P2):
-		return errors.New("the card's management key is of another algorithm: set --management-algorithm")
+	case errors.Is(err, iso7816.ErrIncorrectP1P2), errors.Is(err, iso7816.ErrIncorrectData):
+		return fmt.Errorf("the card refuses the management key's algorithm, or its exchange: set --management-algorithm (%w)", err)
 	}
 	return err
 }

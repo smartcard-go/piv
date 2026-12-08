@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -26,7 +27,7 @@ func run() int {
 	case errors.Is(err, context.Canceled):
 		return 130 // interrupted: not a failure worth a message
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "piv:", err)
+	_, _ = fmt.Fprintln(os.Stderr, "piv:", strings.TrimPrefix(err.Error(), "piv: "))
 	if coder, ok := errors.AsType[cli.ExitCoder](err); ok {
 		return coder.ExitCode()
 	}
