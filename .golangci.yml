@@ -1,0 +1,154 @@
+version: "2"
+run:
+  go: "1.27"
+  tests: true
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - contextcheck
+    - errorlint
+    - forcetypeassert
+    - nilerr
+    - noctx
+    - wastedassign
+    - gosec
+    - copyloopvar
+    - intrange
+    - modernize
+    - perfsprint
+    - prealloc
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - gocritic
+    - revive
+    - misspell
+    - nolintlint
+    - thelper
+    - tparallel
+    - asciicheck
+    - bidichk
+    - containedctx
+    - dupword
+    - durationcheck
+    - errname
+    - exhaustive
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gochecksumtype
+    - gocognit
+    - gocyclo
+    - goprintffuncname
+    - iotamixing
+    - makezero
+    - mirror
+    - nilnesserr
+    - nilnil
+    - predeclared
+    - reassign
+    - recvcheck
+    - sloglint
+    - testableexamples
+    - usetesting
+    - whitespace
+    - godoclint
+    - gomoddirectives
+    - nakedret
+    - nestif
+  settings:
+    gocognit:
+      min-complexity: 30
+    nestif:
+      min-complexity: 8
+    gocyclo:
+      min-complexity: 25
+    exhaustive:
+      default-signifies-exhaustive: true
+    sloglint:
+      no-mixed-args: true
+      kv-only: true
+      context: scope
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - ptrToRefParam
+      settings:
+        hugeParam:
+          sizeThreshold: 128
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: var-declaration
+        - name: var-naming
+    thelper:
+      test:
+        # The platform-generic bodies in internal/scard take a *testing.T but are
+        # test bodies, not helpers: Helper() would point their failures at the
+        # call and not at the line that failed.
+        begin: false
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      # Encoding a tag or a length is taking its bytes, so byte(x) keeps the
+      # low eight bits on purpose.
+      - path: card\.go|pivtest/pivtest\.go
+        linters: [ gosec ]
+        text: "G115"
+      - path: example_test\.go
+        linters: [ testableexamples ]
+      - path: _test\.go
+        linters: [ gocognit ]
+      - path: _test\.go|pivtest/
+        linters: [ gosec, forcetypeassert, unparam, gocritic ]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/smartcard-go/piv
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

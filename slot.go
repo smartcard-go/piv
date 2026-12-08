@@ -1,0 +1,127 @@
+package piv
+
+import (
+	"fmt"
+	"iter"
+	"strconv"
+	"strings"
+
+	"github.com/smartcard-go/iso7816/tlv"
+)
+
+// Slot is a key reference: a slot that holds a key, and the certificate that
+// goes with it.
+type Slot byte
+
+const (
+	SlotAuthentication     Slot = 0x9A // PIV authentication
+	SlotSignature          Slot = 0x9C // digital signature
+	SlotKeyManagement      Slot = 0x9D // key management
+	SlotCardAuthentication Slot = 0x9E // card authentication
+)
+
+// The retired key management slots, 1 to 20.
+const (
+	firstRetired = 0x82
+	lastRetired  = 0x95
+)
+
+// RetiredSlot is the slot of retired key management key n, from 1 to 20.
+func RetiredSlot(n int) (Slot, bool) {
+	if n < 1 || n > int(lastRetired-firstRetired)+1 {
+		return 0, false
+	}
+	return firstRetired + Slot(n-1), true
+}
+
+// Slots ranges over every slot that can hold a certificate: the four of PIV,
+// then the twenty retired key management slots.
+func Slots() iter.Seq[Slot] {
+	return func(yield func(Slot) bool) {
+		for _, s := range []Slot{SlotAuthentication, SlotSignature, SlotKeyManagement, SlotCardAuthentication} {
+			if !yield(s) {
+				return
+			}
+		}
+		for s := Slot(firstRetired); s <= lastRetired; s++ {
+			if !yield(s) {
+				return
+			}
+		}
+	}
+}
+
+// CertificateObject is the data object that holds the slot's certificate, for
+// [Card.Read] or [Card.Object].
+func (s Slot) CertificateObject() (tlv.Tag, bool) {
+	switch s {
+	case SlotAuthentication:
+		return 0x5FC105, true
+	case SlotSignature:
+		return 0x5FC10A, true
+	case SlotKeyManagement:
+		return 0x5FC10B, true
+	case SlotCardAuthentication:
+		return 0x5FC101, true
+	}
+	if s >= firstRetired && s <= lastRetired {
+		return 0x5FC10D + tlv.Tag(s-firstRetired), true
+	}
+	return 0, false
+}
+
+func (s Slot) String() string {
+	switch s {
+	case SlotAuthentication:
+		return "9A (PIV authentication)"
+	case SlotSignature:
+		return "9C (digital signature)"
+	case SlotKeyManagement:
+		return "9D (key management)"
+	case SlotCardAuthentication:
+		return "9E (card authentication)"
+	}
+	if s >= firstRetired && s <= lastRetired {
+		return fmt.Sprintf("%02X (retired key management %d)", byte(s), s-firstRetired+1)
+	}
+	return fmt.Sprintf("%02X", byte(s))
+}
+
+// UnmarshalText reads a slot as its key reference in hex, such as 9a, or by
+// name: authentication, signature, key-management, card-authentication, or
+// retired-1 to retired-20.
+func (s *Slot) UnmarshalText(text []byte) error {
+	name := strings.ToLower(string(text))
+	switch name {
+	case "authentication":
+		*s = SlotAuthentication
+		return nil
+	case "signature":
+		*s = SlotSignature
+		return nil
+	case "key-management":
+		*s = SlotKeyManagement
+		return nil
+	case "card-authentication":
+		*s = SlotCardAuthentication
+		return nil
+	}
+	if n, ok := strings.CutPrefix(name, "retired-"); ok {
+		if i, err := strconv.Atoi(n); err == nil {
+			if r, ok := RetiredSlot(i); ok {
+				*s = r
+				return nil
+			}
+		}
+	}
+	if v, err := strconv.ParseUint(strings.TrimPrefix(name, "0x"), 16, 8); err == nil {
+		if _, ok := Slot(v).CertificateObject(); ok {
+			*s = Slot(v)
+			return nil
+		}
+	}
+	return fmt.Errorf("piv: %q is not a slot", text)
+}
+
+// MarshalText writes the slot as its key reference in hex.
+func (s Slot) MarshalText() ([]byte, error) { return fmt.Appendf(nil, "%02X", byte(s)), nil }
