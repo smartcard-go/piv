@@ -103,9 +103,9 @@ func TestExitCodes(t *testing.T) {
 			t.Errorf("piv %s: %v, exit %d, want %d", strings.Join(tc.args, " "), err, got, tc.want)
 		}
 	}
-	t.Setenv("PIV_MANAGEMENT_KEY", strings.Repeat("ab", 16))
+	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
 	if _, err := execute(t, "key", "generate", "9d"); exitCode(err) != exitWrongSecret {
-		t.Errorf("a wrong management key: %v, exit %d", err, exitCode(err))
+		t.Errorf("a wrong administration key: %v, exit %d", err, exitCode(err))
 	}
 }
 

@@ -318,18 +318,18 @@ piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK, --sm for
 piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object's hashes
 
 # Writing: administering and issuing the card
-piv admin authenticate [--one-way]      # check the management key
+piv admin authenticate [--one-way]      # check the administration key
 piv issue chuid --expiry 2031-12-31 --signer-cert S.pem --signer-key S.key
 piv issue bio face portrait.jpg --signer-cert S.pem --signer-key S.key
 piv issue security-object --signer-cert S.pem --signer-key S.key
 piv issue cvc --generate cs2 --signer-cert S.pem --signer-key S.key --out card.cvc
 ```
 
-**Secrets.** A PIN, the PUK, or the management key in hex is asked for without
+**Secrets.** A PIN, the PUK, or the administration key in hex is asked for without
 echo, a new one twice. Scripts set `PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK`,
-`PIV_NEW_PUK` and `PIV_MANAGEMENT_KEY` instead. The management key's algorithm
+`PIV_NEW_PUK` and `PIV_ADMIN_KEY` instead. The administration key's algorithm
 is what its length says, AES-192 then 3DES for 24 bytes, unless
-`--management-algorithm` names it. `--global` or `--application` chooses the
+`--admin-algorithm` names it. `--global` or `--application` chooses the
 PIN where the card has both; otherwise it is the one the Discovery Object puts
 first.
 
@@ -360,14 +360,14 @@ first, or wants `--force`. The exit code says what went wrong:
 | 0 | done |
 | 1 | failed |
 | 2 | usage |
-| 3 | a wrong PIN, PUK or management key |
+| 3 | a wrong PIN, PUK or administration key |
 | 4 | blocked |
 | 5 | no card, or no PIV application |
 | 6 | the object or slot is empty |
 | 7 | a signature or authentication that does not hold |
 
 **Tracing.** `--trace` writes every command sent to the card and its answer to
-standard error, decoded where it can be; PINs, the PUK, the management key's
+standard error, decoded where it can be; PINs, the PUK, the administration key's
 exchange, and what a key decrypts are left out.
 
 **Completion.** `piv completion bash|zsh|fish|pwsh` writes the shell's script:

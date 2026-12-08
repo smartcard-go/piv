@@ -127,7 +127,7 @@ func TestIssueCVC(t *testing.T) {
 	card := readers(t)
 	id := uuid.New()
 	card.SetCHUID(piv.CHUID{CardUUID: id, Expiry: time.Now().AddDate(1, 0, 0)})
-	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
+	t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

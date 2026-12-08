@@ -103,7 +103,7 @@ func TestAdminAuthenticate(t *testing.T) {
 	if out, err := execute(t, "admin", "authenticate", "--one-way"); err != nil || !strings.Contains(out, "not authenticated") {
 		t.Errorf("one-way = %q, %v", out, err)
 	}
-	t.Setenv("PIV_MANAGEMENT_KEY", strings.Repeat("ab", 16))
+	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
 	if _, err := execute(t, "admin", "authenticate"); exitCode(err) != exitWrongSecret {
 		t.Errorf("a wrong key: %v", err)
 	}

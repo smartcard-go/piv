@@ -21,7 +21,7 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-// administrationAlgorithms are what --management-algorithm names.
+// administrationAlgorithms are what --admin-algorithm names.
 var administrationAlgorithms = map[string]piv.Algorithm{
 	"3des":   piv.TripleDES,
 	"aes128": piv.AES128,
@@ -49,16 +49,38 @@ func names[V any](m map[string]V) string {
 
 var administrationFlags = []cli.Flag{
 	&cli.StringFlag{
-		Name: "management-algorithm",
+		Name: "admin-algorithm",
 		Usage: "the administration key's `ALGORITHM`: " + names(administrationAlgorithms) +
 			"; by default, the one its length says, AES-192 then 3DES for 24 bytes",
 	},
+	// The name other tools give it, taken still.
+	&cli.StringFlag{Name: "management-algorithm", Hidden: true},
+}
+
+// adminAlgorithmName is the algorithm --admin-algorithm names, or its older
+// name, --management-algorithm.
+func adminAlgorithmName(cmd *cli.Command) string {
+	if name := cmd.String("admin-algorithm"); name != "" {
+		return name
+	}
+	return cmd.String("management-algorithm")
+}
+
+// adminKeyEnv is where the administration key is read from: PIV_ADMIN_KEY,
+// or PIV_MANAGEMENT_KEY, the name other tools give it.
+func adminKeyEnv() string {
+	if _, ok := os.LookupEnv("PIV_ADMIN_KEY"); !ok {
+		if _, ok := os.LookupEnv("PIV_MANAGEMENT_KEY"); ok {
+			return "PIV_MANAGEMENT_KEY"
+		}
+	}
+	return "PIV_ADMIN_KEY"
 }
 
 // administrationKey reads the administration key, in hex, from
-// PIV_MANAGEMENT_KEY or the terminal. The caller clears it.
+// PIV_ADMIN_KEY or the terminal. The caller clears it.
 func administrationKey() ([]byte, error) {
-	text, err := secret("PIV_MANAGEMENT_KEY", "management key (hex): ")
+	text, err := secret(adminKeyEnv(), "administration key (hex): ")
 	defer clear(text)
 	if err != nil {
 		return nil, err
@@ -66,18 +88,18 @@ func administrationKey() ([]byte, error) {
 	key := make([]byte, hex.DecodedLen(len(text)))
 	if _, err := hex.Decode(key, text); err != nil {
 		clear(key)
-		return nil, fmt.Errorf("the management key is not hex: %w", err)
+		return nil, fmt.Errorf("the administration key is not hex: %w", err)
 	}
 	return key, nil
 }
 
 // administer authenticates the administrator with key: with the algorithm
-// --management-algorithm names, or the one key's length says.
+// --admin-algorithm names, or the one key's length says.
 func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte) error {
-	if name := cmd.String("management-algorithm"); name != "" {
+	if name := adminAlgorithmName(cmd); name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return usage("--management-algorithm %q: one of %s", name, names(administrationAlgorithms))
+			return usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
 		}
 		return explainAdministration(c.AuthenticateAdministrator(ctx, alg, key))
 	}
@@ -90,7 +112,7 @@ func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte) 
 	case 32:
 		tries = []piv.Algorithm{piv.AES256}
 	default:
-		return fmt.Errorf("a management key of %d bytes: 16, 24 or 32", len(key))
+		return fmt.Errorf("a administration key of %d bytes: 16, 24 or 32", len(key))
 	}
 	var err error
 	for _, alg := range tries {
@@ -110,9 +132,9 @@ func explainAdministration(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
-		return explained{msg: "the card does not take that management key", err: errors.Join(errWrongSecret, err)}
+		return explained{msg: "the card does not take that administration key", err: errors.Join(errWrongSecret, err)}
 	case errors.Is(err, iso7816.ErrIncorrectP1P2), errors.Is(err, iso7816.ErrIncorrectData):
-		return fmt.Errorf("the card refuses the management key's algorithm, or its exchange: set --management-algorithm (%w)", err)
+		return fmt.Errorf("the card refuses the administration key's algorithm, or its exchange: set --admin-algorithm (%w)", err)
 	}
 	return err
 }
@@ -248,7 +270,7 @@ func keyGenerateCommand() *cli.Command {
 		Usage:     "generate a key pair in SLOT, 9A, 9C, 9D or 9E, and write its public key as PEM",
 		ArgsUsage: "SLOT",
 		Description: "The key replaces the slot's; its certificate is left as it was. The card's " +
-			"management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for without echo.",
+			"administration key is read, in hex, from PIV_ADMIN_KEY or asked for without echo.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(generationSlots),
 		Flags: append([]cli.Flag{
@@ -327,7 +349,7 @@ func objectCommand() *cli.Command {
 				Name:          "put",
 				Usage:         "replace OBJECT's value with FILE's, or standard input's",
 				ArgsUsage:     "OBJECT [FILE]",
-				Description:   desc + " The card's management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
+				Description:   desc + " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(objectNames, files),
 				Flags: append([]cli.Flag{

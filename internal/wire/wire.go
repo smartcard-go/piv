@@ -174,7 +174,7 @@ type KeyTemplate struct {
 var Request = []byte{}
 
 // AdministrationKey is the key reference of the PIV Card Application
-// Administration Key, part 1 table 4: the card management key.
+// Administration Key, part 1 table 4: the card's administration key.
 const AdministrationKey = 0x9B
 
 // SecureMessagingKey is the PIV Secure Messaging key's reference, part 1

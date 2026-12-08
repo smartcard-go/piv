@@ -301,7 +301,7 @@ func issueCVCCommand() *cli.Command {
 		Name:  "cvc",
 		Usage: "write the CVC that vouches for the card's secure messaging key, signed by the content signer, SP 800-73-5 part 2 §4.1.5",
 		Description: "The key is --public-key's, or, with --generate, one the card makes in 04 for that cipher suite, which " +
-			"needs the management key (PIV_MANAGEMENT_KEY). The CVC names the card by the CHUID's Card UUID. It is " +
+			"needs the administration key (PIV_ADMIN_KEY). The CVC names the card by the CHUID's Card UUID. It is " +
 			"written to --out or standard output: how it goes onto the card SP 800-73-5 leaves to the card's maker. " +
 			"The signer is ECDSA, P-256 for cipher suite 2 and P-384 for 7; or, with --intermediate, an intermediate " +
 			"CVC's key, given as --intermediate-key, which the content signer's RSA key signed.",

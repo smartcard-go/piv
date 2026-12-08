@@ -124,11 +124,11 @@ const completionFlag = "--generate-shell-completion"
 
 // flagValues are the values of the flags whose values the command knows.
 var flagValues = map[string]candidates{
-	"--reader":               readerNames,
-	"-r":                     readerNames,
-	"--algorithm":            func() []candidate { return namesOf(keyAlgorithms) },
-	"--hash":                 func() []candidate { return namesOf(hashes) },
-	"--management-algorithm": func() []candidate { return namesOf(administrationAlgorithms) },
+	"--reader":          readerNames,
+	"-r":                readerNames,
+	"--algorithm":       func() []candidate { return namesOf(keyAlgorithms) },
+	"--hash":            func() []candidate { return namesOf(hashes) },
+	"--admin-algorithm": func() []candidate { return namesOf(administrationAlgorithms) },
 }
 
 func namesOf[V fmt.Stringer](m map[string]V) []candidate {

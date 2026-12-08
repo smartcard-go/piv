@@ -18,7 +18,7 @@ import (
 
 func managementKey(t *testing.T) {
 	t.Helper()
-	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
+	t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
 }
 
 func TestKeyGenerate(t *testing.T) {
@@ -43,12 +43,12 @@ func TestKeyGenerate(t *testing.T) {
 
 func TestAWrongManagementKey(t *testing.T) {
 	readers(t)
-	t.Setenv("PIV_MANAGEMENT_KEY", strings.Repeat("ab", 16))
+	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
 	_, err := execute(t, "key", "generate", "--reader", "Reader 0", "9d")
-	if err == nil || err.Error() != "the card does not take that management key" {
+	if err == nil || err.Error() != "the card does not take that administration key" {
 		t.Errorf("err = %v", err)
 	}
-	t.Setenv("PIV_MANAGEMENT_KEY", "not hex")
+	t.Setenv("PIV_ADMIN_KEY", "not hex")
 	if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9d"); err == nil || !strings.Contains(err.Error(), "hex") {
 		t.Errorf("err = %v", err)
 	}
@@ -61,7 +61,7 @@ func TestA24ByteManagementKeyIsTriedAsBoth(t *testing.T) {
 			card := readers(t)
 			key := bytes.Repeat([]byte{0x5A, 0xA5, 0x3C}, 8)
 			card.SetAdministrationKey(alg, key)
-			t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(key))
+			t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(key))
 			if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9e"); err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestAnotherAlgorithmRefusedWith6A80IsPassedOver(t *testing.T) {
 		}
 		return answer, err
 	}})
-	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(key))
+	t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(key))
 	if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9e"); err != nil {
 		t.Fatal(err)
 	}
@@ -168,5 +168,15 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 	bad := file(t, "bad.json", []byte(`{"Code": "1234"}`))
 	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--from-json", bad, "pairing-code"); err == nil {
 		t.Error("a pairing code of four digits was written")
+	}
+}
+
+// TestTheOlderNamesAreTaken is PIV_MANAGEMENT_KEY and --management-algorithm,
+// the names other tools give the administration key, taken still.
+func TestTheOlderNamesAreTaken(t *testing.T) {
+	readers(t)
+	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
+	if _, err := execute(t, "admin", "authenticate", "--management-algorithm", "aes128"); err != nil {
+		t.Error(err)
 	}
 }

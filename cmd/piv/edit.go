@@ -23,7 +23,7 @@ func objectEditCommand() *cli.Command {
 		ArgsUsage: "OBJECT",
 		Description: "OBJECT is one of " + names(typedObjects) + ". The editor is $VISUAL, or $EDITOR, or vi. " +
 			"An object the card does not hold starts empty; one the PIN guards asks for it. What you save is " +
-			"checked against SP 800-73-5 part 1 before the management key is asked for and it is written.",
+			"checked against SP 800-73-5 part 1 before the administration key is asked for and it is written.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
 		ShellComplete: completeArgs(objectNames),
 		Flags:         administrationFlags,

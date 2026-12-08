@@ -26,13 +26,13 @@ import (
 const (
 	exitFailure      = 1
 	exitUsage        = 2
-	exitWrongSecret  = 3 // a wrong PIN, PUK or management key
+	exitWrongSecret  = 3 // a wrong PIN, PUK or administration key
 	exitBlocked      = 4
 	exitNoCard       = 5 // no reader, no card, or no PIV application
 	exitEmpty        = 6 // the object or slot is empty
 	exitNotVerified  = 7 // a signature or an authentication that does not hold
 	exitInterrupted  = 130
-	exitCodesSummary = "Exit codes: 0 done, 1 failed, 2 usage, 3 a wrong PIN, PUK or management key, " +
+	exitCodesSummary = "Exit codes: 0 done, 1 failed, 2 usage, 3 a wrong PIN, PUK or administration key, " +
 		"4 blocked, 5 no card or no PIV application, 6 an empty object or slot, 7 a signature or authentication that does not hold."
 )
 

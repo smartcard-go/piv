@@ -187,7 +187,7 @@ func objectPutJSON(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("%s: %w", cmd.String("from-json"), err)
 	}
 	if _, err := v.MarshalBinary(); err != nil {
-		return err // before the management key is asked for
+		return err // before the administration key is asked for
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
 		if err := confirmObject(ctx, cmd, c, v.Tag()); err != nil {

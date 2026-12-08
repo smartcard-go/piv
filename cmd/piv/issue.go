@@ -104,7 +104,7 @@ func readPrivateKey(path string) (crypto.Signer, error) {
 }
 
 func issueCommand() *cli.Command {
-	management := " The card's management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for."
+	management := " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for."
 	return &cli.Command{
 		Name:  "issue",
 		Usage: "write and sign what an issuer puts on a card: the CHUID, the Security Object, the biometrics",

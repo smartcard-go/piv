@@ -46,7 +46,7 @@ func certSelfSignCommand() *cli.Command {
 		Usage:     "make a certificate for the key in SLOT, signed by it, and put it in SLOT: 9A, 9C or 9E",
 		ArgsUsage: "SLOT",
 		Description: slotHelp + " The key's public key is --public's, or its present certificate's. Putting " +
-			"the certificate wants the management key, read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
+			"the certificate wants the administration key, read, in hex, from PIV_ADMIN_KEY or asked for.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags: append([]cli.Flag{

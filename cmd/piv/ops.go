@@ -173,12 +173,12 @@ func pinForget(ctx context.Context, cmd *cli.Command) error {
 func adminCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "admin",
-		Usage: "the card's administrator, who holds the management key",
+		Usage: "the card's administrator, who holds the administration key",
 		Commands: []*cli.Command{{
 			Name:  "authenticate",
-			Usage: "check the management key: authenticate to the card, and the card to you",
+			Usage: "check the administration key: authenticate to the card, and the card to you",
 			Description: "Mutual authentication, SP 800-73-5 part 2 Appendix A.2, unless --one-way asks for A.1, " +
-				"which does not authenticate the card. The key is read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
+				"which does not authenticate the card. The key is read, in hex, from PIV_ADMIN_KEY or asked for.",
 			Flags: append([]cli.Flag{
 				&cli.BoolFlag{Name: "one-way", Usage: "authenticate to the card only, as Appendix A.1 has it"},
 			}, administrationFlags...),
@@ -202,24 +202,24 @@ func adminAuthenticate(ctx context.Context, cmd *cli.Command) error {
 			if err := explainAdministration(c.AuthenticateAdministratorOneWay(ctx, alg, key)); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.Root().Writer, "the card takes the management key (%v); the card was not authenticated\n", alg)
+			_, err = fmt.Fprintf(cmd.Root().Writer, "the card takes the administration key (%v); the card was not authenticated\n", alg)
 			return err
 		}
 		if err := administer(ctx, cmd, c, key); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(cmd.Root().Writer, "the card takes the management key, and proved it holds it")
+		_, err := fmt.Fprintln(cmd.Root().Writer, "the card takes the administration key, and proved it holds it")
 		return err
 	})
 }
 
-// administrationAlgorithm is the algorithm --management-algorithm names, or
+// administrationAlgorithm is the algorithm --admin-algorithm names, or
 // the one key's length says, AES-192 for 24 bytes.
 func administrationAlgorithm(cmd *cli.Command, key []byte) (piv.Algorithm, error) {
-	if name := cmd.String("management-algorithm"); name != "" {
+	if name := adminAlgorithmName(cmd); name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return 0, usage("--management-algorithm %q: one of %s", name, names(administrationAlgorithms))
+			return 0, usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
 		}
 		return alg, nil
 	}
@@ -231,5 +231,5 @@ func administrationAlgorithm(cmd *cli.Command, key []byte) (piv.Algorithm, error
 	case 32:
 		return piv.AES256, nil
 	}
-	return 0, usage("a management key of %d bytes: 16, 24 or 32", len(key))
+	return 0, usage("a administration key of %d bytes: 16, 24 or 32", len(key))
 }

@@ -53,7 +53,7 @@ func TestCompletingAFlagsValue(t *testing.T) {
 		{[]string{"piv", "pin", "status", "-r", completionFlag}, "Other card:reader 1"},
 		{[]string{"piv", "key", "generate", "--algorithm", completionFlag}, "eccp384:ECC P-384"},
 		{[]string{"piv", "key", "sign", "--hash", completionFlag}, "sha3-256:SHA3-256"},
-		{[]string{"piv", "cert", "put", "--management-algorithm", completionFlag}, "aes192:AES-192"},
+		{[]string{"piv", "cert", "put", "--admin-algorithm", completionFlag}, "aes192:AES-192"},
 	} {
 		var b strings.Builder
 		if !completeFlagValue(tc.args, &b) || !strings.Contains(b.String(), tc.want) {
