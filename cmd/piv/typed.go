@@ -53,7 +53,7 @@ func typedArg(cmd *cli.Command) (typed, error) {
 	name := strings.ToLower(cmd.StringArg("object"))
 	t, ok := typedObjects[name]
 	if !ok {
-		return typed{}, fmt.Errorf("%q is not an object: one of %s", cmd.StringArg("object"), names(typedObjects))
+		return typed{}, usage("%q is not an object: one of %s", cmd.StringArg("object"), names(typedObjects))
 	}
 	return t, nil
 }
@@ -101,18 +101,21 @@ func objectPutJSON(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	b, err := os.ReadFile(cmd.String("json"))
+	b, err := os.ReadFile(cmd.String("from-json"))
 	if err != nil {
 		return err
 	}
 	v := t.fresh()
 	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("%s: %w", cmd.String("json"), err)
+		return fmt.Errorf("%s: %w", cmd.String("from-json"), err)
 	}
 	if _, err := v.MarshalBinary(); err != nil {
 		return err // before the management key is asked for
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmObject(ctx, cmd, c, v.Tag()); err != nil {
+			return err
+		}
 		return c.Put(ctx, v)
 	})
 }

@@ -108,7 +108,7 @@ func TestCertPutAndDelete(t *testing.T) {
 	if out, err := execute(t, "cert", "get", "--reader", "Reader 0", "signature"); err != nil || !strings.Contains(out, "CERTIFICATE") {
 		t.Errorf("get = %q, %v", out, err)
 	}
-	if _, err := execute(t, "cert", "delete", "--reader", "Reader 0", "signature"); err != nil {
+	if _, err := execute(t, "cert", "delete", "--reader", "Reader 0", "--force", "signature"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := execute(t, "cert", "get", "--reader", "Reader 0", "signature"); err == nil {
@@ -154,7 +154,7 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 		t.Errorf("show:\n%s", out)
 	}
 	path := file(t, "printed.json", []byte(`{"Name": "A. Person", "Expiry": "2030-01-01T00:00:00Z", "IssuerIdentification": "NIST"}`))
-	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--json", path, "printed-information"); err != nil {
+	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--from-json", path, "printed-information"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PIV_PIN", "123456") // the PIN guards it
@@ -163,7 +163,7 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 		t.Errorf("show = %q, %v", out, err)
 	}
 	bad := file(t, "bad.json", []byte(`{"Code": "1234"}`))
-	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--json", bad, "pairing-code"); err == nil {
+	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "--from-json", bad, "pairing-code"); err == nil {
 		t.Error("a pairing code of four digits was written")
 	}
 }

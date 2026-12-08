@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -76,7 +75,7 @@ func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte) 
 	if name := cmd.String("management-algorithm"); name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return fmt.Errorf("--management-algorithm %q: one of %s", name, names(administrationAlgorithms))
+			return usage("--management-algorithm %q: one of %s", name, names(administrationAlgorithms))
 		}
 		return explainAdministration(c.AuthenticateAdministrator(ctx, alg, key))
 	}
@@ -109,7 +108,7 @@ func explainAdministration(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
-		return errors.New("the card does not take that management key")
+		return explained{msg: "the card does not take that management key", err: errors.Join(errWrongSecret, err)}
 	case errors.Is(err, iso7816.ErrIncorrectP1P2), errors.Is(err, iso7816.ErrIncorrectData):
 		return fmt.Errorf("the card refuses the management key's algorithm, or its exchange: set --management-algorithm (%w)", err)
 	}
@@ -132,10 +131,13 @@ func administered(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) erro
 	})
 }
 
+// slotArg is the slot the SLOT argument names.
 func slotArg(cmd *cli.Command) (piv.Slot, error) {
 	var s piv.Slot
-	err := s.UnmarshalText([]byte(cmd.StringArg("slot")))
-	return s, err
+	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
+		return 0, explained{msg: strings.TrimPrefix(err.Error(), "piv: "), err: errUsage}
+	}
+	return s, nil
 }
 
 func certPut(ctx context.Context, cmd *cli.Command) error {
@@ -155,6 +157,9 @@ func certPut(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmReplace(ctx, cmd, c, slot, "replace it"); err != nil {
+			return err
+		}
 		put := c.PutCertificate
 		if cmd.Bool("compress") {
 			put = c.PutCompressedCertificate
@@ -173,6 +178,13 @@ func certDelete(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
+		cert, err := c.Certificate(ctx, slot)
+		if err != nil {
+			return err // an empty slot has nothing to delete
+		}
+		if err := confirm(cmd, fmt.Sprintf("delete the certificate for %s in slot %v?", cert.Subject, slot)); err != nil {
+			return err
+		}
 		return c.DeleteCertificate(ctx, slot)
 	})
 }
@@ -184,10 +196,13 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 	}
 	alg, ok := keyAlgorithms[cmd.String("algorithm")]
 	if !ok {
-		return fmt.Errorf("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
+		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
 	}
 	var der []byte
 	err = administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmReplace(ctx, cmd, c, slot, "replace its key, which cannot be undone"); err != nil {
+			return err
+		}
 		key, err := c.GenerateKey(ctx, slot, alg)
 		if err != nil {
 			return err
@@ -208,10 +223,11 @@ func keyGenerateCommand() *cli.Command {
 		ArgsUsage: "SLOT",
 		Description: "The key replaces the slot's; its certificate is left as it was. The card's " +
 			"management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for without echo.",
-		Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}},
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+		ShellComplete: completeArgs(generationSlots),
 		Flags: append([]cli.Flag{
 			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
-			outFlag,
+			outFlag, forceFlag,
 		}, administrationFlags...),
 		Action: keyGenerate,
 	}
@@ -243,7 +259,7 @@ func objectArg(cmd *cli.Command) (tlv.Tag, error) {
 	if n, err := strconv.ParseUint(strings.TrimPrefix(name, "0x"), 16, 32); err == nil && n > 0 {
 		return tlv.Tag(n), nil
 	}
-	return 0, fmt.Errorf("%q is not an object: a tag in hex, or one of %s", cmd.StringArg("object"), names(objects))
+	return 0, usage("%q is not an object: a tag in hex, or one of %s", cmd.StringArg("object"), names(objects))
 }
 
 func objectCommand() *cli.Command {
@@ -265,64 +281,34 @@ func objectCommand() *cli.Command {
 				ArgsUsage: "OBJECT",
 				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
 					"it, or reads PIV_PIN.",
-				Arguments: []cli.Argument{&cli.StringArg{Name: "object"}},
-				Action:    objectShow,
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
+				ShellComplete: completeArgs(objectNames),
+				Action:        objectShow,
 			},
 			{
-				Name:      "get",
-				Usage:     "write OBJECT's value",
-				ArgsUsage: "OBJECT",
-				Arguments: []cli.Argument{&cli.StringArg{Name: "object"}},
-				Flags:     []cli.Flag{outFlag},
-				Action:    objectGet,
+				Name:          "get",
+				Usage:         "write OBJECT's value",
+				ArgsUsage:     "OBJECT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
+				ShellComplete: completeArgs(objectNames),
+				Flags:         []cli.Flag{outFlag},
+				Action:        objectGet,
 			},
 			{
-				Name:        "put",
-				Usage:       "replace OBJECT's value with FILE's, or standard input's",
-				ArgsUsage:   "OBJECT [FILE]",
-				Description: desc + " The card's management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
-				Arguments:   []cli.Argument{&cli.StringArg{Name: "object"}, &cli.StringArg{Name: "file"}},
+				Name:          "put",
+				Usage:         "replace OBJECT's value with FILE's, or standard input's",
+				ArgsUsage:     "OBJECT [FILE]",
+				Description:   desc + " The card's management key is read, in hex, from PIV_MANAGEMENT_KEY or asked for.",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}, &cli.StringArg{Name: "file"}},
+				ShellComplete: completeArgs(objectNames, files),
 				Flags: append([]cli.Flag{
-					&cli.StringFlag{Name: "json", Usage: "write the object as `FILE`'s JSON has it, as show writes it"},
+					&cli.StringFlag{Name: "from-json", Usage: "write the object as `FILE`'s JSON has it, as show writes it"},
+					forceFlag,
 				}, administrationFlags...),
 				Action: objectPut,
 			},
 		},
 	}
-}
-
-func objectList(ctx context.Context, cmd *cli.Command) error {
-	type row struct {
-		tag  tlv.Tag
-		name string
-	}
-	var rows []row
-	for name, tag := range objects {
-		rows = append(rows, row{tag, name})
-	}
-	slices.SortFunc(rows, func(a, b row) int { return strings.Compare(a.name, b.name) })
-	for s := range piv.Slots() {
-		tag, _ := s.CertificateObject()
-		rows = append(rows, row{tag, "certificate " + s.String()})
-	}
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		tw := tabwriter.NewWriter(cmd.Root().Writer, 0, 4, 2, ' ', 0)
-		for _, r := range rows {
-			value, err := c.Object(ctx, r.tag)
-			switch {
-			case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
-				_, _ = fmt.Fprintf(tw, "%v\t%s\tthe PIN guards it\n", r.tag, r.name)
-			case errors.Is(err, piv.ErrEmpty):
-				_, _ = fmt.Fprintf(tw, "%v\t%s\tempty\n", r.tag, r.name)
-			case errors.Is(err, iso7816.ErrFileNotFound):
-			case err != nil:
-				return err
-			default:
-				_, _ = fmt.Fprintf(tw, "%v\t%s\t%d bytes\n", r.tag, r.name, len(value))
-			}
-		}
-		return tw.Flush()
-	})
 }
 
 func objectGet(ctx context.Context, cmd *cli.Command) error {
@@ -338,11 +324,11 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 	}); err != nil {
 		return err
 	}
-	return output(cmd, value)
+	return outputBinary(cmd, value)
 }
 
 func objectPut(ctx context.Context, cmd *cli.Command) error {
-	if cmd.String("json") != "" {
+	if cmd.String("from-json") != "" {
 		return objectPutJSON(ctx, cmd)
 	}
 	object, err := objectArg(cmd)
@@ -354,6 +340,24 @@ func objectPut(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmObject(ctx, cmd, c, object); err != nil {
+			return err
+		}
 		return c.PutObject(ctx, object, value)
 	})
+}
+
+// confirmObject asks before replacing an object that holds something, or
+// that the PIN guards and so may.
+func confirmObject(ctx context.Context, cmd *cli.Command, c *piv.Card, object tlv.Tag) error {
+	value, err := c.Object(ctx, object)
+	switch {
+	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
+		return confirm(cmd, fmt.Sprintf("replace %s, which the PIN guards?", objectName(object)))
+	case errors.Is(err, iso7816.ErrFileNotFound): // piv.ErrEmpty too
+		return nil
+	case err != nil:
+		return err
+	}
+	return confirm(cmd, fmt.Sprintf("replace the %d bytes of %s?", len(value), objectName(object)))
 }

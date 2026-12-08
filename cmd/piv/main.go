@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,18 +19,18 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	err := newApp().Run(ctx, os.Args)
-	switch {
-	case err == nil:
+	if completeFlagValue(os.Args, os.Stdout) {
 		return 0
-	case errors.Is(err, context.Canceled):
-		return 130 // interrupted: not a failure worth a message
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "piv:", strings.TrimPrefix(err.Error(), "piv: "))
-	if coder, ok := errors.AsType[cli.ExitCoder](err); ok {
-		return coder.ExitCode()
+	err := newApp().Run(ctx, os.Args)
+	if err == nil {
+		return 0
 	}
-	return 1
+	code := exitCode(err)
+	if code != exitInterrupted { // an interruption is not a failure worth a message
+		_, _ = fmt.Fprintln(os.Stderr, "piv:", strings.TrimPrefix(err.Error(), "piv: "))
+	}
+	return code
 }
 
 func newApp() *cli.Command {
@@ -41,15 +40,21 @@ func newApp() *cli.Command {
 		Version:               version.Read().Long(),
 		EnableShellCompletion: true,
 		Suggest:               true,
+		Description:           exitCodesSummary,
 		ExitErrHandler:        func(context.Context, *cli.Command, error) {},
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return explained{msg: err.Error(), err: errUsage}
+		},
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "reader",
 				Aliases: []string{"r"},
-				Usage:   "use the card in this `NAME`d reader, rather than the first with a PIV application",
+				Usage:   "use the card in this reader: its `NAME`, the number piv list gives it, or a part of its name; else the first with a PIV application",
 				Sources: cli.EnvVars("PIV_READER"),
 			},
+			&cli.BoolFlag{Name: "json", Usage: "write what the command reports as JSON"},
+			&cli.BoolFlag{Name: "trace", Usage: "write each command sent to the card, and its answer, to standard error, secrets left out"},
 		},
-		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand(), keyCommand(), cardCommand(), objectCommand()},
+		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand(), keyCommand(), cardCommand(), objectCommand(), bioCommand()},
 	}
 }

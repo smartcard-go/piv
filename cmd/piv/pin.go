@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"text/tabwriter"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/urfave/cli/v3"
@@ -57,7 +55,7 @@ func pukCommand() *cli.Command {
 func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Reference, error) {
 	switch {
 	case cmd.Bool("global") && cmd.Bool("application"):
-		return 0, errors.New("--global and --application name different PINs")
+		return 0, usage("--global and --application name different PINs")
 	case cmd.Bool("global"):
 		return piv.GlobalPIN, nil
 	case cmd.Bool("application"):
@@ -66,60 +64,29 @@ func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Referenc
 	return c.PrimaryPIN(ctx)
 }
 
-// explainPIN says what a failed PIN means, in words.
+// explainPIN says what a failed PIN means, in words, keeping the cause.
 func explainPIN(ref piv.Reference, err error) error {
+	say := func(format string, args ...any) error { return explained{msg: fmt.Sprintf(format, args...), err: err} }
 	switch s, _ := errors.AsType[iso7816.Status](err); {
 	case errors.Is(err, iso7816.ErrVerificationFailed):
 		n, _ := s.RetriesLeft()
-		return fmt.Errorf("wrong %v: %d tries left", ref, n)
+		if n == 0 && ref == piv.ApplicationPIN {
+			return say("wrong %v, which is now blocked: set a new one with piv pin unblock", ref)
+		}
+		if n == 0 {
+			return say("wrong %v, which is now blocked", ref)
+		}
+		return say("wrong %v: %d tries left", ref, n)
 	case errors.Is(err, iso7816.ErrAuthenticationBlocked) && ref == piv.ApplicationPIN:
-		return fmt.Errorf("the %v is blocked: set a new one with piv pin unblock", ref)
+		return say("the %v is blocked: set a new one with piv pin unblock", ref)
 	case errors.Is(err, iso7816.ErrAuthenticationBlocked):
-		return fmt.Errorf("the %v is blocked", ref)
+		return say("the %v is blocked", ref)
 	case errors.Is(err, iso7816.ErrReferenceDataNotFound):
-		return fmt.Errorf("the card has no %v", ref)
+		return say("the card has no %v", ref)
 	case errors.Is(err, iso7816.ErrIncorrectData):
-		return fmt.Errorf("the card does not accept the new %v", ref)
+		return say("the card does not accept the new %v", ref)
 	}
 	return err
-}
-
-func pinStatus(ctx context.Context, cmd *cli.Command) error {
-	return onCard(ctx, cmd, func(c *piv.Card) error { return writePINStatus(ctx, cmd.Root().Writer, c) })
-}
-
-func writePINStatus(ctx context.Context, w io.Writer, c *piv.Card) error {
-	refs := []piv.Reference{piv.ApplicationPIN}
-	if d, err := c.Discovery(ctx); err == nil && d.GlobalPIN {
-		refs = append(refs, piv.GlobalPIN)
-	}
-	primary, err := c.PrimaryPIN(ctx)
-	if err != nil {
-		return err
-	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	for _, ref := range refs {
-		st, err := c.VerificationStatus(ctx, ref)
-		if err != nil {
-			return err
-		}
-		first := ""
-		if ref == primary && len(refs) > 1 {
-			first = " (asked for first)"
-		}
-		_, _ = fmt.Fprintf(tw, "%v%s\t%s\n", ref, first, describeStatus(st))
-	}
-	return tw.Flush()
-}
-
-func describeStatus(st piv.VerificationStatus) string {
-	switch {
-	case st.Verified:
-		return "verified"
-	case st.Blocked:
-		return "blocked"
-	}
-	return fmt.Sprintf("%d tries left", st.Retries)
 }
 
 func pinVerify(ctx context.Context, cmd *cli.Command) error {
@@ -193,15 +160,4 @@ func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", piv.ApplicationPIN)
 		return err
 	})
-}
-
-// onCard runs fn on the PIV application of the reader the command picks, in
-// one transaction.
-func onCard(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) error) error {
-	r, err := pickReader(ctx, cmd)
-	if err != nil {
-		return err
-	}
-	_, err = withCard(ctx, r, func(c *piv.Card) (struct{}, error) { return struct{}{}, fn(c) })
-	return err
 }

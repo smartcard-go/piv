@@ -88,9 +88,10 @@ func TestListShowsThePIVApplicationInEachReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Empty: no card\nOther card: no PIV application\nReader 0: PIV 1.0\n"
-	if out != want {
-		t.Errorf("list said\n%s\nwant\n%s", out, want)
+	for _, want := range []string{"0 Empty no card", "1 Other card no PIV application", "2 Reader 0 PIV 1.0"} {
+		if !says(out, want) {
+			t.Errorf("list does not say %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -110,7 +111,7 @@ func TestInfoFindsTheReaderWithAPIVApplication(t *testing.T) {
 		"version 1.0",
 		"PIN application PIN",
 		"CHUID card 3f2504e0-4f89-41d3-9a0c-0305e82c3301, expires 2030-01-01",
-		"9A (PIV authentication) CN=alice, expires 2027-01-01",
+		"9A (PIV authentication) CN=alice ECC P-256 expires 2027-01-01",
 	} {
 		if !says(out, want) {
 			t.Errorf("info does not say %q:\n%s", want, out)

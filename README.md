@@ -241,36 +241,66 @@ tested against it meets what a card's long answers look like.
 go install github.com/smartcard-go/piv/cmd/piv@latest
 ```
 
+The commands are `piv NOUN VERB`, one noun for each part of the standard:
+
 ```
-piv list                 # the readers, and the PIV application in each
-piv info                 # version, PINs, CHUID and certificates
-piv cert get 9a          # the certificate in a slot, as PEM
-piv cert put 9a FILE     # put one in it; delete to empty it
-piv pin status           # whether each PIN is verified, and the tries left
-piv pin verify           # present the PIN
-piv pin change           # change it, given the current one
-piv pin unblock          # set a new one with the PUK
-piv puk change           # change the PUK
-piv key sign 9c FILE     # sign FILE's SHA-256 (--hash, --pss); --out for a file
-piv key decrypt 9d FILE  # PKCS #1 v1.5, or --oaep
-piv key agree 9d PEER    # the ECDH secret with PEER's public key, in hex
-piv card authenticate --roots CA.pem   # PKI-AUTH; --card for PKI-CAK
-piv card verify --roots CA.pem         # the CHUID's signature, and the Security Object
-piv key generate 9c      # a new key pair (--algorithm); writes its public key
-piv object list          # the objects the card holds
-piv object show chuid    # an object decoded, as JSON; put --json FILE writes one
-piv object get chuid     # an object's raw value; put to replace it
+piv list                       # the readers, numbered, and the PIV application in each
+piv info [--roots CA.pem]      # what the card holds, with no PIN: PINs, CHUID, each slot's certificate
+
+piv key generate 9c            # a new key pair (--algorithm eccp384); writes its public key
+piv cert request 9c --subject "CN=A. Person,O=Agency"   # a CSR, signed by the card's key
+piv cert selfsign 9c --subject "CN=A. Person"           # a self-signed certificate, put in the slot
+piv cert get|put|delete 9c     # the certificate in a slot
+
+piv key sign 9c FILE --out SIG # sign FILE's SHA-256 (--hash, --pss)
+piv key decrypt 9d FILE        # PKCS #1 v1.5, or --oaep
+piv key agree 9d PEER          # the ECDH secret with PEER's public key, in hex
+
+piv pin status|verify|change|unblock
+piv puk change
+
+piv object list|show|get|put chuid      # show decodes; put --from-json writes what show wrote
+piv bio show|export face                # the biometrics, decoded; export writes the image
+piv bio verify --roots CA.pem           # their signatures, against the CHUID
+piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK
+piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object
 ```
 
-A PIN, or the management key in hex, is asked for without echo, a new PIN
-twice; scripts set `PIV_MANAGEMENT_KEY`. The management key's algorithm is
-what its length says, AES-192 then 3DES for 24 bytes, unless
-`--management-algorithm` names it. For scripts, set
-`PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK` and `PIV_NEW_PUK` instead. `--global` or
-`--application` chooses the PIN where the card has both; otherwise it is the
-one the Discovery Object puts first.
+**Secrets.** A PIN, the PUK, or the management key in hex is asked for without
+echo, a new one twice. Scripts set `PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK`,
+`PIV_NEW_PUK` and `PIV_MANAGEMENT_KEY` instead. The management key's algorithm
+is what its length says, AES-192 then 3DES for 24 bytes, unless
+`--management-algorithm` names it. `--global` or `--application` chooses the
+PIN where the card has both; otherwise it is the one the Discovery Object puts
+first.
 
-With no `--reader`, it uses the first reader whose card has a PIV application.
+**Readers.** `--reader` takes a reader's name, the number `piv list` gives it,
+or a part of its name no other reader's has. Without it, `piv` uses the first
+reader whose card has a PIV application.
+
+**Scripts.** `--json` writes what a command reports as JSON, whose fields are
+added to, not changed. Binary output (a signature, plaintext, an image) is not
+written to a terminal: give `--out`, or redirect it. A command that would
+replace a key or certificate in use, or an object that holds something, asks
+first, or wants `--force`. The exit code says what went wrong:
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | failed |
+| 2 | usage |
+| 3 | a wrong PIN, PUK or management key |
+| 4 | blocked |
+| 5 | no card, or no PIV application |
+| 6 | the object or slot is empty |
+| 7 | a signature or authentication that does not hold |
+
+**Tracing.** `--trace` writes every command sent to the card and its answer to
+standard error, decoded where it can be; PINs, the PUK, the management key's
+exchange, and what a key decrypts are left out.
+
+**Completion.** `piv completion bash|zsh|fish|pwsh` writes the shell's script:
+commands, flags, slots, objects and readers complete, each with what it is.
 
 ## Layout
 

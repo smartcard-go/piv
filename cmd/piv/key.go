@@ -73,9 +73,10 @@ func keyCommand() *cli.Command {
 				ArgsUsage: "SLOT [FILE]",
 				Description: slotHelp + " The data is hashed with --hash, then signed: ECDSA as ASN.1 " +
 					"DER, RSA as PKCS #1 v1.5 or, with --pss, PSS with a salt the hash's size.",
-				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
-				Flags:     []cli.Flag{hashFlag, &cli.BoolFlag{Name: "pss", Usage: "sign with RSA PSS"}, publicFlag, outFlag},
-				Action:    keySign,
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
+				ShellComplete: completeArgs(signingSlots, files),
+				Flags:         []cli.Flag{hashFlag, &cli.BoolFlag{Name: "pss", Usage: "sign with RSA PSS"}, publicFlag, outFlag},
+				Action:        keySign,
 			},
 			{
 				Name:      "decrypt",
@@ -83,9 +84,10 @@ func keyCommand() *cli.Command {
 				ArgsUsage: "SLOT [FILE]",
 				Description: slotHelp + " The ciphertext is PKCS #1 v1.5 or, with --oaep, OAEP with " +
 					"--hash for both the label and MGF1.",
-				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
-				Flags:     []cli.Flag{&cli.BoolFlag{Name: "oaep", Usage: "decrypt RSA OAEP"}, hashFlag, publicFlag, outFlag},
-				Action:    keyDecrypt,
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
+				ShellComplete: completeArgs(establishingSlots, files),
+				Flags:         []cli.Flag{&cli.BoolFlag{Name: "oaep", Usage: "decrypt RSA OAEP"}, hashFlag, publicFlag, outFlag},
+				Action:        keyDecrypt,
 			},
 			{
 				Name:      "agree",
@@ -93,9 +95,10 @@ func keyCommand() *cli.Command {
 				ArgsUsage: "SLOT PEER",
 				Description: slotHelp + " PEER is a PEM public key or certificate. The shared secret, " +
 					"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
-				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "peer"}},
-				Flags:     []cli.Flag{publicFlag, outFlag},
-				Action:    keyAgree,
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "peer"}},
+				ShellComplete: completeArgs(establishingSlots, files),
+				Flags:         []cli.Flag{publicFlag, outFlag},
+				Action:        keyAgree,
 			},
 		},
 	}
@@ -104,7 +107,7 @@ func keyCommand() *cli.Command {
 func keySign(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
-		return fmt.Errorf("--hash %q: one of %s", cmd.String("hash"), hashNames())
+		return usage("--hash %q: one of %s", cmd.String("hash"), hashNames())
 	}
 	data, err := input(cmd)
 	if err != nil {
@@ -118,7 +121,7 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("pss") {
 		opts = &rsa.PSSOptions{Hash: h, SaltLength: rsa.PSSSaltLengthEqualsHash}
 	}
-	return useKey(ctx, cmd, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
 		return k.Sign(ctx, digest, opts, o)
 	})
 }
@@ -126,7 +129,7 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
-		return fmt.Errorf("--hash %q: one of %s", cmd.String("hash"), hashNames())
+		return usage("--hash %q: one of %s", cmd.String("hash"), hashNames())
 	}
 	ciphertext, err := input(cmd)
 	if err != nil {
@@ -136,7 +139,7 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("oaep") {
 		opts = &rsa.OAEPOptions{Hash: h}
 	}
-	return useKey(ctx, cmd, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
 		return k.Decrypt(ctx, ciphertext, opts, o)
 	})
 }
@@ -150,7 +153,7 @@ func keyAgree(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return useKey(ctx, cmd, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, false, func(k *piv.Key, o piv.Option) ([]byte, error) {
 		z, err := k.ECDH(ctx, peer, o)
 		if err != nil {
 			return nil, err
@@ -173,9 +176,9 @@ func ecdhKey(public crypto.PublicKey) (*ecdh.PublicKey, error) {
 
 // useKey runs fn with the key in the command's slot, asking for the PIN where
 // the card wants it, and writes what fn returns to --out or standard output.
-func useKey(ctx context.Context, cmd *cli.Command, fn func(*piv.Key, piv.Option) ([]byte, error)) error {
-	var slot piv.Slot
-	if err := slot.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
+func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.Key, piv.Option) ([]byte, error)) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
 		return err
 	}
 	var public crypto.PublicKey
@@ -190,7 +193,7 @@ func useKey(ctx context.Context, cmd *cli.Command, fn func(*piv.Key, piv.Option)
 		return err
 	}
 	var prompt pinPrompt
-	out, err := withCard(ctx, r, func(c *piv.Card) ([]byte, error) {
+	out, err := withCard(ctx, cmd, r, func(c *piv.Card) ([]byte, error) {
 		key, err := keyOf(ctx, c, slot, public)
 		if err != nil {
 			return nil, err
@@ -200,6 +203,9 @@ func useKey(ctx context.Context, cmd *cli.Command, fn func(*piv.Key, piv.Option)
 	defer clear(out)
 	if err != nil {
 		return prompt.explain(err)
+	}
+	if binaryOut {
+		return outputBinary(cmd, out)
 	}
 	return output(cmd, out)
 }
@@ -268,16 +274,6 @@ func input(cmd *cli.Command) ([]byte, error) {
 		return os.ReadFile(path)
 	}
 	return io.ReadAll(cmd.Root().Reader)
-}
-
-// output writes b to --out, readable by its owner alone, or else to standard
-// output.
-func output(cmd *cli.Command, b []byte) error {
-	if path := cmd.String("out"); path != "" {
-		return os.WriteFile(path, b, 0o600)
-	}
-	_, err := cmd.Root().Writer.Write(b)
-	return err
 }
 
 func cardCommand() *cli.Command {
@@ -382,7 +378,7 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	var prompt pinPrompt
-	cert, err := withCard(ctx, r, func(c *piv.Card) (*x509.Certificate, error) {
+	cert, err := withCard(ctx, cmd, r, func(c *piv.Card) (*x509.Certificate, error) {
 		cert, _, err := c.Authenticate(ctx, slot, verify, prompt.option())
 		return cert, err
 	})
