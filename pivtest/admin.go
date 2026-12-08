@@ -151,6 +151,17 @@ func writable(object tlv.Tag) bool {
 	return false
 }
 
+// SetObjectCapacity sets the most bytes of contents the card holds of any
+// one data object, a certificate's included, as a card's memory bounds them:
+// a YubiKey's are 3,052, where SP 800-73-5 sizes the Cardholder Facial
+// Image's container at 12,704. PUT DATA of more is refused with
+// iso7816.ErrNotEnoughMemory, 6A84. Zero, the default, sets no limit.
+func (c *Card) SetObjectCapacity(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.capacity = n
+}
+
 // putData answers PUT DATA, as SP 800-73-5 part 2 §3.3.1 has it.
 func (c *Card) putData(cmd iso7816.Command) []byte {
 	switch {
@@ -179,6 +190,9 @@ func (c *Card) putData(cmd iso7816.Command) []byte {
 	}
 	if !writable(object) {
 		return status(iso7816.ErrIncorrectData)
+	}
+	if c.capacity > 0 && len(value) > c.capacity {
+		return status(iso7816.ErrNotEnoughMemory)
 	}
 	c.setObject(object, append([]byte{}, value...))
 	return status(iso7816.StatusOK)

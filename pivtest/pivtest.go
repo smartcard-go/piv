@@ -61,6 +61,7 @@ type Card struct {
 	selected bool
 	pending  []byte // the rest of an answer, for GET RESPONSE
 	chained  []byte // the data of a command chain so far
+	capacity int    // the most bytes of contents an object holds; 0 for no limit
 
 	pin, puk  *secret
 	globalPIN *secret // nil where the card has no Global PIN

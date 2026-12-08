@@ -260,3 +260,22 @@ func TestGenerateKeyIsTable11s(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A card holds so much of an object: PUT DATA of more is refused with 6A84,
+// and the object is left as it was.
+func TestObjectCapacity(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetObjectCapacity(100)
+	c := administered(t, card)
+	if err := c.PutObject(t.Context(), piv.ObjectKeyHistory, bytes.Repeat([]byte{0x01}, 60)); err != nil {
+		t.Fatalf("an object within the capacity: %v", err)
+	}
+	err := c.PutObject(t.Context(), piv.ObjectKeyHistory, bytes.Repeat([]byte{0x02}, 300))
+	if !errors.Is(err, iso7816.ErrNotEnoughMemory) {
+		t.Errorf("an object past the capacity: %v, want ErrNotEnoughMemory", err)
+	}
+	got, err := c.Object(t.Context(), piv.ObjectKeyHistory)
+	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{0x01}, 60)) {
+		t.Errorf("the object is now %x, %v", got, err)
+	}
+}
