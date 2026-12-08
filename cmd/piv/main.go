@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -33,14 +34,32 @@ func run() int {
 	return code
 }
 
+// The categories piv's help groups its commands in. Help lists them in the
+// order of their names, which is the order a newcomer wants them in.
+const (
+	categoryOverview     = "Card: what it holds"
+	categoryCardholder   = "Cardholder: PINs and biometrics"
+	categoryKeys         = "Keys and certificates"
+	categoryObjects      = "Objects: the card's data"
+	categoryVerification = "Trust: verifying the card"
+	categoryManagement   = "Writing: administering and issuing the card"
+)
+
+func category(name string, cmds ...*cli.Command) []*cli.Command {
+	for _, c := range cmds {
+		c.Category = name
+	}
+	return cmds
+}
+
 func newApp() *cli.Command {
-	return &cli.Command{
+	app := &cli.Command{
 		Name:                  "piv",
 		Usage:                 "use the PIV application of a smart card or security key, as SP 800-73-5 defines it",
 		Version:               version.Read().Long(),
 		EnableShellCompletion: true,
 		Suggest:               true,
-		Description:           exitCodesSummary,
+		Description:           gettingStarted,
 		ExitErrHandler:        func(context.Context, *cli.Command, error) {},
 		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
 			return explained{msg: err.Error(), err: errUsage}
@@ -55,6 +74,15 @@ func newApp() *cli.Command {
 			&cli.BoolFlag{Name: "json", Usage: "write what the command reports as JSON"},
 			&cli.BoolFlag{Name: "trace", Usage: "write each command sent to the card, and its answer, to standard error, secrets left out"},
 		},
-		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand(), keyCommand(), cardCommand(), objectCommand(), bioCommand()},
+		Commands: slices.Concat(
+			category(categoryOverview, listCommand(), infoCommand()),
+			category(categoryCardholder, pinCommand(), pukCommand(), bioCommand()),
+			category(categoryKeys, keyCommand(), certCommand()),
+			category(categoryObjects, objectCommand()),
+			category(categoryVerification, cardCommand()),
+			category(categoryManagement, adminCommand(), issueCommand()),
+		),
 	}
+	addExamples(app)
+	return app
 }

@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -103,18 +102,6 @@ func certSelfSign(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      subject,
-		NotBefore:    now.Add(-time.Minute),
-		NotAfter:     now.AddDate(0, 0, cmd.Int("days")),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-	}
 	var prompt pinPrompt
 	err = administered(ctx, cmd, func(c *piv.Card) error {
 		if err := confirmReplace(ctx, cmd, c, slot, "replace the certificate"); err != nil {
@@ -124,13 +111,9 @@ func certSelfSign(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key.Signer(ctx, prompt.option()))
+		cert, err := selfSigned(ctx, key, &subject, cmd.Int("days"), prompt.option())
 		if err != nil {
 			return prompt.explain(err)
-		}
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return err
 		}
 		if err := c.PutCertificate(ctx, slot, cert); err != nil {
 			return err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -75,9 +76,7 @@ func objectShow(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return prompt.explain(err)
 		}
-		enc := json.NewEncoder(cmd.Root().Writer)
-		enc.SetIndent("", "  ")
-		return enc.Encode(v)
+		return report(cmd, v, func(w io.Writer) error { return writeFields(w, v) })
 	})
 }
 

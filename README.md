@@ -241,29 +241,41 @@ tested against it meets what a card's long answers look like.
 go install github.com/smartcard-go/piv/cmd/piv@latest
 ```
 
-The commands are `piv NOUN VERB`, one noun for each part of the standard:
+The commands are `piv NOUN VERB`, one noun for each part of the standard, and
+`piv --help` groups them by task. Every command's help has examples.
 
 ```
+# Card: what it holds
 piv list                       # the readers, numbered, and the PIV application in each
-piv info [--roots CA.pem]      # what the card holds, with no PIN: PINs, CHUID, each slot's certificate
+piv info [--roots CA.pem]      # PINs, CHUID, each slot's certificate; with --roots, the signatures
 
-piv key generate 9c            # a new key pair (--algorithm eccp384); writes its public key
-piv cert request 9c --subject "CN=A. Person,O=Agency"   # a CSR, signed by the card's key
-piv cert selfsign 9c --subject "CN=A. Person"           # a self-signed certificate, put in the slot
-piv cert get|put|delete 9c     # the certificate in a slot
+# Cardholder: PINs and biometrics
+piv pin status|verify|change|unblock|forget     # --global for the Global PIN
+piv puk change
+piv bio show|export face       # the biometrics, decoded; export writes the image
+piv bio verify --roots CA.pem  # their signatures, against the CHUID
 
-piv key sign 9c FILE --out SIG # sign FILE's SHA-256 (--hash, --pss)
+# Keys and certificates
+piv key generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
+piv cert request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key
+piv cert get|put|delete|selfsign 9a
+piv key public 9a              # the key's public key, from its certificate
+piv key sign 9c FILE --out SIG # SHA-256 by default (--hash, --pss); key verify checks it
 piv key decrypt 9d FILE        # PKCS #1 v1.5, or --oaep
 piv key agree 9d PEER          # the ECDH secret with PEER's public key, in hex
 
-piv pin status|verify|change|unblock
-piv puk change
+# Objects: the card's data
+piv object list|show|edit|get|put printed-information   # edit opens $EDITOR
 
-piv object list|show|get|put chuid      # show decodes; put --from-json writes what show wrote
-piv bio show|export face                # the biometrics, decoded; export writes the image
-piv bio verify --roots CA.pem           # their signatures, against the CHUID
+# Trust: verifying the card
 piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK
-piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object
+piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object's hashes
+
+# Writing: administering and issuing the card
+piv admin authenticate [--one-way]      # check the management key
+piv issue chuid --expiry 2031-12-31 --signer-cert S.pem --signer-key S.key
+piv issue bio face portrait.jpg --signer-cert S.pem --signer-key S.key
+piv issue security-object --signer-cert S.pem --signer-key S.key
 ```
 
 **Secrets.** A PIN, the PUK, or the management key in hex is asked for without

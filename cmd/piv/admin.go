@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -198,7 +200,20 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 	if !ok {
 		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
 	}
+	var subject *pkix.Name
+	if s := cmd.String("selfsign"); s != "" {
+		n, err := parseName(s)
+		if err != nil {
+			return err
+		}
+		if slot == piv.SlotKeyManagement {
+			return usage("--selfsign: the key management key does not sign, SP 800-73-5 part 2 §3.2.4; request its certificate from a CA")
+		}
+		subject = &n
+	}
 	var der []byte
+	var prompt pinPrompt
+	var cert *x509.Certificate
 	err = administered(ctx, cmd, func(c *piv.Card) error {
 		if err := confirmReplace(ctx, cmd, c, slot, "replace its key, which cannot be undone"); err != nil {
 			return err
@@ -207,11 +222,22 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		der, err = x509.MarshalPKIXPublicKey(key.Public())
-		return err
+		if der, err = x509.MarshalPKIXPublicKey(key.Public()); err != nil {
+			return err
+		}
+		if subject == nil {
+			return nil
+		}
+		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days"), prompt.option()); err != nil {
+			return prompt.explain(err)
+		}
+		return c.PutCertificate(ctx, slot, cert)
 	})
 	if err != nil {
 		return err
+	}
+	if cert != nil {
+		_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
 	}
 	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
@@ -227,6 +253,8 @@ func keyGenerateCommand() *cli.Command {
 		ShellComplete: completeArgs(generationSlots),
 		Flags: append([]cli.Flag{
 			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
+			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
+			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
 			outFlag, forceFlag,
 		}, administrationFlags...),
 		Action: keyGenerate,
@@ -267,7 +295,7 @@ func objectCommand() *cli.Command {
 		"A value is the object's, without the 53 (or 7E, 7F61) it is wrapped in."
 	return &cli.Command{
 		Name:        "object",
-		Usage:       "the card's data objects: list, show, get and put",
+		Usage:       "the card's data objects: list, show, edit, get and put",
 		Description: desc,
 		Commands: []*cli.Command{
 			{
@@ -285,6 +313,7 @@ func objectCommand() *cli.Command {
 				ShellComplete: completeArgs(objectNames),
 				Action:        objectShow,
 			},
+			objectEditCommand(),
 			{
 				Name:          "get",
 				Usage:         "write OBJECT's value",

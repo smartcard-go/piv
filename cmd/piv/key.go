@@ -64,9 +64,11 @@ const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authent
 func keyCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "key",
-		Usage: "the private key in a slot: generate, sign, decrypt and agree",
+		Usage: "the key in a slot: generate, public, sign, verify, decrypt and agree",
 		Commands: []*cli.Command{
 			keyGenerateCommand(),
+			keyPublicCommand(),
+			keyVerifyCommand(),
 			{
 				Name:      "sign",
 				Usage:     "sign FILE, or standard input, with the key in SLOT: 9A, 9C or 9E",

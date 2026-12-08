@@ -234,7 +234,7 @@ func TestParseName(t *testing.T) {
 }
 
 // contentSigner is a CA and a content signing certificate it issued.
-func contentSigner(t *testing.T) (ca *x509.Certificate, cert *x509.Certificate, key crypto.Signer) {
+func newContentSigner(t *testing.T) (ca *x509.Certificate, cert *x509.Certificate, key crypto.Signer) {
 	t.Helper()
 	ca, caKey := authority(t)
 	k := ecKey(t)
@@ -258,7 +258,7 @@ func contentSigner(t *testing.T) (ca *x509.Certificate, cert *x509.Certificate, 
 
 func TestBio(t *testing.T) {
 	card := readers(t)
-	ca, signer, key := contentSigner(t)
+	ca, signer, key := newContentSigner(t)
 	ch := piv.CHUID{FASCN: make([]byte, 25), Expiry: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)}
 	ch, err := ch.Signed(signer, key, crypto.SHA256)
 	if err != nil {

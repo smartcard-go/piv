@@ -20,7 +20,7 @@ var pinFlags = []cli.Flag{
 func pinCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "pin",
-		Usage: "the cardholder's PINs: status, verify, change and unblock",
+		Usage: "the cardholder's PINs: status, verify, change, unblock and forget",
 		Description: "Each command is about the PIN the card's Discovery Object puts first, unless " +
 			"--global or --application names one. A PIN is asked for without echo, or read from " +
 			"PIV_PIN, and a new one from PIV_NEW_PIN.",
@@ -33,6 +33,7 @@ func pinCommand() *cli.Command {
 				Usage:  "set a new application PIN with the PUK (PIV_PUK), unblocking it",
 				Action: pinUnblock,
 			},
+			pinForgetCommand(),
 		},
 	}
 }
