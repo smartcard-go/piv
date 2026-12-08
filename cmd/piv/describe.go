@@ -1,0 +1,376 @@
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"uuid"
+
+	"github.com/smartcard-go/cms"
+
+	"github.com/smartcard-go/piv"
+)
+
+// node is a line of a breakdown: a label, a value, and what it holds,
+// indented below it.
+type node struct {
+	label, value string
+	children     []node
+}
+
+func leaf(label, value string) node { return node{label: label, value: value} }
+
+// writeTree writes nodes as a table, each level indented two spaces more.
+func writeTree(w io.Writer, nodes []node) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var walk func(ns []node, depth int)
+	walk = func(ns []node, depth int) {
+		for _, n := range ns {
+			_, _ = fmt.Fprintf(tw, "%s%s\t%s\n", strings.Repeat("  ", depth), n.label, n.value)
+			walk(n.children, depth+1)
+		}
+	}
+	walk(nodes, 0)
+	return tw.Flush()
+}
+
+func hexOf(b []byte) string {
+	if len(b) == 0 {
+		return "-"
+	}
+	return strings.ToUpper(hex.EncodeToString(b))
+}
+
+func dateOf(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.Format(time.DateOnly)
+}
+
+// oidNames are the object identifiers the PIV documents use, by name: FIPS
+// 201-3 Appendix B, RFC 5652 and RFC 4530, NIST's algorithms, ICAO 9303, and
+// the Federal PKI's policies.
+var oidNames = map[string]string{
+	"2.16.840.1.101.3.6.1":  "id-PIV-CHUIDSecurityObject",
+	"2.16.840.1.101.3.6.2":  "id-PIV-biometricObject",
+	"2.16.840.1.101.3.6.3":  "pivCardholder-Name",
+	"2.16.840.1.101.3.6.4":  "pivCardholder-DN",
+	"2.16.840.1.101.3.6.5":  "pivSigner-DN",
+	"2.16.840.1.101.3.6.6":  "pivFASC-N",
+	"2.16.840.1.101.3.6.7":  "id-PIV-content-signing",
+	"2.16.840.1.101.3.6.8":  "id-PIV-cardAuth",
+	"2.23.136.1.1.1":        "LDS Security Object (ICAO 9303)",
+	"1.3.27.1.1.1":          "LDS Security Object (ICAO 9303, the 1.3.27 arc)",
+	"2.16.840.1.101.3.8.7":  "id-fpki-pivi-content-signing",
+	"1.2.840.113549.1.7.1":  "id-data",
+	"1.2.840.113549.1.9.3":  "content type",
+	"1.2.840.113549.1.9.4":  "message digest",
+	"1.2.840.113549.1.9.5":  "signing time",
+	"1.3.6.1.1.16.4":        "entryUUID",
+	"1.2.840.113549.1.9.15": "S/MIME capabilities",
+
+	"2.16.840.1.101.3.4.2.1": "SHA-256",
+	"2.16.840.1.101.3.4.2.2": "SHA-384",
+	"2.16.840.1.101.3.4.2.3": "SHA-512",
+	"1.2.840.10045.4.3.2":    "ECDSA with SHA-256",
+	"1.2.840.10045.4.3.3":    "ECDSA with SHA-384",
+	"1.2.840.10045.4.3.4":    "ECDSA with SHA-512",
+	"1.2.840.10045.2.1":      "ECDSA",
+	"1.2.840.113549.1.1.1":   "RSA (PKCS #1 v1.5)",
+	"1.2.840.113549.1.1.11":  "RSA with SHA-256",
+	"1.2.840.113549.1.1.12":  "RSA with SHA-384",
+	"1.2.840.113549.1.1.13":  "RSA with SHA-512",
+	"1.2.840.113549.1.1.10":  "RSASSA-PSS",
+
+	"1.3.6.1.5.5.7.3.2":      "client authentication",
+	"1.3.6.1.5.5.7.3.4":      "email protection",
+	"1.3.6.1.4.1.311.20.2.2": "smart card logon",
+	"1.3.6.1.5.2.3.4":        "PKINIT client authentication",
+	"2.5.29.37.0":            "any",
+	"1.3.6.1.4.1.311.20.2.3": "user principal name",
+
+	"2.16.840.1.101.3.2.1.3.7":  "id-fpki-common-hardware",
+	"2.16.840.1.101.3.2.1.3.13": "id-fpki-common-authentication",
+	"2.16.840.1.101.3.2.1.3.17": "id-fpki-common-cardAuth",
+	"2.16.840.1.101.3.2.1.3.18": "id-fpki-certpcy-pivi-hardware",
+	"2.16.840.1.101.3.2.1.3.19": "id-fpki-certpcy-pivi-cardAuth",
+	"2.16.840.1.101.3.2.1.3.20": "id-fpki-certpcy-pivi-contentSigning",
+	"2.16.840.1.101.3.2.1.3.39": "id-fpki-common-piv-contentSigning",
+}
+
+// oidName is oid by name, with its number.
+func oidName(oid asn1.ObjectIdentifier) string {
+	if name, ok := oidNames[oid.String()]; ok {
+		return fmt.Sprintf("%s (%s)", name, oid)
+	}
+	return oid.String()
+}
+
+// describeFASCN breaks a FASC-N down into its fields, TIG SCEPACS §6.
+func describeFASCN(label string, b []byte) node {
+	if len(b) == 0 || slices.Equal(b, make([]byte, len(b))) {
+		return leaf(label, "none")
+	}
+	f, err := piv.ParseFASCN(b)
+	if err != nil {
+		return leaf(label, fmt.Sprintf("%s (%s)", hexOf(b), strings.TrimPrefix(err.Error(), "piv: ")))
+	}
+	oc := f.OrgCategory
+	if name := f.OrganizationalCategory(); name != "" {
+		oc += ", " + name
+	}
+	poa := f.Association
+	if name := f.PersonAssociation(); name != "" {
+		poa += ", " + name
+	}
+	return node{label: label, value: f.String(), children: []node{
+		leaf("agency code", f.AgencyCode),
+		leaf("system code", f.SystemCode),
+		leaf("credential number", f.CredentialNumber),
+		leaf("credential series", f.CredentialSeries),
+		leaf("credential issue", f.CredentialIssue),
+		leaf("person identifier", f.PersonIdentifier),
+		leaf("organizational category", oc),
+		leaf("organizational identifier", f.OrgIdentifier),
+		leaf("association", poa),
+		leaf("identifier", f.Identifier()+" (agency, system and credential: the card's)"),
+	}}
+}
+
+// describeSignedData breaks a CMS SignedData down: what it signs, how, by
+// whom, and its signed attributes. It checks nothing: the verify commands do.
+func describeSignedData(label string, der []byte) node {
+	if len(der) == 0 {
+		return leaf(label, "none: not signed")
+	}
+	sd, err := cms.Parse(der)
+	if err != nil {
+		return leaf(label, fmt.Sprintf("%d bytes that are not a CMS SignedData: %v", len(der), err))
+	}
+	content := fmt.Sprintf("%d bytes, encapsulated", len(sd.Content))
+	if sd.Content == nil {
+		content = "detached: the object itself"
+	}
+	n := node{label: label, value: fmt.Sprintf("CMS SignedData, version %d", sd.Version), children: []node{
+		leaf("content type", oidName(sd.ContentType)),
+		leaf("content", content),
+	}}
+	for i, s := range sd.Signers {
+		signer := node{label: "signer", value: fmt.Sprintf("%s, with %s", oidName(s.SignatureAlgorithm.Algorithm), oidName(s.DigestAlgorithm.Algorithm))}
+		if len(sd.Signers) > 1 {
+			signer.label = fmt.Sprintf("signer %d", i+1)
+		}
+		if s.Issuer != nil {
+			var issuer pkix.RDNSequence
+			if _, err := asn1.Unmarshal(s.Issuer, &issuer); err == nil {
+				var name pkix.Name
+				name.FillFromRDNSequence(&issuer)
+				signer.children = append(signer.children, leaf("certificate", fmt.Sprintf("serial %s, issued by %s", s.SerialNumber.Text(16), name)))
+			}
+		} else {
+			signer.children = append(signer.children, leaf("certificate", "subject key identifier "+hexOf(s.SubjectKeyID)))
+		}
+		for _, a := range s.SignedAttributes {
+			signer.children = append(signer.children, describeAttribute(a))
+		}
+		n.children = append(n.children, signer)
+	}
+	switch len(sd.Certificates) {
+	case 0:
+		n.children = append(n.children, leaf("certificates", "none: the signer's is elsewhere, such as in the CHUID"))
+	default:
+		for _, c := range sd.Certificates {
+			n.children = append(n.children, describeCertificate("certificate", c))
+		}
+	}
+	return n
+}
+
+// describeAttribute is a signed attribute, its value read as its type has it.
+func describeAttribute(a cms.Attribute) node {
+	name := oidName(a.Type)
+	switch a.Type.String() {
+	case "1.2.840.113549.1.9.3": // content type
+		var oid asn1.ObjectIdentifier
+		if a.Unmarshal(&oid) == nil {
+			return leaf(name, oidName(oid))
+		}
+	case "1.2.840.113549.1.9.4": // message digest
+		var b []byte
+		if a.Unmarshal(&b) == nil {
+			return leaf(name, hexOf(b))
+		}
+	case "1.2.840.113549.1.9.5": // signing time
+		var t time.Time
+		if a.Unmarshal(&t) == nil {
+			return leaf(name, t.UTC().Format(time.DateTime+" MST"))
+		}
+	case "2.16.840.1.101.3.6.5": // pivSigner-DN
+		var rdn pkix.RDNSequence
+		if a.Unmarshal(&rdn) == nil {
+			var n pkix.Name
+			n.FillFromRDNSequence(&rdn)
+			return leaf(name, n.String())
+		}
+	case "2.16.840.1.101.3.6.6": // pivFASC-N
+		var b []byte
+		if a.Unmarshal(&b) == nil {
+			return describeFASCN(name, b)
+		}
+	case "1.3.6.1.1.16.4": // entryUUID
+		var b []byte
+		if a.Unmarshal(&b) == nil && len(b) == 16 {
+			return leaf(name, uuid.UUID(b).String()+" (the card UUID)")
+		}
+	}
+	return leaf(name, fmt.Sprintf("%d values", len(a.Values)))
+}
+
+// describeCertificate breaks a certificate down as a relying party reads it.
+func describeCertificate(label string, c *x509.Certificate) node {
+	status := "valid"
+	switch now := time.Now(); {
+	case now.After(c.NotAfter):
+		status = "expired"
+	case now.Before(c.NotBefore):
+		status = "not yet valid"
+	}
+	n := node{label: label, value: c.Subject.String(), children: []node{
+		leaf("issuer", c.Issuer.String()),
+		leaf("serial", strings.ToUpper(c.SerialNumber.Text(16))),
+		leaf("validity", fmt.Sprintf("%s to %s, %s", dateOf(c.NotBefore), dateOf(c.NotAfter), status)),
+		leaf("key", publicKeyName(c.PublicKey)),
+		leaf("signed with", c.SignatureAlgorithm.String()),
+	}}
+	if usages := keyUsages(c.KeyUsage); usages != "" {
+		n.children = append(n.children, leaf("key usage", usages))
+	}
+	ekus := make([]string, 0, len(c.ExtKeyUsage)+len(c.UnknownExtKeyUsage))
+	for _, u := range c.ExtKeyUsage {
+		ekus = append(ekus, extKeyUsageName(u))
+	}
+	for _, u := range c.UnknownExtKeyUsage {
+		ekus = append(ekus, oidName(u))
+	}
+	if len(ekus) > 0 {
+		n.children = append(n.children, leaf("extended key usage", strings.Join(ekus, ", ")))
+	}
+	for _, p := range c.Policies {
+		policy := p.String()
+		if name, ok := oidNames[policy]; ok {
+			policy = fmt.Sprintf("%s (%s)", name, policy)
+		}
+		n.children = append(n.children, leaf("policy", policy))
+	}
+	n.children = append(n.children, subjectAltNames(c)...)
+	for _, u := range c.OCSPServer {
+		n.children = append(n.children, leaf("OCSP", u))
+	}
+	for _, u := range c.CRLDistributionPoints {
+		n.children = append(n.children, leaf("CRL", u))
+	}
+	return n
+}
+
+func publicKeyName(k any) string {
+	switch k := k.(type) {
+	case *ecdsa.PublicKey:
+		return "ECC " + k.Curve.Params().Name
+	case *rsa.PublicKey:
+		return fmt.Sprintf("RSA %d", k.N.BitLen())
+	}
+	return fmt.Sprintf("%T", k)
+}
+
+func keyUsages(u x509.KeyUsage) string {
+	names := []string{
+		"digital signature", "non-repudiation", "key encipherment", "data encipherment",
+		"key agreement", "certificate signing", "CRL signing", "encipher only", "decipher only",
+	}
+	var out []string
+	for i, name := range names {
+		if u&(1<<i) != 0 {
+			out = append(out, name)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func extKeyUsageName(u x509.ExtKeyUsage) string {
+	return map[x509.ExtKeyUsage]string{
+		x509.ExtKeyUsageAny: "any", x509.ExtKeyUsageServerAuth: "server authentication",
+		x509.ExtKeyUsageClientAuth: "client authentication", x509.ExtKeyUsageCodeSigning: "code signing",
+		x509.ExtKeyUsageEmailProtection: "email protection", x509.ExtKeyUsageTimeStamping: "time stamping",
+		x509.ExtKeyUsageOCSPSigning: "OCSP signing",
+	}[u]
+}
+
+// subjectAltNames are the certificate's alternative names, the otherNames
+// that FIPS 201-3 puts there included: the pivFASC-N and the user principal
+// name.
+func subjectAltNames(c *x509.Certificate) []node {
+	var out []node
+	for _, e := range c.Extensions {
+		if !e.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
+			continue
+		}
+		var names []asn1.RawValue
+		if _, err := asn1.Unmarshal(e.Value, &names); err != nil {
+			continue
+		}
+		for _, gn := range names {
+			if gn.Class == asn1.ClassContextSpecific && gn.Tag == 0 { // otherName
+				if n, ok := otherName(gn.Bytes); ok {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	for _, u := range c.URIs {
+		out = append(out, leaf("name: URI", u.String()))
+	}
+	for _, m := range c.EmailAddresses {
+		out = append(out, leaf("name: email", m))
+	}
+	for _, d := range c.DNSNames {
+		out = append(out, leaf("name: DNS", d))
+	}
+	return out
+}
+
+// otherName reads an otherName's contents, RFC 5280 §4.2.1.6: type-id
+// OBJECT IDENTIFIER, then value [0] EXPLICIT ANY.
+func otherName(b []byte) (node, bool) {
+	var oid asn1.ObjectIdentifier
+	rest, err := asn1.Unmarshal(b, &oid)
+	if err != nil {
+		return node{}, false
+	}
+	var wrapper asn1.RawValue
+	if _, err := asn1.Unmarshal(rest, &wrapper); err != nil || wrapper.Tag != 0 {
+		return node{}, false
+	}
+	switch oid.String() {
+	case "2.16.840.1.101.3.6.6": // pivFASC-N
+		var fascn []byte
+		if _, err := asn1.Unmarshal(wrapper.Bytes, &fascn); err == nil {
+			return describeFASCN("name: pivFASC-N", fascn), true
+		}
+	case "1.3.6.1.4.1.311.20.2.3": // user principal name
+		var upn string
+		if _, err := asn1.UnmarshalWithParams(wrapper.Bytes, &upn, "utf8"); err == nil {
+			return leaf("name: user principal", upn), true
+		}
+	}
+	return leaf("name: "+oidName(oid), hexOf(wrapper.Bytes)), true
+}

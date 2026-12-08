@@ -246,7 +246,7 @@ func TestShowingANonconformingObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "Name A. Person") || !strings.Contains(out, "note: object 5FC109 is not as SP 800-73-5 part 1 has it: the employee affiliation (02) is missing") {
+	if !says(out, "name A. Person") || !strings.Contains(out, "note: object 5FC109 is not as SP 800-73-5 part 1 has it: the employee affiliation (02) is missing") {
 		t.Errorf("show:\n%s", out)
 	}
 }

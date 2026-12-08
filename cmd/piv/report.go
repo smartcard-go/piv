@@ -62,7 +62,8 @@ type signatureJSON struct {
 type chuidJSON struct {
 	CardUUID       string         `json:"card_uuid"`
 	CardholderUUID string         `json:"cardholder_uuid,omitempty"`
-	FASCN          string         `json:"fascn,omitempty"`
+	FASCN          string         `json:"fascn,omitempty"`        // in hex
+	FASCNFields    *piv.FASCN     `json:"fascn_fields,omitempty"` // decoded
 	Expiry         string         `json:"expiry"`
 	Signed         bool           `json:"signed"`
 	Signature      *signatureJSON `json:"signature,omitempty"` // with --roots
@@ -265,6 +266,9 @@ func describe(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Veri
 		in.CHUID = &chuidJSON{CardUUID: ch.CardUUID.String(), Expiry: ch.Expiry.Format(time.DateOnly), Signed: ch.Signature != nil}
 		if !slices.Equal(ch.FASCN, make([]byte, len(ch.FASCN))) {
 			in.CHUID.FASCN = hex.EncodeToString(ch.FASCN)
+			if f, err := piv.ParseFASCN(ch.FASCN); err == nil {
+				in.CHUID.FASCNFields = &f
+			}
 		}
 		if ch.CardholderUUID != [16]byte{} {
 			in.CHUID.CardholderUUID = ch.CardholderUUID.String()
@@ -333,6 +337,9 @@ func (in *infoJSON) write(w io.Writer) error {
 			s += ", signed"
 		}
 		_, _ = fmt.Fprintf(tw, "CHUID\t%s\n", s)
+		if ch.FASCNFields != nil {
+			_, _ = fmt.Fprintf(tw, "  FASC-N\t%s\n", ch.FASCNFields)
+		}
 		if ch.Signature != nil {
 			_, _ = fmt.Fprintf(tw, "  signature\t%s\n", ch.Signature)
 		}

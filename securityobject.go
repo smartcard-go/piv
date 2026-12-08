@@ -19,7 +19,17 @@ import (
 
 // OIDLDSSecurityObject is the eContentType of the Security Object's
 // signature: ICAO 9303 part 10's id-icao-mrtd-security-ldsSecurityObject.
+// NewSecurityObject writes it.
 var OIDLDSSecurityObject = asn1.ObjectIdentifier{2, 23, 136, 1, 1, 1}
+
+// OIDLDSSecurityObjectArc1327 is the same content type under the arc
+// 1.3.27, which issuers write as well: it is read as OIDLDSSecurityObject is.
+var OIDLDSSecurityObjectArc1327 = asn1.ObjectIdentifier{1, 3, 27, 1, 1, 1}
+
+// ldsContent reports whether t is an LDS Security Object's content type.
+func ldsContent(t asn1.ObjectIdentifier) bool {
+	return t.Equal(OIDLDSSecurityObject) || t.Equal(OIDLDSSecurityObjectArc1327)
+}
 
 // ldsSecurityObject is ICAO 9303 part 10 §4.6.2.3's LDSSecurityObject.
 type ldsSecurityObject struct {
@@ -83,31 +93,24 @@ type ObjectHash struct {
 	Hash   []byte
 }
 
-// VerifySignature checks the Security Object's signature, SP 800-73-5 part 1
-// §3.1.7: an LDS Security Object of ICAO 9303 part 10, signed with the CHUID's
-// content signing key by signer, the certificate [CHUID.VerifySignature]
-// returns. It returns the hash algorithm and the hash of each object it maps.
-func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, []ObjectHash, error) {
+// Contents reads the LDS Security Object the Security Object signs: its hash
+// algorithm, and the hash of each object it maps. It does not check the
+// signature: [SecurityObject.VerifySignature] does, and returns the same.
+func (s SecurityObject) Contents() (crypto.Hash, []ObjectHash, error) {
 	sd, err := cms.Parse(s.SignedData)
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return 0, nil, fmt.Errorf("piv: the Security Object: %w", err)
 	}
-	if !sd.ContentType.Equal(OIDLDSSecurityObject) || sd.Content == nil {
-		return 0, nil, fmt.Errorf("%w: content of type %v, not an LDS Security Object", ErrSignature, sd.ContentType)
+	if !ldsContent(sd.ContentType) || sd.Content == nil {
+		return 0, nil, fmt.Errorf("piv: the Security Object: content of type %v, not an LDS Security Object", sd.ContentType)
 	}
-	if len(sd.Signers) != 1 {
-		return 0, nil, fmt.Errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
-	}
-	signers, err := sd.Verify(cms.VerifyOptions{Certificates: []*x509.Certificate{signer}})
-	if err != nil {
-		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
-	}
-	if !signers[0].Equal(signer) {
-		return 0, nil, fmt.Errorf("%w: signed by %v, not the CHUID's signer", ErrSignature, signers[0].Subject)
-	}
+	return s.hashes(sd.Content)
+}
 
+// hashes reads the LDS Security Object lds, and maps its hashes to objects.
+func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error) {
 	var lds ldsSecurityObject
-	if rest, err := asn1.Unmarshal(sd.Content, &lds); err != nil || len(rest) > 0 {
+	if rest, err := asn1.Unmarshal(content, &lds); err != nil || len(rest) > 0 {
 		return 0, nil, fmt.Errorf("%w: the LDS Security Object: %w", ErrSignature, cmp.Or(err, errors.New("trailing data")))
 	}
 	var h crypto.Hash
@@ -119,7 +122,6 @@ func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, 
 	if h == 0 {
 		return 0, nil, fmt.Errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, lds.HashAlgorithm.Algorithm)
 	}
-
 	hashes := make([]ObjectHash, 0, len(s.Mapping))
 	for _, g := range s.Mapping {
 		object, ok := containers[g.Container]
@@ -133,6 +135,39 @@ func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, 
 		hashes = append(hashes, ObjectHash{Object: object, Hash: lds.DataGroupHashValues[i].Hash})
 	}
 	return h, hashes, nil
+}
+
+// ContainerObject is the object of a container ID of SP 800-73-5 part 1
+// table 2, such as 3000, the CHUID.
+func ContainerObject(id uint16) (tlv.Tag, bool) {
+	t, ok := containers[id]
+	return t, ok
+}
+
+// VerifySignature checks the Security Object's signature, SP 800-73-5 part 1
+// §3.1.7: an LDS Security Object of ICAO 9303 part 10, signed with the CHUID's
+// content signing key by signer, the certificate [CHUID.VerifySignature]
+// returns. It returns the hash algorithm and the hash of each object it maps.
+func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, []ObjectHash, error) {
+	sd, err := cms.Parse(s.SignedData)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+	if !ldsContent(sd.ContentType) || sd.Content == nil {
+		return 0, nil, fmt.Errorf("%w: content of type %v, not an LDS Security Object", ErrSignature, sd.ContentType)
+	}
+	if len(sd.Signers) != 1 {
+		return 0, nil, fmt.Errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
+	}
+	signers, err := sd.Verify(cms.VerifyOptions{Certificates: []*x509.Certificate{signer}})
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+	if !signers[0].Equal(signer) {
+		return 0, nil, fmt.Errorf("%w: signed by %v, not the CHUID's signer", ErrSignature, signers[0].Subject)
+	}
+
+	return s.hashes(sd.Content)
 }
 
 // VerifySecurityObject checks the card's signed objects against one another,

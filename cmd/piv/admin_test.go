@@ -150,7 +150,7 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "On card certs 1") {
+	if !says(out, "keys with certificates on the card 1: retired slot 82 holds its certificate") {
 		t.Errorf("show:\n%s", out)
 	}
 	if out, err := execute(t, "--json", "object", "show", "--reader", "Reader 0", "key-history"); err != nil || !says(out, `"OnCardCerts": 1`) {
@@ -162,7 +162,7 @@ func TestObjectShowAndPutJSON(t *testing.T) {
 	}
 	t.Setenv("PIV_PIN", "123456") // the PIN guards it
 	out, err = execute(t, "object", "show", "--reader", "Reader 0", "printed-information")
-	if err != nil || !says(out, "Name A. Person") {
+	if err != nil || !says(out, "name A. Person") {
 		t.Errorf("show = %q, %v", out, err)
 	}
 	bad := file(t, "bad.json", []byte(`{"Code": "1234"}`))

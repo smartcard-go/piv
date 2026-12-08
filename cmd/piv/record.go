@@ -110,7 +110,7 @@ func describeRecord(modality string, raw []byte) (*recordJSON, error) {
 		Signed:     h.SecurityOptions&0x01 != 0,
 		Encrypted:  h.SecurityOptions&0x02 != 0,
 		Created:    h.Created, ValidFrom: h.ValidFrom, ValidUntil: h.ValidUntil,
-		Quality: h.Quality, Creator: h.Creator, FASCN: strings.ToUpper(hex.EncodeToString(h.FASCN[:])),
+		Quality: h.Quality, Creator: h.Creator, FASCN: fascnText(h.FASCN[:]),
 		DataLength: len(r.Data),
 	}
 	if out.FormatName == "" {
@@ -203,7 +203,7 @@ func describeSignature(block []byte) *recordSignatureJSON {
 	if a, ok := s.Attribute(piv.OIDFASCN); ok {
 		var b []byte
 		if a.Unmarshal(&b) == nil {
-			out.FASCN = strings.ToUpper(hex.EncodeToString(b))
+			out.FASCN = fascnText(b)
 		}
 	}
 	if a, ok := s.Attribute(cms.OIDSigningTime); ok {
@@ -263,4 +263,13 @@ func (r *recordJSON) write(w io.Writer) error {
 		_, _ = fmt.Fprintf(tw, "  \tpiv bio verify --roots checks it\n")
 	}
 	return tw.Flush()
+}
+
+// fascnText is a FASC-N's fields, dash-separated, or its bytes in hex where
+// it is not one.
+func fascnText(b []byte) string {
+	if f, err := piv.ParseFASCN(b); err == nil {
+		return f.String()
+	}
+	return strings.ToUpper(hex.EncodeToString(b))
 }

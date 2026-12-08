@@ -310,7 +310,7 @@ func objectCommand() *cli.Command {
 				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
 					"it, or reads PIV_PIN.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
-				ShellComplete: completeArgs(objectNames),
+				ShellComplete: completeArgs(shownObjects),
 				Action:        objectShow,
 			},
 			objectEditCommand(),

@@ -37,6 +37,11 @@ var (
 	// OIDCardAuth is the extended key usage of a card authentication
 	// certificate, id-PIV-cardAuth, table B-3.
 	OIDCardAuth = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 6, 8}
+
+	// OIDPIVIContentSigning is the extended key usage the Federal PKI's
+	// PIV-I profile gives a content signing certificate,
+	// id-fpki-pivi-content-signing: taken as OIDContentSigning is.
+	OIDPIVIContentSigning = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 8, 7}
 )
 
 // ErrSignature is a signature on a data object that is not as SP 800-73-5
@@ -76,7 +81,8 @@ func trimPadding(b []byte) []byte { return bytes.TrimLeft(b, "\x00\xff") }
 //   - one certificate, and one signer, named by issuer and serial number;
 //   - signed attributes with the message digest, and the pivSigner-DN, the
 //     certificate's subject;
-//   - a certificate asserting id-PIV-content-signing, valid under opts.
+//   - a certificate asserting id-PIV-content-signing, or the PIV-I profile's
+//     id-fpki-pivi-content-signing, valid under opts.
 //
 // What is signed is the CHUID's contents without the signature, FIPS 201-3
 // table B-1. Whether that takes in the error detection code, an element of
@@ -160,8 +166,10 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 			return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
 		}
 	}
-	if !slices.ContainsFunc(signer.UnknownExtKeyUsage, OIDContentSigning.Equal) {
-		return nil, nil, fmt.Errorf("%w: the signer's certificate does not assert id-PIV-content-signing", ErrSignature)
+	if !slices.ContainsFunc(signer.UnknownExtKeyUsage, func(u asn1.ObjectIdentifier) bool {
+		return u.Equal(OIDContentSigning) || u.Equal(OIDPIVIContentSigning)
+	}) {
+		return nil, nil, fmt.Errorf("%w: the signer's certificate asserts neither id-PIV-content-signing nor PIV-I's id-fpki-pivi-content-signing", ErrSignature)
 	}
 	if opts.KeyUsages == nil {
 		opts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} // id-PIV-content-signing is checked above

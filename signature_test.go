@@ -329,3 +329,59 @@ func TestAHashOfTheWrappedObjectIsTaken(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The PIV-I profile's content signing usage is taken as FIPS 201-3's is.
+func TestAPIVIContentSignerVerifies(t *testing.T) {
+	is := newIssuer(t, piv.OIDPIVIContentSigning)
+	ch := newCHUID()
+	ch, err := ch.Signed(is.cert, is.key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ch.VerifySignature(is.verify); err != nil {
+		t.Error(err)
+	}
+}
+
+// A Security Object of content type 1.3.27.1.1.1, as issuers write it, is
+// read and verified as one of 2.23.136.1.1.1.
+func TestASecurityObjectUnderThe1327Arc(t *testing.T) {
+	is := newIssuer(t)
+	card, objects := issuedCard(t, is)
+	lds, _, err := mustContents(t, objects, is)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := cms.Sign(lds, is.cert, is.key, cms.SignOptions{ContentType: piv.OIDLDSSecurityObjectArc1327, OmitCertificates: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	so, err := piv.NewSecurityObject(objects, is.cert, is.key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	so.SignedData = der
+	card.Set(so)
+	c := selected(t, card)
+	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.VerifySecurityObject(t.Context(), is.verify); err != nil {
+		t.Error(err)
+	}
+}
+
+// mustContents is the LDS Security Object a Security Object of objects
+// encapsulates.
+func mustContents(t *testing.T, objects map[tlv.Tag][]byte, is issuer) ([]byte, int, error) {
+	t.Helper()
+	so, err := piv.NewSecurityObject(objects, is.cert, is.key, crypto.SHA256)
+	if err != nil {
+		return nil, 0, err
+	}
+	sd, err := cms.Parse(so.SignedData)
+	if err != nil {
+		return nil, 0, err
+	}
+	return sd.Content, len(sd.Content), nil
+}

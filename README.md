@@ -177,6 +177,13 @@ chains to the roots. Two points the standards leave open are taken both ways,
 and say so where they are: whether the CHUID's empty error detection code is
 signed, and whether an object's hash is of its value or of it in its 53.
 
+PIV-I cards, issued under the Federal PKI's PIV-I profile, use two
+identifiers of their own, which are taken as the PIV ones are: the content
+signing usage `id-fpki-pivi-content-signing` (2.16.840.1.101.3.8.7) for
+`id-PIV-content-signing`, and the LDS Security Object's content type under the
+1.3.27 arc for ICAO's 2.23.136.1.1.1. What this package writes uses the PIV
+ones. `piv.ParseFASCN` reads the FASC-N's fields, TIG SCEPACS's.
+
 An issuer signs with the same package: `chuid.Signed(cert, key, crypto.SHA256)`
 and `piv.NewSecurityObject(objects, cert, key, crypto.SHA256)`, with the key in
 memory or on a card.
@@ -261,6 +268,7 @@ piv bio verify --roots CA.pem  # their signatures, against the CHUID
 # Keys and certificates
 piv key generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
 piv cert request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key
+piv cert show 9a               # issuer, validity, key, usages, policies, the pivFASC-N
 piv cert get|put|delete|selfsign 9a
 piv key public 9a              # the key's public key, from its certificate
 piv key sign 9c FILE --out SIG # SHA-256 by default (--hash, --pss); key verify checks it
@@ -269,6 +277,8 @@ piv key agree 9d PEER          # the ECDH secret with PEER's public key, in hex
 
 # Objects: the card's data
 piv object list|show|edit|get|put printed-information   # edit opens $EDITOR
+piv object show security-object   # every element in words: data groups, hashes, signer
+piv object show cert-9e           # the 24 certificate objects too; cert show 9e is the same
 
 # Trust: verifying the card
 piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK

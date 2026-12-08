@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/smartcard-go/iso7816"
+	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -60,10 +62,34 @@ func typedArg(cmd *cli.Command) (typed, error) {
 }
 
 func objectShow(ctx context.Context, cmd *cli.Command) error {
-	t, err := typedArg(cmd)
-	if err != nil {
-		return err
+	name := strings.ToLower(cmd.StringArg("object"))
+	tag, isTag := parseTag(name)
+	if isTag { // a tag in hex: by the name it has
+		for n, t := range objects {
+			if t == tag {
+				name = n
+			}
+		}
 	}
+	if t, ok := typedObjects[name]; ok {
+		return showTyped(ctx, cmd, t)
+	}
+	if t, ok := certificateObjects()[name]; ok {
+		tag, isTag = t, true
+	}
+	if s, ok := slotOfObject(tag); isTag && ok {
+		return showCertificateObject(ctx, cmd, s)
+	}
+	return usage("%q is not an object: one of %s, or cert-9a and the like for a certificate", cmd.StringArg("object"), names(typedObjects))
+}
+
+// parseTag reads a tag in hex, such as 5fc102.
+func parseTag(s string) (tlv.Tag, bool) {
+	n, err := strconv.ParseUint(strings.TrimPrefix(s, "0x"), 16, 32)
+	return tlv.Tag(n), err == nil && n > 0
+}
+
+func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		v, err := t.get(ctx, c)
@@ -87,13 +113,34 @@ func objectShow(ctx context.Context, cmd *cli.Command) error {
 			}
 			return report(cmd, out, out.write)
 		}
-		if err := report(cmd, v, func(w io.Writer) error { return writeFields(w, v) }); err != nil {
+		if err := report(cmd, v, func(w io.Writer) error {
+			if nodes, ok := describeObject(v); ok {
+				return writeTree(w, nodes)
+			}
+			return writeFields(w, v)
+		}); err != nil {
 			return err
 		}
 		if note != nil {
 			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", strings.TrimPrefix(note.Error(), "piv: "))
 		}
 		return nil
+	})
+}
+
+// showCertificateObject breaks slot s's certificate object down.
+func showCertificateObject(ctx context.Context, cmd *cli.Command, s piv.Slot) error {
+	tag, _ := s.CertificateObject()
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		value, err := c.Object(ctx, tag)
+		if err != nil {
+			return explained{msg: fmt.Sprintf("slot %v holds no certificate", s), err: err}
+		}
+		cert, certErr := c.Certificate(ctx, s)
+		if certErr == nil && asJSON(cmd) {
+			return report(cmd, certificateOf(c, s, cert, true), nil)
+		}
+		return writeTree(cmd.Root().Writer, describeCertificateObject(s, value, cert, certErr))
 	})
 }
 

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/urfave/cli/v3"
 )
 
@@ -15,7 +17,7 @@ func listCommand() *cli.Command {
 func certCommand() *cli.Command {
 	return &cli.Command{
 		Name:        "cert",
-		Usage:       "the certificate in a slot: get, put, delete, request and selfsign",
+		Usage:       "the certificate in a slot: show, get, put, delete, request and selfsign",
 		Description: slotHelp,
 		Commands: []*cli.Command{
 			{
@@ -46,6 +48,20 @@ func certCommand() *cli.Command {
 				ShellComplete: completeArgs(slots),
 				Flags:         append([]cli.Flag{forceFlag}, administrationFlags...),
 				Action:        certDelete,
+			},
+			{
+				Name:          "show",
+				Usage:         "break SLOT's certificate down: subject, issuer, validity, key, usages, policies, names",
+				ArgsUsage:     "SLOT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+				ShellComplete: completeArgs(slots),
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					s, err := slotArg(cmd)
+					if err != nil {
+						return err
+					}
+					return showCertificateObject(ctx, cmd, s)
+				},
 			},
 			certRequestCommand(),
 			certSelfSignCommand(),

@@ -166,3 +166,14 @@ func completeFlagValue(args []string, w io.Writer) bool {
 	}
 	return true
 }
+
+// shownObjects are what object show takes: the objects, and the
+// certificate objects by slot.
+func shownObjects() []candidate {
+	out := objectNames()
+	for s := range piv.Slots() {
+		ref, _ := s.MarshalText()
+		out = append(out, candidate{"cert-" + strings.ToLower(string(ref)), "the certificate of " + s.String()})
+	}
+	return out
+}
