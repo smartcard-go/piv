@@ -51,6 +51,25 @@ func Slots() iter.Seq[Slot] {
 	}
 }
 
+// KeyEstablishment reports whether SP 800-73-5 part 2 §3.2.4 gives the slot's
+// key to key establishment, ECDH or RSA decryption: the key management key, 9D,
+// and the retired ones, 82 to 95. The other keys sign.
+func (s Slot) KeyEstablishment() bool {
+	return s == SlotKeyManagement || (s >= firstRetired && s <= lastRetired)
+}
+
+// KeyEstablishmentSlots ranges over the slots whose keys establish keys: 9D,
+// then the twenty retired key management slots.
+func KeyEstablishmentSlots() iter.Seq[Slot] {
+	return func(yield func(Slot) bool) {
+		for s := range Slots() {
+			if s.KeyEstablishment() && !yield(s) {
+				return
+			}
+		}
+	}
+}
+
 // CertificateObject is the data object that holds the slot's certificate, for
 // [Card.Read] or [Card.Object].
 func (s Slot) CertificateObject() (tlv.Tag, bool) {

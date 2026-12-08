@@ -104,12 +104,6 @@ func (s Slot) forSigning() bool {
 	return s == SlotAuthentication || s == SlotSignature || s == SlotCardAuthentication
 }
 
-// forKeyEstablishment reports whether §3.2.4 gives the slot's key to key
-// establishment: the key management key and the retired ones.
-func (s Slot) forKeyEstablishment() bool {
-	return s == SlotKeyManagement || (s >= firstRetired && s <= lastRetired)
-}
-
 // Sign signs digest, the hash of a message made off the card as opts says, as
 // SP 800-73-5 part 2 Appendix A.4 has it:
 //
@@ -269,7 +263,7 @@ func (s signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte
 // at all but a random key of that length, as [rsa.DecryptPKCS1v15SessionKey]
 // recommends against Bleichenbacher's attack.
 func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts, o ...Option) ([]byte, error) {
-	if !k.slot.forKeyEstablishment() {
+	if !k.slot.KeyEstablishment() {
 		return nil, fmt.Errorf("%w: %v decrypts nothing", ErrNotForSlot, k.slot)
 	}
 	pub, ok := k.public.(*rsa.PublicKey)
@@ -335,7 +329,7 @@ func (d decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.Decrypter
 // ECC CDH primitive of SP 800-56A §5.7.1.2 with its private key. What a key
 // agreement scheme derives from Z is the caller's; Z is theirs to clear.
 func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]byte, error) {
-	if !k.slot.forKeyEstablishment() {
+	if !k.slot.KeyEstablishment() {
 		return nil, fmt.Errorf("%w: exponentiation is not allowed on %v", ErrNotForSlot, k.slot)
 	}
 	pub, ok := k.public.(*ecdsa.PublicKey)

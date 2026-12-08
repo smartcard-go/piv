@@ -249,6 +249,24 @@ func TestSlots(t *testing.T) {
 	}
 }
 
+func TestKeyEstablishmentSlots(t *testing.T) {
+	var got []piv.Slot
+	for s := range piv.Slots() {
+		if s.KeyEstablishment() {
+			got = append(got, s)
+		}
+	}
+	all := slices.Collect(piv.KeyEstablishmentSlots())
+	if !slices.Equal(got, all) || len(all) != 21 || all[0] != piv.SlotKeyManagement || all[1] != 0x82 || all[20] != 0x95 {
+		t.Errorf("KeyEstablishmentSlots = %v", all)
+	}
+	for _, s := range []piv.Slot{piv.SlotAuthentication, piv.SlotSignature, piv.SlotCardAuthentication} {
+		if s.KeyEstablishment() {
+			t.Errorf("%v establishes keys", s)
+		}
+	}
+}
+
 func TestSlotText(t *testing.T) {
 	for text, want := range map[string]piv.Slot{
 		"9a": piv.SlotAuthentication, "9A": piv.SlotAuthentication, "0x9c": piv.SlotSignature,
