@@ -198,3 +198,31 @@ func (f FASCN) PersonAssociation() string { //nolint:gocritic // a value, as a F
 		"5": "contractor", "6": "organizational affiliate", "7": "organizational beneficiary",
 	}[f.Association]
 }
+
+// The FASC-N Identifier of a card that a federal agency did not issue: a
+// PIV-I card, whose FASC-N, as FICAM's PIV Interoperability for Non-Federal
+// Issuers has it, carries agency code 9999, system code 9999 and credential
+// number 999999. It names no card: the CHUID's Card UUID does.
+const nonFederalIdentifier = "99999999999999"
+
+// NonFederal reports whether the FASC-N is a non-federal issuer's, a PIV-I
+// card's: agency code 9999, system code 9999 and credential number 999999.
+// Its FASC-N Identifier then names no card, and the Card UUID does.
+func (f FASCN) NonFederal() bool { return f.Identifier() == nonFederalIdentifier } //nolint:gocritic // a value, as a FASC-N is
+
+// Characters are the FASC-N's 40 characters, as TIG SCEPACS §6 lays them out,
+// each its 4-bit value without its parity bit: the start sentinel (B), the
+// fields' digits and the separators (D) between them, the end sentinel (F),
+// and the longitudinal redundancy character, the exclusive or of the 39
+// before it.
+func (f FASCN) Characters() ([]byte, error) { //nolint:gocritic // a value, as a FASC-N is
+	b, err := f.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	chars := make([]byte, fascnCharacters)
+	for i := range chars {
+		chars[i] = fascnCharacter(b, i) & 0x0F
+	}
+	return chars, nil
+}

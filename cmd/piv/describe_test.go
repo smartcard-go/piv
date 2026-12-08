@@ -88,7 +88,7 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 	}{
 		{[]string{"object", "show", "chuid"}, []string{
 			"FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
-			"organizational category 3, commercial enterprise",
+			"(OC): commercial enterprise",
 			"issuer signature CMS SignedData, version 3",
 			"content type id-PIV-CHUIDSecurityObject (2.16.840.1.101.3.6.1)",
 			"pivSigner-DN (2.16.840.1.101.3.6.5) CN=content signer",

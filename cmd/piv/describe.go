@@ -125,25 +125,104 @@ func describeFASCN(label string, b []byte) node {
 	if err != nil {
 		return leaf(label, fmt.Sprintf("%s (%s)", hexOf(b), strings.TrimPrefix(err.Error(), "piv: ")))
 	}
-	oc := f.OrgCategory
-	if name := f.OrganizationalCategory(); name != "" {
-		oc += ", " + name
+	agency := f.AgencyCode + " (AC): the agency that issued the card, as SP 800-87 codes it"
+	identifier := f.Identifier() + ": agency, system and credential, which together name the card, part 1 §3.1.2"
+	if f.NonFederal() {
+		agency = f.AgencyCode + " (AC): with system code 9999 and credential number 999999, a non-federal issuer's, PIV-I"
+		identifier = f.Identifier() + ": PIV-I's, the same on every such card; the Card UUID names this one"
 	}
-	poa := f.Association
-	if name := f.PersonAssociation(); name != "" {
-		poa += ", " + name
+	issue := f.CredentialIssue + " (ICI): the credential's issue, raised each time the card is replaced"
+	if f.CredentialIssue == "1" {
+		issue = f.CredentialIssue + " (ICI): the credential's first issue, not a replacement"
 	}
 	return node{label: label, value: f.String(), children: []node{
-		leaf("agency code", f.AgencyCode),
-		leaf("system code", f.SystemCode),
-		leaf("credential number", f.CredentialNumber),
-		leaf("credential series", f.CredentialSeries),
-		leaf("credential issue", f.CredentialIssue),
-		leaf("person identifier", f.PersonIdentifier),
-		leaf("organizational category", oc),
-		leaf("organizational identifier", f.OrgIdentifier),
-		leaf("association", poa),
-		leaf("identifier", f.Identifier()+" (agency, system and credential: the card's)"),
+		leaf("agency code", agency),
+		leaf("system code", f.SystemCode+" (SC): the agency's system that issued it"),
+		leaf("credential number", f.CredentialNumber+" (CN): the credential, within the system"),
+		leaf("FASC-N identifier", identifier),
+		leaf("credential series", unused(f.CredentialSeries, " (CS): the series, raised with a major change to the system")),
+		leaf("individual credential issue", issue),
+		leaf("person identifier", unused(f.PersonIdentifier, " (PI): the person, within the agency; not a Social Security number, part 1 §3.1.2")),
+		leaf("organizational category", named(f.OrgCategory, " (OC)", f.OrganizationalCategory())),
+		leaf("organizational identifier", organization(f)),
+		leaf("person/organization association", named(f.Association, " (POA)", f.PersonAssociation())),
+		describeFASCNEncoding(b, f),
+	}}
+}
+
+// unused is a FASC-N field and what it holds, or that it is unused where it
+// is all zeros, as part 1 §3.1.2 lets it be.
+func unused(v, what string) string {
+	if strings.Trim(v, "0") == "" {
+		return v + strings.SplitN(what, ":", 2)[0] + ": not used"
+	}
+	return v + what
+}
+
+func named(v, abbreviation, name string) string {
+	switch {
+	case strings.Trim(v, "0") == "":
+		return v + abbreviation + ": not used"
+	case name == "":
+		return v + abbreviation + ": a value TIG SCEPACS does not define"
+	}
+	return v + abbreviation + ": " + name
+}
+
+// organization is the OI in words: whose code it is follows from the OC, TIG
+// SCEPACS §6.
+func organization(f piv.FASCN) string { //nolint:gocritic // a value, as a FASC-N is
+	if strings.Trim(f.OrgIdentifier, "0") == "" {
+		return f.OrgIdentifier + " (OI): not used"
+	}
+	whose := map[string]string{
+		"1": "the agency's code, SP 800-87",
+		"2": "the state's code",
+		"3": "the company's code",
+		"4": "the country's numeric code",
+	}[f.OrgCategory]
+	if whose == "" {
+		whose = "the organization"
+	}
+	return f.OrgIdentifier + " (OI): " + whose
+}
+
+// describeFASCNEncoding is how the 25 bytes hold the fields: 40 characters
+// of 5 bits, TIG SCEPACS §6.
+func describeFASCNEncoding(b []byte, f piv.FASCN) node { //nolint:gocritic // a value, as a FASC-N is
+	chars, err := f.Characters()
+	if err != nil {
+		return leaf("encoding", hexOf(b))
+	}
+	var layout strings.Builder
+	names := map[byte]string{0x0B: "SS", 0x0D: "FS", 0x0F: "ES"}
+	for i, c := range chars[:len(chars)-1] {
+		name, sep := names[c]
+		switch {
+		case sep:
+			if i > 0 {
+				layout.WriteByte(' ')
+			}
+			layout.WriteString(name)
+			if c != 0x0F {
+				layout.WriteByte(' ')
+			}
+		default:
+			layout.WriteByte('0' + c)
+			if i == 31 || i == 32 || i == 36 { // PI, OC and OI run on without separators
+				layout.WriteByte(' ')
+			}
+		}
+	}
+	lrc := chars[len(chars)-1]
+	fmt.Fprintf(&layout, " LRC %X", lrc)
+	return node{label: "encoding", value: fmt.Sprintf("%d bytes: %s", len(b), hexOf(b)), children: []node{
+		leaf("characters", "40 of 5 bits each: a 4-bit binary-coded decimal, least significant bit first, and a bit of odd parity, every one checked"),
+		leaf("layout", layout.String()),
+		leaf("start sentinel", "SS, B: the fields begin"),
+		leaf("field separator", "FS, D: between agency, system, credential, series and issue; PI, OC, OI and POA run on"),
+		leaf("end sentinel", "ES, F: the fields end"),
+		leaf("longitudinal redundancy", fmt.Sprintf("%X: the exclusive or of the 39 characters before it, which matches", lrc)),
 	}}
 }
 
