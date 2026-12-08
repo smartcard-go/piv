@@ -130,7 +130,7 @@ linters:
     rules:
       # Encoding a tag or a length is taking its bytes, so byte(x) keeps the
       # low eight bits on purpose.
-      - path: card\.go|pivtest/pivtest\.go
+      - path: card\.go|pivtest/pivtest\.go|biometric/cbeff\.go
         linters: [ gosec ]
         text: "G115"
       # SP 800-73-5 part 2 Appendix A.5.1 decrypts with the key management key

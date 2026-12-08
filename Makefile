@@ -24,6 +24,9 @@ fuzz:
 	@for f in FuzzParseApplication FuzzParseCertificate FuzzParseCHUID FuzzParseDiscovery; do \
 		go test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) . || exit 1; \
 	done
+	@for f in FuzzParse FuzzParseRecords; do \
+		go test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) ./biometric || exit 1; \
+	done
 
 # Needs the network, for the vulnerability database.
 vuln:

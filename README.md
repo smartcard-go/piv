@@ -178,6 +178,28 @@ An issuer signs with the same package: `chuid.Signed(cert, key, crypto.SHA256)`
 and `piv.NewSecurityObject(objects, cert, key, crypto.SHA256)`, with the key in
 memory or on a card.
 
+### Biometrics
+
+The fingerprints, facial image and iris images are CBEFF records of SP
+800-76-2, which package `piv/biometric` decodes down to minutiae and images:
+
+```go
+face, err := card.Get[piv.FacialImage](ctx)        // after the PIN
+signer, err := face.VerifySignature(*chuid, x509.VerifyOptions{Roots: pivRoots})
+
+record, err := face.CBEFF()                         // header, data block, signature block
+facial, err := record.Facial()                      // INCITS 385: the JPEG or JPEG 2000 image
+```
+
+`Fingerprints` holds INCITS 378 minutiae (`record.Minutiae()`) and
+`IrisImages` ISO/IEC 19794-6 images (`record.Iris()`). The signature is held
+to SP 800-76-2 §9.3: the CHUID's FASC-N and card UUID in its signed attributes
+and in the header, so a record cannot move to another card, and the CHUID's
+key, or a content signing certificate of its own. `biometric.ParseBIT` reads
+the on-card comparison templates of the BIT Group Template. `piv.SignBiometric`
+signs a record, for an issuer. Comparing biometrics is a matcher's work, and
+not here.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -254,6 +276,7 @@ With no `--reader`, it uses the first reader whose card has a PIV application.
 
 ```
 *.go           package piv: SELECT, data objects, certificates, CHUID, Discovery, PINs, keys
+biometric      SP 800-76-2: CBEFF records, minutiae, facial and iris images, BITs
 internal/wire  the card command interface: instructions, and each data object as a struct
 internal/pkcs1 RSA's padding, RFC 8017, which crypto/rsa does not export
 pivtest        a PIV card in memory

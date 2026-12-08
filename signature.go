@@ -100,7 +100,7 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 		}
 		contents = append(contents, content)
 	}
-	return verifyProfile(c.Signature, OIDCHUIDSecurityObject, contents, nil, opts)
+	return verifyProfile(c.Signature, OIDCHUIDSecurityObject, contents, nil, opts, nil)
 }
 
 // The CHUID's signature and every object's error detection code, part 1
@@ -114,8 +114,10 @@ const (
 // contents, as part 1 §3.1.2.1 profiles it, and the signer's certificate
 // against opts. extra are certificates the signer's may be, where the
 // SignedData leaves it out, as a biometric record's signed with the CHUID's
-// key does.
-func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]byte, extra []*x509.Certificate, opts x509.VerifyOptions) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) {
+// key does; check, where not nil, checks the signer's further attributes.
+func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]byte, extra []*x509.Certificate, opts x509.VerifyOptions,
+	check func(*cms.SignerInfo) error,
+) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) {
 	sd, err := cms.Parse(der)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
@@ -153,6 +155,11 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 	if len(dn.Values) != 1 || !bytes.Equal(dn.Values[0].FullBytes, signer.RawSubject) {
 		return nil, nil, fmt.Errorf("%w: the pivSigner-DN is not the signer's subject", ErrSignature)
 	}
+	if check != nil {
+		if err := check(sd.Signers[0]); err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		}
+	}
 	if !slices.ContainsFunc(signer.UnknownExtKeyUsage, OIDContentSigning.Equal) {
 		return nil, nil, fmt.Errorf("%w: the signer's certificate does not assert id-PIV-content-signing", ErrSignature)
 	}
@@ -181,16 +188,16 @@ func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) 
 	if err != nil {
 		return CHUID{}, err
 	}
-	if c.Signature, err = signProfile(content, OIDCHUIDSecurityObject, cert, key, h, false); err != nil {
+	if c.Signature, err = signProfile(content, OIDCHUIDSecurityObject, cert, key, h, false, nil); err != nil {
 		return CHUID{}, err
 	}
 	return c, nil
 }
 
 // signProfile makes a detached SignedData of content, as part 1 §3.1.2.1
-// profiles it. omit leaves the certificate out, as a biometric record signed
-// with the CHUID's key does.
-func signProfile(content []byte, contentType asn1.ObjectIdentifier, cert *x509.Certificate, key crypto.Signer, h crypto.Hash, omit bool) ([]byte, error) {
+// profiles it, with attrs among its signed attributes. omit leaves the
+// certificate out, as a biometric record signed with the CHUID's key does.
+func signProfile(content []byte, contentType asn1.ObjectIdentifier, cert *x509.Certificate, key crypto.Signer, h crypto.Hash, omit bool, attrs []cms.Attribute) ([]byte, error) {
 	dn, err := cms.NewAttribute(OIDSignerDN, asn1.RawValue{FullBytes: cert.RawSubject})
 	if err != nil {
 		return nil, err
@@ -199,7 +206,7 @@ func signProfile(content []byte, contentType asn1.ObjectIdentifier, cert *x509.C
 		ContentType:      contentType,
 		Hash:             h,
 		Detached:         true,
-		Attributes:       []cms.Attribute{dn},
+		Attributes:       append([]cms.Attribute{dn}, attrs...),
 		OmitCertificates: omit,
 	})
 	if err != nil {

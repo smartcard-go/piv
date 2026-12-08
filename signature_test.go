@@ -23,6 +23,8 @@ import (
 // issued, with its key.
 type issuer struct {
 	roots  *x509.CertPool
+	ca     *x509.Certificate
+	caKey  crypto.Signer
 	cert   *x509.Certificate
 	key    crypto.Signer
 	verify x509.VerifyOptions
@@ -31,19 +33,34 @@ type issuer struct {
 func newIssuer(t *testing.T, ekus ...asn1.ObjectIdentifier) issuer {
 	t.Helper()
 	ca, caKey := authority(t)
+	is := issuer{ca: ca, caKey: caKey, roots: x509.NewCertPool()}
+	is.roots.AddCert(ca)
+	is.verify = x509.VerifyOptions{Roots: is.roots}
+	is.cert, is.key = is.contentSigner(t, ekus...)
+	return is
+}
+
+// contentSigner is a new content signing certificate the issuer's CA
+// issued, and its key.
+func (is issuer) contentSigner(t *testing.T, ekus ...asn1.ObjectIdentifier) (*x509.Certificate, crypto.Signer) {
+	t.Helper()
 	key := ecKey(t, elliptic.P256())
 	if ekus == nil {
 		ekus = []asn1.ObjectIdentifier{piv.OIDContentSigning}
 	}
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmpl := &x509.Certificate{
-		SerialNumber:       big.NewInt(3),
+		SerialNumber:       serial,
 		Subject:            pkix.Name{CommonName: "content signer", Organization: []string{"Agency"}},
 		NotBefore:          time.Now().Add(-time.Hour),
 		NotAfter:           time.Now().Add(time.Hour),
 		KeyUsage:           x509.KeyUsageDigitalSignature,
 		UnknownExtKeyUsage: ekus,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, key.Public(), caKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, is.ca, key.Public(), is.caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +68,7 @@ func newIssuer(t *testing.T, ekus ...asn1.ObjectIdentifier) issuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(ca)
-	return issuer{roots: roots, cert: cert, key: key, verify: x509.VerifyOptions{Roots: roots}}
+	return cert, key
 }
 
 func newCHUID() piv.CHUID {
@@ -201,6 +216,17 @@ func TestACHUIDSignedWithoutItsErrorDetectionCode(t *testing.T) {
 	if _, _, err := ch.VerifySignature(is.verify); err != nil {
 		t.Error(err)
 	}
+}
+
+// issuedCardWith is a card holding chuid and the objects.
+func issuedCardWith(t *testing.T, chuid piv.CHUID, objects ...piv.DataObject) *pivtest.Card {
+	t.Helper()
+	card := pivtest.NewCard()
+	card.SetCHUID(chuid)
+	for _, o := range objects {
+		card.Set(o)
+	}
+	return card
 }
 
 // issued is a card whose CHUID the issuer signed, with printed information
