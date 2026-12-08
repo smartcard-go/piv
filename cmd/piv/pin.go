@@ -128,7 +128,7 @@ func pinVerify(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		pin, err := secret("PIV_PIN", fmt.Sprintf("%v:", ref))
+		pin, err := secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
 		if err != nil {
 			return err
 		}
@@ -158,12 +158,12 @@ func pukChange(ctx context.Context, cmd *cli.Command) error {
 }
 
 func change(ctx context.Context, cmd *cli.Command, c *piv.Card, ref piv.Reference, currentEnv, nextEnv string) error {
-	current, err := secret(currentEnv, fmt.Sprintf("current %v:", ref))
+	current, err := secret(currentEnv, fmt.Sprintf("current %v: ", ref))
 	if err != nil {
 		return err
 	}
 	defer clear(current)
-	next, err := newSecret(nextEnv, fmt.Sprintf("new %v:", ref))
+	next, err := newSecret(nextEnv, fmt.Sprintf("new %v: ", ref))
 	if err != nil {
 		return err
 	}
@@ -177,12 +177,12 @@ func change(ctx context.Context, cmd *cli.Command, c *piv.Card, ref piv.Referenc
 
 func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		puk, err := secret("PIV_PUK", fmt.Sprintf("%v:", piv.PUK))
+		puk, err := secret("PIV_PUK", fmt.Sprintf("%v: ", piv.PUK))
 		if err != nil {
 			return err
 		}
 		defer clear(puk)
-		pin, err := newSecret("PIV_NEW_PIN", fmt.Sprintf("new %v:", piv.ApplicationPIN))
+		pin, err := newSecret("PIV_NEW_PIN", fmt.Sprintf("new %v: ", piv.ApplicationPIN))
 		if err != nil {
 			return err
 		}

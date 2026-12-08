@@ -30,7 +30,7 @@ func secret(env, prompt string) ([]byte, error) {
 	}
 	b, err := askSecret(prompt)
 	if err != nil {
-		return nil, fmt.Errorf("%s %w; or set %s", prompt, err, env)
+		return nil, fmt.Errorf("%s%w; or set %s", prompt, err, env)
 	}
 	return b, nil
 }
