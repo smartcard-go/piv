@@ -2,19 +2,13 @@ package piv
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
-
-// aid is the PIV application's AID truncated before its version, as SP
-// 800-73-4 has a client select it.
-var aid = []byte{0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00}
-
-// rid is the registered application provider identifier, NIST's.
-var rid = aid[:5]
 
 // Card is the PIV application of a card, selected within one transaction.
 type Card struct {
@@ -28,7 +22,7 @@ type Card struct {
 // [iso7816.WithExtendedLength] for a card that takes extended commands.
 func Select(ctx context.Context, t iso7816.Transmitter, opts ...iso7816.Option) (*Card, error) {
 	ch := iso7816.NewChannel(t, opts...)
-	resp, err := ch.Send(ctx, iso7816.Select(aid))
+	resp, err := ch.Send(ctx, iso7816.Select(wire.AID))
 	if err != nil {
 		return nil, fmt.Errorf("piv: select: %w", err)
 	}
@@ -71,7 +65,7 @@ func wrapper(object tlv.Tag) tlv.Tag {
 	case ObjectDiscovery, ObjectBiometricGroup:
 		return object
 	}
-	return 0x53
+	return wire.TagData
 }
 
 // ErrEmpty is a data object that is there but holds nothing a reader can use.
@@ -102,7 +96,11 @@ func (c *Card) Object(ctx context.Context, object tlv.Tag) ([]byte, error) {
 }
 
 func (c *Card) read(ctx context.Context, object tlv.Tag) ([]byte, error) {
-	cmd := iso7816.Command{INS: 0xCB, P1: 0x3F, P2: 0xFF, Data: tlv.Append(nil, 0x5C, tagBytes(object)), Ne: iso7816.MaxNe}
+	data, err := tlv.Marshal(wire.GetData{Tag: tagBytes(object)})
+	if err != nil {
+		return nil, err
+	}
+	cmd := iso7816.Command{INS: wire.INSGetData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data, Ne: iso7816.MaxNe}
 	resp, err := c.ch.Send(ctx, cmd)
 	if err != nil {
 		return nil, fmt.Errorf("piv: object %v: %w", object, err)
@@ -134,5 +132,3 @@ func tagBytes(t tlv.Tag) []byte {
 	}
 	return []byte{byte(t)}
 }
-
-var errNoTemplate = errors.New("piv: select: no application property template")

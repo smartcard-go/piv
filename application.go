@@ -2,10 +2,13 @@ package piv
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // Application is the application property template a PIV application answers
@@ -33,39 +36,31 @@ type Version struct{ Major, Minor byte }
 func (v Version) String() string { return fmt.Sprintf("%d.%d", v.Major, v.Minor) }
 
 func parseApplication(data []byte) (Application, error) {
-	apt, ok := tlv.Find(data, 0x61)
-	if !ok {
+	var answer wire.SelectAnswer
+	if err := tlv.Unmarshal(data, &answer); errors.Is(err, tlv.ErrMissing) {
 		return Application{}, errNoTemplate
+	} else if err != nil {
+		return Application{}, fmt.Errorf("piv: select: %w", err)
 	}
-	var app Application
-	pix, _ := tlv.Find(apt, 0x4F)
-	authority, _ := tlv.Find(apt, 0x79, 0x4F)
+	t := answer.Template
+	app := Application{Label: t.Label, URL: t.URL}
 	switch {
-	case bytes.HasPrefix(pix, rid): // the whole AID, as some cards give it
-		app.AID = slices.Clone(pix)
-	case len(authority) > 0:
-		app.AID = slices.Concat(authority, pix)
+	case bytes.HasPrefix(t.PIX, wire.RID): // the whole AID, as some cards give it
+		app.AID = slices.Clone(t.PIX)
+	case t.Authority != nil:
+		app.AID = slices.Concat(t.Authority.AID, t.PIX)
 	default:
-		app.AID = slices.Concat(rid, pix)
+		app.AID = slices.Concat(wire.RID, t.PIX)
 	}
-	if n := len(app.AID); n >= len(rid)+2 {
+	if n := len(app.AID); n >= len(wire.RID)+2 {
 		app.Version = Version{Major: app.AID[n-2], Minor: app.AID[n-1]}
 	}
-	if label, ok := tlv.Find(apt, 0x50); ok {
-		app.Label = string(label)
-	}
-	if url, ok := tlv.Find(apt, 0x5F50); ok {
-		app.URL = string(url)
-	}
-	if algs, ok := tlv.Find(apt, 0xAC); ok {
-		for obj, err := range tlv.All(algs) {
-			if err != nil {
-				return Application{}, fmt.Errorf("piv: select: algorithms: %w", err)
-			}
-			if obj.Tag == 0x80 && len(obj.Value) == 1 {
-				app.Algorithms = append(app.Algorithms, Algorithm(obj.Value[0]))
-			}
+	if t.Algorithms != nil {
+		for _, a := range t.Algorithms.Algorithms {
+			app.Algorithms = append(app.Algorithms, Algorithm(a))
 		}
 	}
 	return app, nil
 }
+
+var errNoTemplate = errors.New("piv: select: no application property template")

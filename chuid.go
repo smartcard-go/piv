@@ -2,13 +2,14 @@ package piv
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
 	"uuid"
 
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // CHUID is the card holder unique identifier: what names the card and when it
@@ -38,43 +39,24 @@ func (c *Card) CHUID(ctx context.Context) (*CHUID, error) {
 	return c.Read(ctx, ObjectCHUID, parseCHUID)
 }
 
-// parseCHUID reads the CHUID's data elements: FASC-N 30, GUID 34, expiry 35,
-// Cardholder UUID 36 and signature 3E, passing over any other, such as the
-// buffer length, organization and DUNS that SP 800-73-5 dropped.
+// parseCHUID reads the CHUID's data elements, passing over any it does not
+// use, such as the buffer length, organization and DUNS that SP 800-73-5
+// dropped.
 func parseCHUID(value []byte) (*CHUID, error) {
-	var c CHUID
-	var haveGUID bool
-	for obj, err := range tlv.All(value) {
-		if err != nil {
-			return nil, err
-		}
-		switch obj.Tag {
-		case 0x30:
-			c.FASCN = slices.Clone(obj.Value)
-		case 0x34:
-			if len(obj.Value) != len(c.CardUUID) {
-				return nil, fmt.Errorf("a GUID of %d bytes", len(obj.Value))
-			}
-			copy(c.CardUUID[:], obj.Value)
-			haveGUID = true
-		case 0x35:
-			t, err := time.Parse("20060102", string(obj.Value))
-			if err != nil {
-				return nil, fmt.Errorf("the expiry date %q: %w", obj.Value, err)
-			}
-			c.Expiry = t
-		case 0x36:
-			if len(obj.Value) == len(c.CardholderUUID) {
-				copy(c.CardholderUUID[:], obj.Value)
-			}
-		case 0x3E:
-			c.Signed = len(obj.Value) > 0
-		}
+	var w wire.CHUID
+	if err := tlv.Unmarshal(value, &w); err != nil {
+		return nil, err
 	}
-	if !haveGUID {
-		return nil, errNoGUID
+	c := CHUID{FASCN: slices.Clone(w.FASCN), CardUUID: w.GUID, Signed: len(w.Signature) > 0}
+	if len(w.CardholderUUID) == len(c.CardholderUUID) {
+		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
+	}
+	if w.Expiry != "" {
+		t, err := time.Parse(wire.ExpiryLayout, w.Expiry)
+		if err != nil {
+			return nil, fmt.Errorf("the expiry date %q: %w", w.Expiry, err)
+		}
+		c.Expiry = t
 	}
 	return &c, nil
 }
-
-var errNoGUID = errors.New("no GUID")

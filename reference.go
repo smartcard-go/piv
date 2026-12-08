@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // Reference is a key reference that VERIFY, CHANGE REFERENCE DATA or RESET
@@ -45,9 +47,8 @@ var errNotForThis = errors.New("piv: the command does not take this reference")
 
 const (
 	minPIN    = 6
-	maxPIN    = 8
-	padding   = 0xFF
-	lengthPUK = 8
+	maxPIN    = wire.PINLength
+	lengthPUK = wire.PUKLength
 )
 
 // appendReferenceData appends value to b as the card command interface takes
@@ -66,7 +67,7 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 		}
 		b = append(b, value...)
 		for range maxPIN - len(value) {
-			b = append(b, padding)
+			b = append(b, wire.PINPadding)
 		}
 		return b, nil
 	case PUK:

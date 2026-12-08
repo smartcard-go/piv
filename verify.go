@@ -6,15 +6,8 @@ import (
 	"fmt"
 
 	"github.com/smartcard-go/iso7816"
-)
 
-const (
-	insVerify            = 0x20
-	insChangeReference   = 0x24
-	insResetRetryCounter = 0x2C
-
-	// resetStatus is VERIFY's P1 that resets a reference's security status.
-	resetStatus = 0xFF
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // Verify presents a PIN to the card, as SP 800-73-5 part 2 §3.2.1 has it.
@@ -36,7 +29,7 @@ func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
 		return err
 	}
 	defer clear(data)
-	if _, err := c.ch.Send(ctx, iso7816.Command{INS: insVerify, P2: byte(ref), Data: data}); err != nil {
+	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P2: byte(ref), Data: data}); err != nil {
 		return fmt.Errorf("piv: verify %v: %w", ref, err)
 	}
 	return nil
@@ -60,7 +53,7 @@ type VerificationStatus struct {
 // many tries remain, with VERIFY and no data. It presents no PIN and costs no
 // try.
 func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (VerificationStatus, error) {
-	_, err := c.ch.Send(ctx, iso7816.Command{INS: insVerify, P2: byte(ref)})
+	_, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P2: byte(ref)})
 	if err == nil {
 		return VerificationStatus{Verified: true, Retries: -1}, nil
 	}
@@ -79,7 +72,7 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 // FF: the PIN must be presented again before what it guards can be used. The
 // retry counter is unchanged.
 func (c *Card) ResetSecurityStatus(ctx context.Context, ref Reference) error {
-	if _, err := c.ch.Send(ctx, iso7816.Command{INS: insVerify, P1: resetStatus, P2: byte(ref)}); err != nil {
+	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P1: wire.VerifyResetStatus, P2: byte(ref)}); err != nil {
 		return fmt.Errorf("piv: reset the security status of %v: %w", ref, err)
 	}
 	return nil
@@ -98,7 +91,7 @@ func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, 
 	if err != nil {
 		return err
 	}
-	if _, err := c.ch.Send(ctx, iso7816.Command{INS: insChangeReference, P2: byte(ref), Data: data}); err != nil {
+	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSChangeReference, P2: byte(ref), Data: data}); err != nil {
 		return fmt.Errorf("piv: change %v: %w", ref, err)
 	}
 	return nil
@@ -117,7 +110,7 @@ func (c *Card) ResetRetryCounter(ctx context.Context, puk, newPIN []byte) error 
 	if err != nil {
 		return err
 	}
-	if _, err := c.ch.Send(ctx, iso7816.Command{INS: insResetRetryCounter, P2: byte(ApplicationPIN), Data: data}); err != nil {
+	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSResetRetryCounter, P2: byte(ApplicationPIN), Data: data}); err != nil {
 		return fmt.Errorf("piv: reset the retry counter of %v: %w", ApplicationPIN, err)
 	}
 	return nil

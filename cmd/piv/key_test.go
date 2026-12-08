@@ -1,0 +1,237 @@
+package main
+
+import (
+	"crypto"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/smartcard-go/piv"
+)
+
+var rsaKey = sync.OnceValue(func() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
+})
+
+func ecKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// file writes b to a file of its own and returns its path.
+func file(t *testing.T, name string, b []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func publicPEM(t *testing.T, public crypto.PublicKey) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
+func TestKeySignWithTheCertificatesKey(t *testing.T) {
+	card := readers(t)
+	priv := ecKey(t)
+	card.SetKey(piv.SlotSignature, priv)
+	card.SetCertificate(piv.SlotSignature, issued(t, priv.Public(), nil, nil))
+	answer(t, "123456")
+	data := file(t, "data", []byte("sign me"))
+	sig, err := execute(t, "key", "sign", "--reader", "Reader 0", "signature", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("sign me"))
+	if !ecdsa.VerifyASN1(&priv.PublicKey, digest[:], []byte(sig)) {
+		t.Error("the signature does not verify")
+	}
+}
+
+func TestKeySignWithPSSAndAPublicKeyFile(t *testing.T) {
+	card := readers(t)
+	priv := rsaKey()
+	card.SetKey(piv.SlotCardAuthentication, priv)
+	out := filepath.Join(t.TempDir(), "sig")
+	data := file(t, "data", []byte("sign me"))
+	public := file(t, "public.pem", publicPEM(t, priv.Public()))
+	if _, err := execute(t, "key", "sign", "--reader", "Reader 0", "--hash", "sha512", "--pss", "--public", public, "--out", out, "9e", data); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha512.Sum512([]byte("sign me"))
+	if err := rsa.VerifyPSS(&priv.PublicKey, crypto.SHA512, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestKeySignOfASlotWithoutAPublicKeySaysSo(t *testing.T) {
+	card := readers(t)
+	card.SetKey(piv.SlotSignature, ecKey(t))
+	data := file(t, "data", []byte("m"))
+	_, err := execute(t, "key", "sign", "--reader", "Reader 0", "signature", data)
+	if err == nil || !strings.Contains(err.Error(), "--public") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestKeySignWithAWrongPIN(t *testing.T) {
+	card := readers(t)
+	priv := ecKey(t)
+	card.SetKey(piv.SlotSignature, priv)
+	t.Setenv("PIV_PIN", "000000")
+	public := file(t, "public.pem", publicPEM(t, priv.Public()))
+	data := file(t, "data", []byte("m"))
+	_, err := execute(t, "key", "sign", "--reader", "Reader 0", "--public", public, "signature", data)
+	if err == nil || err.Error() != "wrong application PIN (80): 2 tries left" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestKeyDecrypt(t *testing.T) {
+	card := readers(t)
+	priv := rsaKey()
+	card.SetKey(piv.SlotKeyManagement, priv)
+	card.SetCertificate(piv.SlotKeyManagement, issued(t, priv.Public(), nil, nil))
+	t.Setenv("PIV_PIN", "123456")
+	ct, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &priv.PublicKey, []byte("plain"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := execute(t, "key", "decrypt", "--reader", "Reader 0", "--oaep", "key-management", file(t, "ct", ct))
+	if err != nil || out != "plain" {
+		t.Errorf("decrypt = %q, %v", out, err)
+	}
+}
+
+func TestKeyAgree(t *testing.T) {
+	card := readers(t)
+	priv := ecKey(t)
+	retired, _ := piv.RetiredSlot(3)
+	card.SetKey(retired, priv)
+	t.Setenv("PIV_PIN", "123456")
+	peer, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := execute(t, "key", "agree", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
+		"retired-3", file(t, "peer.pem", publicPEM(t, peer.PublicKey())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := priv.PublicKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := peer.ECDH(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != hex.EncodeToString(z)+"\n" {
+		t.Errorf("agree = %q, want %x", out, z)
+	}
+}
+
+func TestCardAuthenticate(t *testing.T) {
+	card := readers(t)
+	ca, caKey := authority(t)
+	priv := ecKey(t)
+	card.SetKey(piv.SlotCardAuthentication, priv)
+	card.SetCertificate(piv.SlotCardAuthentication, issued(t, priv.Public(), ca, caKey))
+	answer(t) // PKI-CAK asks for no PIN
+	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
+	out, err := execute(t, "card", "authenticate", "--reader", "Reader 0", "--card", "--roots", roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "PKI-CAK: the card holds the key of CN=cardholder") {
+		t.Errorf("out = %q", out)
+	}
+	other, _ := authority(t)
+	if _, err := execute(t, "card", "authenticate", "--reader", "Reader 0", "--card", "--roots",
+		file(t, "other.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Raw}))); err == nil {
+		t.Error("a card outside the roots was authenticated")
+	}
+}
+
+// issued is a certificate for public, issued by ca with caKey, or
+// self-signed by a new key where ca is nil.
+func issued(t *testing.T, public crypto.PublicKey, ca *x509.Certificate, caKey crypto.Signer) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "cardholder"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	parent := tmpl
+	if ca != nil {
+		parent = ca
+	} else {
+		caKey = ecKey(t)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, public, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+func authority(t *testing.T) (*x509.Certificate, crypto.Signer) {
+	t.Helper()
+	key := ecKey(t)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "PIV CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key
+}

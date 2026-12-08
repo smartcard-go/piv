@@ -1,0 +1,155 @@
+// Package wire is the PIV card command interface as SP 800-73-5 lays it out:
+// the instructions, their parameters, and each data object as a struct for
+// tlv.Marshal and tlv.Unmarshal, with its tags as the standard prints them.
+// Package piv speaks it to a card; package pivtest answers in it.
+package wire
+
+// The instructions of SP 800-73-5 part 2 §3.
+const (
+	INSSelect              = 0xA4 // §3.1.1 SELECT
+	INSGetData             = 0xCB // §3.1.2 GET DATA
+	INSGetResponse         = 0xC0 // ISO/IEC 7816-4 GET RESPONSE
+	INSVerify              = 0x20 // §3.2.1 VERIFY
+	INSChangeReference     = 0x24 // §3.2.2 CHANGE REFERENCE DATA
+	INSResetRetryCounter   = 0x2C // §3.2.3 RESET RETRY COUNTER
+	INSGeneralAuthenticate = 0x87 // §3.2.4 GENERAL AUTHENTICATE
+)
+
+// Their parameters.
+const (
+	// SelectByName is SELECT's P1: select by the application's AID.
+	SelectByName = 0x04
+
+	// GetDataP1 and GetDataP2 are GET DATA's, 3FFF: the current application.
+	GetDataP1 = 0x3F
+	GetDataP2 = 0xFF
+
+	// VerifyResetStatus is VERIFY's P1 that resets the security status.
+	VerifyResetStatus = 0xFF
+)
+
+// AID is the PIV application's AID without its version, as a client selects
+// it, SP 800-73-5 part 1 §2.2.
+var AID = []byte{0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00}
+
+// RID is NIST's registered application provider identifier, the first five
+// bytes of the AID.
+var RID = AID[:5]
+
+// The layout of reference data, part 2 §2.4.3.
+const (
+	// PINLength is a PIN's length on the card, padded.
+	PINLength = 8
+	// PINPadding pads a PIN of 6 or 7 digits to PINLength.
+	PINPadding = 0xFF
+	// PUKLength is the PUK's length: exactly 8 bytes, of any value.
+	PUKLength = 8
+)
+
+// GetData is GET DATA's data field: the tag of the object to read.
+type GetData struct {
+	Tag []byte `tlv:"5C"`
+}
+
+// TagData is the tag GET DATA answers most objects in, and PUT DATA writes
+// them in: all but the Discovery Object and the BIT Group Template, which come
+// in their own.
+const TagData = 0x53
+
+// SelectAnswer is SELECT's answer, part 2 §3.1.1.
+type SelectAnswer struct {
+	Template ApplicationTemplate `tlv:"61"`
+}
+
+// ApplicationTemplate is the application property template, part 2 table 3.
+type ApplicationTemplate struct {
+	// PIX is the application's identifier after the RID, ending in its
+	// version; some cards give the whole AID.
+	PIX        []byte               `tlv:"4F,optional"`
+	Authority  *CoexistentAuthority `tlv:"79,optional"`
+	Label      string               `tlv:"50,optional"`
+	URL        string               `tlv:"5F50,optional"`
+	Algorithms *AlgorithmsTemplate  `tlv:"AC,optional"`
+}
+
+// CoexistentAuthority is the coexistent tag allocation authority: the RID.
+type CoexistentAuthority struct {
+	AID []byte `tlv:"4F"`
+}
+
+// AlgorithmsTemplate is the cryptographic algorithms the application lists,
+// each an algorithm identifier, SP 800-78-5 table 9.
+type AlgorithmsTemplate struct {
+	Algorithms []AlgorithmID `tlv:"80"`
+	Object     [1]byte       `tlv:"06"` // always 00
+}
+
+// AlgorithmID is an algorithm identifier, one byte.
+type AlgorithmID byte
+
+// CHUID is the Card Holder Unique Identifier, part 1 table 9.
+type CHUID struct {
+	FASCN          []byte   `tlv:"30,optional"`
+	GUID           [16]byte `tlv:"34"`
+	Expiry         string   `tlv:"35,optional"` // YYYYMMDD
+	CardholderUUID []byte   `tlv:"36,optional"`
+	Signature      []byte   `tlv:"3E,optional"`
+	ErrorDetection []byte   `tlv:"FE,optional"`
+}
+
+// ExpiryLayout is the CHUID's expiration date, as time.Parse takes it.
+const ExpiryLayout = "20060102"
+
+// Discovery is the Discovery Object, part 1 table 18.
+type Discovery struct {
+	AID       []byte  `tlv:"4F,optional"`
+	PINPolicy [2]byte `tlv:"5F2F"`
+}
+
+// The PIN usage policy's first byte, which reference data satisfies the
+// application's access rules, part 1 §3.3.2.
+const (
+	PolicyApplicationPIN = 0x40
+	PolicyGlobalPIN      = 0x20
+	PolicyOCC            = 0x10
+	PolicyVCI            = 0x08
+)
+
+// The PIN usage policy's second byte, which PIN comes first.
+const (
+	PolicyGlobalPINFirst      = 0x20
+	PolicyApplicationPINFirst = 0x10
+)
+
+// Certificate is a certificate object, part 1 table 10.
+type Certificate struct {
+	Certificate    []byte `tlv:"70"`
+	CertInfo       byte   `tlv:"71,optional"`
+	MSCUID         []byte `tlv:"72,optional"`
+	ErrorDetection []byte `tlv:"FE,optional"`
+}
+
+// CertInfoCompressed is the CertInfo bit that says the certificate is
+// gzip-compressed.
+const CertInfoCompressed = 0x01
+
+// Authentication is GENERAL AUTHENTICATE's data field and answer: the dynamic
+// authentication template, part 2 §3.2.4.
+type Authentication struct {
+	Template AuthenticationTemplate `tlv:"7C"`
+}
+
+// AuthenticationTemplate is part 2 table 7. An empty, non-nil field asks the
+// card for that object. Its fields are in the order part 2 Appendix A.3 to A.5
+// send them for a key: the request for a response, then what it is a response
+// to.
+type AuthenticationTemplate struct {
+	Response       []byte `tlv:"82,optional"`
+	Witness        []byte `tlv:"80,optional"`
+	Challenge      []byte `tlv:"81,optional"`
+	Exponentiation []byte `tlv:"85,optional"`
+}
+
+// Request is an empty object, which asks the card for one, as "82 00" asks
+// for a response.
+var Request = []byte{}

@@ -12,8 +12,9 @@
 //	svc := pcsctest.Use(t)
 //	svc.AddReader("Reader 0", &pcsctest.Card{Respond: card.Respond})
 //
-// It answers SELECT, GET DATA and GET RESPONSE as SP 800-73-4 part 2 lays
-// them out, over ISO/IEC 7816-4: an answer of more than 256 bytes comes in
+// It answers SELECT, GET DATA, GET RESPONSE, VERIFY, CHANGE REFERENCE DATA,
+// RESET RETRY COUNTER and GENERAL AUTHENTICATE as SP 800-73-5 part 2 lays them
+// out, with real keys, over ISO/IEC 7816-4: an answer of more than 256 bytes comes in
 // 256-byte pieces with 61XX, and a chained command is put together before it
 // is answered.
 package pivtest
@@ -22,8 +23,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto"
 	"crypto/x509"
 	"fmt"
+	"slices"
 	"sync"
 	"uuid"
 
@@ -31,10 +34,18 @@ import (
 	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv"
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // aid is the PIV application's full AID, version 1.0.
-var aid = []byte{0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00}
+var aid = append(slices.Clip(wire.AID), 0x01, 0x00)
+
+// chaining is the CLA bit that says more of a command follows, ISO/IEC 7816-4
+// §5.4.1.
+const chaining = 0x10
+
+// sw1MoreData is the SW1 of 61XX: XX more bytes wait for GET RESPONSE.
+const sw1MoreData = 0x61
 
 // maxPiece is the most an answer gives before 61XX says there is more.
 const maxPiece = 256
@@ -52,6 +63,12 @@ type Card struct {
 
 	pin, puk  *secret
 	globalPIN *secret // nil where the card has no Global PIN
+
+	keys map[piv.Slot]crypto.Signer // the private key in each slot that has one
+
+	// justVerified is a PIN verified by the command before this one, which a
+	// key whose PIN is verified right before each use, 9C's, needs.
+	justVerified, verifiedNow bool
 }
 
 // secret is reference data: a PIN or the PUK, as the card command interface
@@ -83,6 +100,7 @@ var guarded = map[tlv.Tag]bool{
 func NewCard() *Card {
 	c := &Card{
 		objects: make(map[tlv.Tag][]byte),
+		keys:    make(map[piv.Slot]crypto.Signer),
 		pin:     newSecret(padPIN("123456"), 3),
 		puk:     newSecret([]byte("12345678"), 3),
 	}
@@ -96,7 +114,7 @@ func NewCard() *Card {
 func padPIN(pin string) []byte {
 	b := []byte(pin)
 	for len(b) < 8 {
-		b = append(b, 0xFF)
+		b = append(b, wire.PINPadding)
 	}
 	return b
 }
@@ -130,16 +148,16 @@ func (c *Card) SetGlobalPIN(pin string, retries int, primary bool) {
 // PIN where the card has one, and which comes first.
 func (c *Card) setDiscovery(globalFirst ...bool) {
 	c.mu.Lock()
-	policy := []byte{0x40, 0x00}
+	d := wire.Discovery{AID: aid, PINPolicy: [2]byte{wire.PolicyApplicationPIN, 0x00}}
 	if c.globalPIN != nil {
-		policy[0] |= 0x20
-		policy[1] = 0x10
+		d.PINPolicy[0] |= wire.PolicyGlobalPIN
+		d.PINPolicy[1] = wire.PolicyApplicationPINFirst
 		if len(globalFirst) > 0 && globalFirst[0] {
-			policy[1] = 0x20
+			d.PINPolicy[1] = wire.PolicyGlobalPINFirst
 		}
 	}
 	c.mu.Unlock()
-	c.SetObject(piv.ObjectDiscovery, tlv.Append(tlv.Append(nil, 0x4F, aid), 0x5F2F, policy))
+	c.SetObject(piv.ObjectDiscovery, marshal(d))
 }
 
 // Verified reports whether ref's security status is set, as a test checks
@@ -179,19 +197,17 @@ func (c *Card) secret(ref piv.Reference) *secret {
 func (c *Card) SetAlgorithms(algs ...piv.Algorithm) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.template = tlv.AppendConstructed(nil, 0x61, func(b []byte) []byte {
-		b = tlv.Append(b, 0x4F, aid[5:])
-		b = tlv.AppendConstructed(b, 0x79, func(b []byte) []byte { return tlv.Append(b, 0x4F, aid[:5]) })
-		if len(algs) == 0 {
-			return b
+	t := wire.ApplicationTemplate{
+		PIX:       aid[len(wire.RID):],
+		Authority: &wire.CoexistentAuthority{AID: wire.RID},
+	}
+	if len(algs) > 0 {
+		t.Algorithms = &wire.AlgorithmsTemplate{}
+		for _, a := range algs {
+			t.Algorithms.Algorithms = append(t.Algorithms.Algorithms, wire.AlgorithmID(a))
 		}
-		return tlv.AppendConstructed(b, 0xAC, func(b []byte) []byte {
-			for _, a := range algs {
-				b = tlv.Append(b, 0x80, []byte{byte(a)})
-			}
-			return tlv.Append(b, 0x06, []byte{0x00})
-		})
-	})
+	}
+	c.template = marshal(wire.SelectAnswer{Template: t})
 }
 
 // SetObject sets a data object's value, which GET DATA answers wrapped in 53,
@@ -204,7 +220,7 @@ func (c *Card) SetObject(object tlv.Tag, value []byte) {
 		delete(c.objects, object)
 		return
 	}
-	wrapper := tlv.Tag(0x53)
+	wrapper := tlv.Tag(wire.TagData)
 	if object == piv.ObjectDiscovery || object == piv.ObjectBiometricGroup {
 		wrapper = object
 	}
@@ -213,7 +229,7 @@ func (c *Card) SetObject(object tlv.Tag, value []byte) {
 
 // SetCertificate puts cert in slot s, as a certificate object of SP 800-73-4.
 func (c *Card) SetCertificate(s piv.Slot, cert *x509.Certificate) {
-	c.setCertificate(s, cert.Raw, 0x00)
+	c.setCertificate(s, cert.Raw, 0)
 }
 
 // SetCompressedCertificate puts cert in slot s compressed with gzip, with the
@@ -224,7 +240,7 @@ func (c *Card) SetCompressedCertificate(s piv.Slot, cert *x509.Certificate) {
 	zw := gzip.NewWriter(&b)
 	_, _ = zw.Write(cert.Raw) // a bytes.Buffer does not fail
 	_ = zw.Close()
-	c.setCertificate(s, b.Bytes(), 0x01)
+	c.setCertificate(s, b.Bytes(), wire.CertInfoCompressed)
 }
 
 func (c *Card) setCertificate(s piv.Slot, der []byte, info byte) {
@@ -232,10 +248,7 @@ func (c *Card) setCertificate(s piv.Slot, der []byte, info byte) {
 	if !ok {
 		panic(fmt.Sprintf("pivtest: slot %v holds no certificate", s))
 	}
-	value := tlv.Append(nil, 0x70, der)
-	value = tlv.Append(value, 0x71, []byte{info})
-	value = tlv.Append(value, 0xFE, nil)
-	c.SetObject(object, value)
+	c.SetObject(object, marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request}))
 }
 
 // SetCHUID gives the card a CHUID with ch's data elements, laid out as SP
@@ -249,15 +262,26 @@ func (c *Card) SetCHUID(ch piv.CHUID) {
 	if len(fascn) == 0 {
 		fascn = make([]byte, 25)
 	}
-	value := tlv.Append(nil, 0x30, fascn)
-	value = tlv.Append(value, 0x34, ch.CardUUID[:])
-	value = tlv.Append(value, 0x35, []byte(ch.Expiry.Format("20060102")))
-	if ch.CardholderUUID != (uuid.UUID{}) {
-		value = tlv.Append(value, 0x36, ch.CardholderUUID[:])
+	w := wire.CHUID{
+		FASCN:          fascn,
+		GUID:           ch.CardUUID,
+		Expiry:         ch.Expiry.Format(wire.ExpiryLayout),
+		Signature:      wire.Request, // this card cannot sign
+		ErrorDetection: wire.Request,
 	}
-	value = tlv.Append(value, 0x3E, nil)
-	value = tlv.Append(value, 0xFE, nil)
-	c.SetObject(piv.ObjectCHUID, value)
+	if ch.CardholderUUID != (uuid.UUID{}) {
+		w.CardholderUUID = ch.CardholderUUID[:]
+	}
+	c.SetObject(piv.ObjectCHUID, marshal(w))
+}
+
+// marshal is v's encoding, which a struct of package wire always has.
+func marshal(v any) []byte {
+	b, err := tlv.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // Transmit answers command, as a card would.
@@ -277,29 +301,34 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 	if err != nil {
 		return status(iso7816.ErrWrongLength), nil
 	}
-	if cmd.INS != 0xC0 {
+	if cmd.INS != wire.INSGetResponse {
 		c.pending = nil
 	}
-	if cmd.CLA&0x10 != 0 { // more of the command follows
+	if cmd.CLA&chaining != 0 { // more of the command follows
 		c.chained = append(c.chained, cmd.Data...)
 		return status(iso7816.StatusOK), nil
 	}
 	if len(c.chained) > 0 {
 		cmd.Data, c.chained = append(c.chained, cmd.Data...), nil
 	}
+	if cmd.INS != wire.INSGetResponse {
+		c.justVerified, c.verifiedNow = c.verifiedNow, false
+	}
 	switch cmd.INS {
-	case 0xA4:
+	case wire.INSSelect:
 		return c.selectApplication(cmd), nil
-	case 0xC0:
+	case wire.INSGetResponse:
 		return c.getResponse(), nil
-	case 0xCB:
+	case wire.INSGetData:
 		return c.getData(cmd), nil
-	case 0x20:
+	case wire.INSVerify:
 		return c.verify(cmd), nil
-	case 0x24:
+	case wire.INSChangeReference:
 		return c.changeReferenceData(cmd), nil
-	case 0x2C:
+	case wire.INSResetRetryCounter:
 		return c.resetRetryCounter(cmd), nil
+	case wire.INSGeneralAuthenticate:
+		return c.generalAuthenticate(cmd), nil
 	}
 	return status(iso7816.ErrINSNotSupported), nil
 }
@@ -308,7 +337,7 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 // supports no other application under, leaves PIV selected and its security
 // status unchanged, as SP 800-73-5 part 2 §3.1.1 has it.
 func (c *Card) selectApplication(cmd iso7816.Command) []byte {
-	if cmd.P1 != 0x04 || len(cmd.Data) < 5 || !bytes.HasPrefix(aid, cmd.Data) {
+	if cmd.P1 != wire.SelectByName || len(cmd.Data) < len(wire.RID) || !bytes.HasPrefix(aid, cmd.Data) {
 		return status(iso7816.ErrFileNotFound)
 	}
 	c.selected = true
@@ -319,15 +348,15 @@ func (c *Card) getData(cmd iso7816.Command) []byte {
 	switch {
 	case !c.selected:
 		return status(iso7816.ErrINSNotSupported)
-	case cmd.P1 != 0x3F || cmd.P2 != 0xFF:
+	case cmd.P1 != wire.GetDataP1 || cmd.P2 != wire.GetDataP2:
 		return status(iso7816.ErrIncorrectP1P2)
 	}
-	name, ok := tlv.Find(cmd.Data, 0x5C)
-	if !ok || len(name) == 0 || len(name) > 3 {
+	var req wire.GetData
+	if err := tlv.Unmarshal(cmd.Data, &req); err != nil || len(req.Tag) == 0 || len(req.Tag) > 3 {
 		return status(iso7816.ErrIncorrectData)
 	}
 	var object tlv.Tag
-	for _, b := range name {
+	for _, b := range req.Tag {
 		object = object<<8 | tlv.Tag(b)
 	}
 	answer, ok := c.objects[object]
@@ -349,7 +378,7 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 	if !c.selected {
 		return status(iso7816.ErrINSNotSupported)
 	}
-	if cmd.P1 != 0x00 && cmd.P1 != 0xFF {
+	if cmd.P1 != 0x00 && cmd.P1 != wire.VerifyResetStatus {
 		return status(iso7816.ErrIncorrectP1P2)
 	}
 	s := c.verifiable(piv.Reference(cmd.P2))
@@ -357,10 +386,10 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 		return status(iso7816.ErrReferenceDataNotFound)
 	}
 	switch {
-	case cmd.P1 == 0xFF && len(cmd.Data) == 0: // reset the security status
+	case cmd.P1 == wire.VerifyResetStatus && len(cmd.Data) == 0: // reset the security status
 		s.verified = false
 		return status(iso7816.StatusOK)
-	case cmd.P1 == 0xFF:
+	case cmd.P1 == wire.VerifyResetStatus:
 		return status(iso7816.ErrIncorrectP1P2)
 	case len(cmd.Data) == 0: // the status, without a try
 		if s.verified {
@@ -372,7 +401,9 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 	case !wellFormedPIN(cmd.Data):
 		return status(iso7816.ErrIncorrectData)
 	}
-	return c.compare(s, cmd.Data, s)
+	answer := c.compare(s, cmd.Data, s)
+	c.verifiedNow = s.verified
+	return answer
 }
 
 // verifiable is the reference VERIFY may name: the application PIN always,
@@ -429,7 +460,7 @@ func (c *Card) changeReferenceData(cmd iso7816.Command) []byte {
 		return status(iso7816.ErrIncorrectData) // no try is spent on a malformed value
 	}
 	answer := c.compare(s, current, s)
-	if answer[0] == 0x90 {
+	if bytes.Equal(answer, status(iso7816.StatusOK)) {
 		s.value = bytes.Clone(next)
 	}
 	return answer
@@ -470,7 +501,7 @@ func wellFormedPIN(b []byte) bool {
 	if len(b) != 8 {
 		return false
 	}
-	n := bytes.IndexByte(b, 0xFF)
+	n := bytes.IndexByte(b, wire.PINPadding)
 	if n < 0 {
 		n = 8
 	}
@@ -483,7 +514,7 @@ func wellFormedPIN(b []byte) bool {
 		}
 	}
 	for _, p := range b[n:] {
-		if p != 0xFF {
+		if p != wire.PINPadding {
 			return false
 		}
 	}
@@ -502,11 +533,11 @@ func (c *Card) getResponse() []byte {
 // answer is data, or its first 256 bytes and a 61XX saying how much follows.
 func (c *Card) answer(data []byte) []byte {
 	if len(data) <= maxPiece {
-		return append(bytes.Clone(data), 0x90, 0x00)
+		return append(bytes.Clone(data), status(iso7816.StatusOK)...)
 	}
 	c.pending = data[maxPiece:]
 	more := byte(min(len(c.pending), maxPiece)) // 256 or more is 00
-	return append(bytes.Clone(data[:maxPiece]), 0x61, more)
+	return append(bytes.Clone(data[:maxPiece]), sw1MoreData, more)
 }
 
 func status(s iso7816.Status) []byte { return []byte{s.SW1(), s.SW2()} }

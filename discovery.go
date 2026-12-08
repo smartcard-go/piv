@@ -2,10 +2,11 @@ package piv
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // Discovery is the Discovery Object: which PINs the card has, and which comes
@@ -29,21 +30,20 @@ func (c *Card) Discovery(ctx context.Context) (*Discovery, error) {
 	return c.Read(ctx, ObjectDiscovery, parseDiscovery)
 }
 
-// parseDiscovery reads the AID, 4F, and the PIN usage policy, 5F2F, of SP
-// 800-73-4 part 1 §3.3.2.
+// parseDiscovery reads the AID and the PIN usage policy of SP 800-73-5 part 1
+// §3.3.2.
 func parseDiscovery(value []byte) (*Discovery, error) {
-	var d Discovery
-	if aid, ok := tlv.Find(value, 0x4F); ok {
-		d.AID = slices.Clone(aid)
+	var w wire.Discovery
+	if err := tlv.Unmarshal(value, &w); err != nil {
+		return nil, err
 	}
-	policy, ok := tlv.Find(value, 0x5F2F)
-	if !ok || len(policy) != 2 {
-		return nil, fmt.Errorf("a PIN usage policy of %d bytes", len(policy))
-	}
-	d.ApplicationPIN = policy[0]&0x40 != 0
-	d.GlobalPIN = policy[0]&0x20 != 0
-	d.OnCardComparison = policy[0]&0x10 != 0
-	d.VCI = policy[0]&0x08 != 0
-	d.GlobalPINPrimary = policy[1] == 0x20
-	return &d, nil
+	which, first := w.PINPolicy[0], w.PINPolicy[1]
+	return &Discovery{
+		AID:              slices.Clone(w.AID),
+		ApplicationPIN:   which&wire.PolicyApplicationPIN != 0,
+		GlobalPIN:        which&wire.PolicyGlobalPIN != 0,
+		OnCardComparison: which&wire.PolicyOCC != 0,
+		VCI:              which&wire.PolicyVCI != 0,
+		GlobalPINPrimary: first == wire.PolicyGlobalPINFirst,
+	}, nil
 }

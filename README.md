@@ -15,9 +15,10 @@ over any transport: a [`pcsc`](https://github.com/smartcard-go/pcsc)
 transaction, or anything else that sends a command and returns the answer. It
 needs Go 1.27, for generic methods.
 
-> **Status:** version 0. This release reads what the card gives without the
-> PIN, and verifies, changes and unblocks the PINs; keys and the management
-> key come next.
+> **Status:** version 0. This release reads what the card gives, verifies,
+> changes and unblocks the PINs, and signs, decrypts and agrees secrets with
+> the card's keys; the management key, key generation and writing objects
+> come next.
 
 ## Use
 
@@ -86,6 +87,35 @@ What breaks SP 800-73-5 §2.4.3 is `piv.ErrReferenceData`, and never reaches
 the card. The padded copy is cleared once sent; the caller's value is theirs
 to clear.
 
+### Keys
+
+SP 800-73 has no command that reads a key's public key, so it comes from the
+slot's certificate, or from the caller:
+
+```go
+key, err := card.Key(ctx, piv.SlotSignature)       // from the slot's certificate
+key, err = card.KeyFor(piv.SlotKeyManagement, pub) // from wherever you keep it
+
+ask := piv.WithPIN(func(ref piv.Reference) ([]byte, error) { … }) // only when the card wants it
+
+sig, err := key.Sign(ctx, digest, crypto.SHA256, ask)                  // ECDSA, or RSA PKCS #1 v1.5
+sig, err = key.Sign(ctx, digest, &rsa.PSSOptions{Hash: crypto.SHA256}, ask)
+pt, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256}, ask)
+z, err := key.ECDH(ctx, peer, ask)                                     // SP 800-56A's Z
+
+tlsCert := tls.Certificate{Certificate: …, PrivateKey: key.Signer(ctx, ask)} // a crypto.Signer
+```
+
+Each slot does what SP 800-73-5 §3.2.4 gives it: 9A, 9C and 9E sign; 9D and
+the retired 82 to 95 decrypt and agree. Every signature is checked against
+the public key before it is returned. RSA's padding is made and taken off
+here, in constant time, since the card applies the bare key; a PSS salt is at
+most the hash's size, as FIPS 186-5 has it.
+
+`card.Authenticate(ctx, slot, x509.VerifyOptions{Roots: …})` is FIPS 201-3's
+PKI-AUTH (9A) or PKI-CAK (9E): the certificate is validated, then the card
+signs a random challenge.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -109,6 +139,8 @@ Package `pivtest` is a PIV card in memory:
 card := pivtest.NewCard()
 card.SetCertificate(piv.SlotAuthentication, cert)
 card.SetCHUID(piv.CHUID{CardUUID: id, Expiry: expiry})
+card.SetKey(piv.SlotSignature, priv) // signs, decrypts and agrees for real
+card.SetPIN("123456", 3)
 
 c, err := piv.Select(ctx, card) // as a Transmitter
 
@@ -134,6 +166,10 @@ piv pin verify           # present the PIN
 piv pin change           # change it, given the current one
 piv pin unblock          # set a new one with the PUK
 piv puk change           # change the PUK
+piv key sign 9c FILE     # sign FILE's SHA-256 (--hash, --pss); --out for a file
+piv key decrypt 9d FILE  # PKCS #1 v1.5, or --oaep
+piv key agree 9d PEER    # the ECDH secret with PEER's public key, in hex
+piv card authenticate --roots CA.pem   # PKI-AUTH; --card for PKI-CAK
 ```
 
 A PIN is asked for without echo, the new one twice. For scripts, set
@@ -146,7 +182,9 @@ With no `--reader`, it uses the first reader whose card has a PIV application.
 ## Layout
 
 ```
-*.go           package piv: SELECT, data objects, certificates, CHUID, Discovery, PINs
+*.go           package piv: SELECT, data objects, certificates, CHUID, Discovery, PINs, keys
+internal/wire  the card command interface: instructions, and each data object as a struct
+internal/pkcs1 RSA's padding, RFC 8017, which crypto/rsa does not export
 pivtest        a PIV card in memory
 cmd/piv        the command
 tools          the code-generation, license and release tools, with a go.mod of their own

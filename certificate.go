@@ -12,6 +12,8 @@ import (
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // maxCertificate bounds a decompressed certificate, so that a card cannot have
@@ -55,14 +57,20 @@ func (c *Card) Certificates(ctx context.Context) iter.Seq2[SlotCertificate, erro
 	}
 }
 
-// parseCertificate reads a certificate object: the certificate, 70, and its
-// CertInfo, 71, whose lowest bit says the certificate is gzip-compressed.
+// parseCertificate reads a certificate object: the certificate, and its
+// CertInfo, which says whether it is gzip-compressed.
 func parseCertificate(value []byte) (*x509.Certificate, error) {
-	der, ok := tlv.Find(value, 0x70)
-	if !ok || len(der) == 0 {
+	var w wire.Certificate
+	if err := tlv.Unmarshal(value, &w); errors.Is(err, tlv.ErrMissing) {
+		return nil, ErrEmpty
+	} else if err != nil {
+		return nil, err
+	}
+	der := w.Certificate
+	if len(der) == 0 {
 		return nil, ErrEmpty
 	}
-	if info, ok := tlv.Find(value, 0x71); ok && len(info) > 0 && info[0]&0x01 != 0 {
+	if w.CertInfo&wire.CertInfoCompressed != 0 {
 		var err error
 		if der, err = gunzip(der); err != nil {
 			return nil, fmt.Errorf("the compressed certificate: %w", err)
