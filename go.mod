@@ -3,6 +3,7 @@ module github.com/smartcard-go/piv
 go 1.27
 
 require (
+	github.com/smartcard-go/cms v0.0.1
 	github.com/smartcard-go/iso7816 v0.0.3
 	github.com/smartcard-go/pcsc v0.0.2
 	github.com/urfave/cli/v3 v3.14.0
@@ -11,6 +12,5 @@ require (
 
 require (
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/smartcard-go/cms v0.0.1
 	golang.org/x/sys v0.50.0 // indirect
 )
