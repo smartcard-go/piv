@@ -7,12 +7,19 @@ import (
 
 	"github.com/smartcard-go/iso7816"
 
+	"github.com/smartcard-go/piv/biometric"
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
-// Verify presents a PIN to the card, as SP 800-73-5 part 2 §3.2.1 has it.
-// value is the PIN's digits, which Verify pads; it is the caller's to clear,
-// and the padded copy is cleared once sent.
+// Verify presents a PIN, or the pairing code, to the card, as SP 800-73-5
+// part 2 §3.2.1 has it. value is the PIN's digits, which Verify pads; it is
+// the caller's to clear, and the padded copy is cleared once sent.
+//
+// The pairing code is verified under secure messaging, on a
+// [SecureSession]'s Card: it opens the virtual contact interface, over which
+// the PIN can be verified and the keys used contactless. A wrong pairing code
+// fails with an error matching [iso7816.ErrAuthenticationFailed], 6300: it
+// has no retry counter.
 //
 // A wrong PIN fails with an error matching [iso7816.ErrVerificationFailed],
 // whose [iso7816.Status.RetriesLeft] says how many tries remain; a blocked one,
@@ -130,4 +137,48 @@ func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
 		return GlobalPIN, nil
 	}
 	return ApplicationPIN, nil
+}
+
+// VerifyFinger presents a finger's minutiae for on-card comparison with
+// reference ref, [PrimaryFingerOCC] or [SecondaryFingerOCC], part 2
+// §3.2.1.2: the authentication data of SP 800-76-2 §5.5.2, 3 bytes a
+// minutia, as many as the finger's BIT, in the BIT Group Template, allows.
+// The card compares it to the finger it holds. A finger that does not match
+// fails as a wrong PIN does, with [iso7816.ErrVerificationFailed].
+//
+// Over the contactless interface the card takes it under secure messaging
+// alone, on a [SecureSession]'s Card.
+func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte) error {
+	if ref != PrimaryFingerOCC && ref != SecondaryFingerOCC {
+		return fmt.Errorf("%w: %v is not a finger", errNotForThis, ref)
+	}
+	bit, err := c.fingerBIT(ctx, ref)
+	if err != nil {
+		return err
+	}
+	n := len(minutiae) / biometric.CompactMinutiaLength
+	if len(minutiae) == 0 || len(minutiae)%biometric.CompactMinutiaLength != 0 {
+		return fmt.Errorf("%w: OCC data of %d bytes, not 3 a minutia", ErrReferenceData, len(minutiae))
+	}
+	if p := bit.Header.Parameters; p != nil && p.Minutiae != [2]byte{} && (n < int(p.Minutiae[0]) || n > int(p.Minutiae[1])) {
+		return fmt.Errorf("%w: %d minutiae, where the BIT takes %d to %d", ErrReferenceData, n, p.Minutiae[0], p.Minutiae[1])
+	}
+	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P2: byte(ref), Data: minutiae}); err != nil {
+		return fmt.Errorf("piv: verify %v: %w", ref, err)
+	}
+	return nil
+}
+
+// fingerBIT is the BIT of on-card comparison with ref.
+func (c *Card) fingerBIT(ctx context.Context, ref Reference) (*biometric.BIT, error) {
+	group, err := c.Get[BiometricGroup](ctx)
+	if err != nil && !errors.Is(err, ErrNonconformant) {
+		return nil, fmt.Errorf("piv: verify %v: the BIT Group Template: %w", ref, err)
+	}
+	for _, value := range group.BITs {
+		if bit, err := biometric.ParseBIT(value); err == nil && bit.Reference == byte(ref) {
+			return bit, nil
+		}
+	}
+	return nil, fmt.Errorf("piv: verify %v: the BIT Group Template has no BIT for it: %w", ref, iso7816.ErrReferenceDataNotFound)
 }

@@ -14,6 +14,7 @@ import (
 type Card struct {
 	ch  *iso7816.Channel
 	app Application
+	t   iso7816.Transmitter // the channel's, which a secure messaging session goes over
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
@@ -30,7 +31,7 @@ func Select(ctx context.Context, t iso7816.Transmitter, opts ...iso7816.Option) 
 	if err != nil {
 		return nil, err
 	}
-	return &Card{ch: ch, app: app}, nil
+	return &Card{ch: ch, app: app, t: t}, nil
 }
 
 // Application is what the PIV application reported when it was selected.

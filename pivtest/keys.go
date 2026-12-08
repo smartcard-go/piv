@@ -65,8 +65,15 @@ func (c *Card) generalAuthenticate(cmd iso7816.Command) []byte {
 	if !c.selected {
 		return status(iso7816.ErrINSNotSupported)
 	}
-	if cmd.P2 == wire.AdministrationKey {
+	switch {
+	case cmd.P2 == wire.SecureMessagingKey:
+		return c.establish(cmd)
+	case c.contactless && cmd.P2 == wire.AdministrationKey:
+		return status(iso7816.ErrSecurityNotSatisfied) // never over the contactless interface
+	case cmd.P2 == wire.AdministrationKey:
 		return c.authenticateAdministrator(cmd)
+	case c.contactless && piv.Slot(cmd.P2) != piv.SlotCardAuthentication && !c.vci():
+		return status(iso7816.ErrSecurityNotSatisfied)
 	}
 	s := piv.Slot(cmd.P2)
 	key, ok := c.keys[s]

@@ -124,6 +124,7 @@ const (
 	PolicyGlobalPIN      = 0x20
 	PolicyOCC            = 0x10
 	PolicyVCI            = 0x08
+	PolicyNoPairingCode  = 0x04 // the VCI is established without the pairing code
 )
 
 // The PIN usage policy's second byte, which PIN comes first.
@@ -175,6 +176,10 @@ var Request = []byte{}
 // AdministrationKey is the key reference of the PIV Card Application
 // Administration Key, part 1 table 4: the card management key.
 const AdministrationKey = 0x9B
+
+// SecureMessagingKey is the PIV Secure Messaging key's reference, part 1
+// table 4b.
+const SecureMessagingKey = 0x04
 
 // GenerateKeyPair is GENERATE ASYMMETRIC KEY PAIR's data field, part 2 table
 // 11.

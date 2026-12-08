@@ -24,6 +24,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/x509"
 	"fmt"
 	"slices"
@@ -33,6 +34,7 @@ import (
 	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv"
+	"github.com/smartcard-go/piv/internal/sm"
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
@@ -76,6 +78,24 @@ type Card struct {
 	// justVerified is a PIN verified by the command before this one, which a
 	// key whose PIN is verified right before each use, 9C's, needs.
 	justVerified, verifiedNow bool
+
+	algorithms  []piv.Algorithm
+	globalFirst bool
+
+	// Secure messaging: the key, 04, its CVC, the session's keys, and
+	// whether the command being answered came under secure messaging.
+	smKey   *ecdh.PrivateKey
+	smCVC   []byte
+	session *sm.CardSession
+	secure  bool
+
+	// The virtual contact interface's pairing code, nil where the card has
+	// none, and on-card comparison's fingers.
+	pairing            *secret
+	pairingNotRequired bool
+	fingers            map[piv.Reference]*finger
+
+	contactless bool
 }
 
 // secret is reference data: a PIN or the PUK, as the card command interface
@@ -91,13 +111,14 @@ func newSecret(value []byte, retries int) *secret {
 	return &secret{value: value, retries: retries, reset: retries}
 }
 
-// guarded are the data objects SP 800-73-5 part 1, table 3, releases only
-// after a PIN is verified.
+// guarded are the data objects SP 800-73-5 part 1, table 2, releases only
+// after the cardholder is verified: by a PIN alone (false), or by a PIN or a
+// finger compared on the card (true).
 var guarded = map[tlv.Tag]bool{
-	piv.ObjectFingerprints:       true,
-	piv.ObjectFacialImage:        true,
+	piv.ObjectFingerprints:       false,
+	piv.ObjectFacialImage:        false,
 	piv.ObjectPrintedInformation: true,
-	piv.ObjectIrisImages:         true,
+	piv.ObjectIrisImages:         false,
 	piv.ObjectPairingCode:        true,
 }
 
@@ -150,20 +171,32 @@ func (c *Card) SetPUK(puk []byte, retries int) {
 func (c *Card) SetGlobalPIN(pin string, retries int, primary bool) {
 	c.mu.Lock()
 	c.globalPIN = newSecret(padPIN(pin), retries)
+	c.globalFirst = primary
 	c.mu.Unlock()
-	c.setDiscovery(primary)
+	c.setDiscovery()
 }
 
 // setDiscovery writes the Discovery Object: the application PIN, the Global
-// PIN where the card has one, and which comes first.
-func (c *Card) setDiscovery(globalFirst ...bool) {
+// PIN where the card has one, and which comes first; on-card comparison where
+// the card has fingers; the virtual contact interface where it has a pairing
+// code, and whether it needs it.
+func (c *Card) setDiscovery() {
 	c.mu.Lock()
 	d := wire.Discovery{AID: aid, PINPolicy: [2]byte{wire.PolicyApplicationPIN, 0x00}}
 	if c.globalPIN != nil {
 		d.PINPolicy[0] |= wire.PolicyGlobalPIN
 		d.PINPolicy[1] = wire.PolicyApplicationPINFirst
-		if len(globalFirst) > 0 && globalFirst[0] {
+		if c.globalFirst {
 			d.PINPolicy[1] = wire.PolicyGlobalPINFirst
+		}
+	}
+	if len(c.fingers) > 0 {
+		d.PINPolicy[0] |= wire.PolicyOCC
+	}
+	if c.pairing != nil {
+		d.PINPolicy[0] |= wire.PolicyVCI
+		if c.pairingNotRequired {
+			d.PINPolicy[0] |= wire.PolicyNoPairingCode
 		}
 	}
 	c.mu.Unlock()
@@ -197,6 +230,12 @@ func (c *Card) secret(ref piv.Reference) *secret {
 		return c.globalPIN
 	case piv.PUK:
 		return c.puk
+	case piv.PairingCodeReference:
+		return c.pairing
+	case piv.PrimaryFingerOCC, piv.SecondaryFingerOCC:
+		if f, ok := c.fingers[ref]; ok {
+			return f.secret
+		}
 	}
 	return nil
 }
@@ -207,6 +246,7 @@ func (c *Card) secret(ref piv.Reference) *secret {
 func (c *Card) SetAlgorithms(algs ...piv.Algorithm) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.algorithms = slices.Clone(algs)
 	t := wire.ApplicationTemplate{
 		PIX:       aid[len(wire.RID):],
 		Authority: &wire.CoexistentAuthority{AID: wire.RID},
@@ -316,6 +356,24 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 	if len(c.chained) > 0 {
 		cmd.Data, c.chained = append(c.chained, cmd.Data...), nil
 	}
+	if cmd.CLA&secureMessaging == secureMessaging {
+		return c.respondSecure(cmd), nil
+	}
+	return c.dispatch(cmd), nil
+}
+
+// dispatch answers a whole command, in the clear or opened from secure
+// messaging.
+func (c *Card) dispatch(cmd iso7816.Command) []byte {
+	if c.contactless && !c.secure {
+		switch cmd.INS {
+		case wire.INSResetRetryCounter, wire.INSPutData, wire.INSGenerateKeyPair, wire.INSChangeReference:
+			return status(iso7816.ErrFunctionNotSupported) // part 2 table 2
+		}
+	}
+	if c.contactless && c.secure && !c.vci() && cmd.INS == wire.INSChangeReference {
+		return status(iso7816.ErrSecurityNotSatisfied)
+	}
 	if cmd.INS != wire.INSGetResponse {
 		c.justVerified, c.verifiedNow = c.verifiedNow, false
 	}
@@ -324,25 +382,25 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 	}
 	switch cmd.INS {
 	case wire.INSSelect:
-		return c.selectApplication(cmd), nil
+		return c.selectApplication(cmd)
 	case wire.INSGetResponse:
-		return c.getResponse(), nil
+		return c.getResponse()
 	case wire.INSGetData:
-		return c.getData(cmd), nil
+		return c.getData(cmd)
 	case wire.INSVerify:
-		return c.verify(cmd), nil
+		return c.verify(cmd)
 	case wire.INSChangeReference:
-		return c.changeReferenceData(cmd), nil
+		return c.changeReferenceData(cmd)
 	case wire.INSResetRetryCounter:
-		return c.resetRetryCounter(cmd), nil
+		return c.resetRetryCounter(cmd)
 	case wire.INSPutData:
-		return c.putData(cmd), nil
+		return c.putData(cmd)
 	case wire.INSGenerateKeyPair:
-		return c.generateKeyPair(cmd), nil
+		return c.generateKeyPair(cmd)
 	case wire.INSGeneralAuthenticate:
-		return c.generalAuthenticate(cmd), nil
+		return c.generalAuthenticate(cmd)
 	}
-	return status(iso7816.ErrINSNotSupported), nil
+	return status(iso7816.ErrINSNotSupported)
 }
 
 // selectApplication answers SELECT. An AID that is not PIV's, which this card
@@ -373,17 +431,35 @@ func (c *Card) getData(cmd iso7816.Command) []byte {
 		object = object<<8 | tlv.Tag(b)
 	}
 	answer, ok := c.objects[object]
+	orOCC, isGuarded := guarded[object]
 	switch {
 	case !ok:
 		return status(iso7816.ErrFileNotFound)
-	case guarded[object] && !c.cardholderVerified():
+	case c.contactless && !alwaysContactless[object] && !c.vci():
+		return status(iso7816.ErrSecurityNotSatisfied)
+	case isGuarded && !c.pinVerified() && (!orOCC || !c.fingerVerified()):
 		return status(iso7816.ErrSecurityNotSatisfied)
 	}
 	return c.answer(answer)
 }
 
+// cardholderVerified reports whether the cardholder is verified, as "PIN or
+// OCC" asks: by a PIN or a finger compared on the card.
 func (c *Card) cardholderVerified() bool {
+	return c.pinVerified() || c.fingerVerified()
+}
+
+func (c *Card) pinVerified() bool {
 	return c.pin.verified || (c.globalPIN != nil && c.globalPIN.verified)
+}
+
+func (c *Card) fingerVerified() bool {
+	for _, f := range c.fingers {
+		if f.verified {
+			return true
+		}
+	}
+	return false
 }
 
 // verify answers VERIFY, as SP 800-73-5 part 2 §3.2.1 has it.
@@ -394,9 +470,22 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 	if cmd.P1 != 0x00 && cmd.P1 != wire.VerifyResetStatus {
 		return status(iso7816.ErrIncorrectP1P2)
 	}
-	s := c.verifiable(piv.Reference(cmd.P2))
+	ref := piv.Reference(cmd.P2)
+	s := c.verifiable(ref)
 	if s == nil {
 		return status(iso7816.ErrReferenceDataNotFound)
+	}
+	if c.contactless {
+		switch ref {
+		case piv.ApplicationPIN, piv.GlobalPIN:
+			if !c.vci() {
+				return status(iso7816.ErrSecurityNotSatisfied)
+			}
+		default: // the pairing code and fingers, under secure messaging
+			if !c.secure {
+				return status(iso7816.ErrSecurityNotSatisfied)
+			}
+		}
 	}
 	switch {
 	case cmd.P1 == wire.VerifyResetStatus && len(cmd.Data) == 0: // reset the security status
@@ -408,9 +497,18 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 		if s.verified {
 			return status(iso7816.StatusOK)
 		}
+		if ref == piv.PairingCodeReference { // it has no retry counter
+			return status(iso7816.ErrAuthenticationFailed)
+		}
 		return status(iso7816.ErrVerificationFailed | iso7816.Status(s.retries))
+	case ref == piv.PairingCodeReference:
+		return c.comparePairingCode(cmd.Data)
 	case s.retries == 0:
 		return status(iso7816.ErrAuthenticationBlocked)
+	case ref == piv.PrimaryFingerOCC || ref == piv.SecondaryFingerOCC:
+		if f := c.fingers[ref]; len(cmd.Data)%3 != 0 || len(cmd.Data)/3 < int(f.least) || len(cmd.Data)/3 > int(f.most) {
+			return status(iso7816.ErrIncorrectData)
+		}
 	case !wellFormedPIN(cmd.Data):
 		return status(iso7816.ErrIncorrectData)
 	}
@@ -419,18 +517,26 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 	return answer
 }
 
-// verifiable is the reference VERIFY may name: the application PIN always,
-// the Global PIN only where the card has one.
+// verifiable is the reference VERIFY may name: the application PIN always;
+// the Global PIN, the pairing code and fingers where the card has them.
 func (c *Card) verifiable(ref piv.Reference) *secret {
-	switch ref {
-	case piv.ApplicationPIN:
-		return c.pin
-	case piv.GlobalPIN:
-		return c.globalPIN
-	case piv.PUK: // VERIFY does not take the PUK
+	if ref == piv.PUK { // VERIFY does not take the PUK
 		return nil
 	}
-	return nil
+	return c.secret(ref)
+}
+
+// comparePairingCode checks the pairing code, part 2 §3.2.1.3: 6300 where it
+// does not match, with no counter to spend.
+func (c *Card) comparePairingCode(code []byte) []byte {
+	if len(code) != 8 {
+		return status(iso7816.ErrIncorrectData)
+	}
+	c.pairing.verified = bytes.Equal(code, c.pairing.value)
+	if !c.pairing.verified {
+		return status(iso7816.ErrAuthenticationFailed)
+	}
+	return status(iso7816.StatusOK)
 }
 
 // compare checks presented against against's reference data. A match sets

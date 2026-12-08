@@ -38,3 +38,8 @@ func ParseBIT(value []byte) (*BIT, error) {
 
 // MarshalBinary writes the BIT's value.
 func (b *BIT) MarshalBinary() ([]byte, error) { return tlv.Marshal(b) }
+
+// CompactMinutiaLength is the length of a minutia in the compact on-card
+// comparison format of ISO/IEC 19794-2:2011 clause 9, which SP 800-76-2
+// §5.5.2 has VERIFY carry: 3N bytes for N minutiae, with no header.
+const CompactMinutiaLength = 3

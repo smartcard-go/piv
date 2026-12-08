@@ -20,6 +20,12 @@ type Discovery struct {
 	// on the card does; and VCI, that the card has a virtual contact interface.
 	ApplicationPIN, GlobalPIN, OnCardComparison, VCI bool
 
+	// VCIWithoutPairingCode reports that the virtual contact interface is
+	// established under secure messaging alone, without the pairing code
+	// verified: bit 3 of the PIN usage policy, part 1 §3.3.2. Card management
+	// systems leave it unset by default.
+	VCIWithoutPairingCode bool
+
 	// GlobalPINPrimary reports that the Global PIN is the one to ask for, where
 	// the card has both.
 	GlobalPINPrimary bool
@@ -45,6 +51,7 @@ func (d Discovery) MarshalBinary() ([]byte, error) {
 		{d.GlobalPIN, wire.PolicyGlobalPIN},
 		{d.OnCardComparison, wire.PolicyOCC},
 		{d.VCI, wire.PolicyVCI},
+		{d.VCIWithoutPairingCode, wire.PolicyNoPairingCode},
 	} {
 		if f.set {
 			w.PINPolicy[0] |= f.bit
@@ -78,11 +85,12 @@ func parseDiscovery(value []byte) (*Discovery, error) {
 	}
 	which, first := w.PINPolicy[0], w.PINPolicy[1]
 	return &Discovery{
-		AID:              slices.Clone(w.AID),
-		ApplicationPIN:   which&wire.PolicyApplicationPIN != 0,
-		GlobalPIN:        which&wire.PolicyGlobalPIN != 0,
-		OnCardComparison: which&wire.PolicyOCC != 0,
-		VCI:              which&wire.PolicyVCI != 0,
-		GlobalPINPrimary: first == wire.PolicyGlobalPINFirst,
+		AID:                   slices.Clone(w.AID),
+		ApplicationPIN:        which&wire.PolicyApplicationPIN != 0,
+		GlobalPIN:             which&wire.PolicyGlobalPIN != 0,
+		OnCardComparison:      which&wire.PolicyOCC != 0,
+		VCI:                   which&wire.PolicyVCI != 0,
+		VCIWithoutPairingCode: which&wire.PolicyNoPairingCode != 0,
+		GlobalPINPrimary:      first == wire.PolicyGlobalPINFirst,
 	}, nil
 }

@@ -193,6 +193,13 @@ func (c *Card) generateKeyPair(cmd iso7816.Command) []byte {
 	case !c.administrator:
 		return status(iso7816.ErrSecurityNotSatisfied)
 	}
+	if cmd.P1 == 0 && cmd.P2 == wire.SecureMessagingKey {
+		var req wire.GenerateKeyPair
+		if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
+			return status(iso7816.ErrIncorrectData)
+		}
+		return c.generateSecureMessagingKey(req)
+	}
 	s := piv.Slot(cmd.P2)
 	if cmd.P1 != 0 || (s != piv.SlotAuthentication && s != piv.SlotSignature && s != piv.SlotKeyManagement && s != piv.SlotCardAuthentication) {
 		return status(iso7816.ErrIncorrectP1P2)

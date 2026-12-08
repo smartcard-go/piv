@@ -166,19 +166,28 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 			return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
 		}
 	}
-	if !slices.ContainsFunc(signer.UnknownExtKeyUsage, func(u asn1.ObjectIdentifier) bool {
+	if chains, err = verifyContentSigner(signer, opts); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+	return signer, chains, nil
+}
+
+// verifyContentSigner checks that cert is for content signing, asserting
+// id-PIV-content-signing or PIV-I's, and validates its path with opts.
+func verifyContentSigner(cert *x509.Certificate, opts x509.VerifyOptions) ([][]*x509.Certificate, error) {
+	if !slices.ContainsFunc(cert.UnknownExtKeyUsage, func(u asn1.ObjectIdentifier) bool {
 		return u.Equal(OIDContentSigning) || u.Equal(OIDPIVIContentSigning)
 	}) {
-		return nil, nil, fmt.Errorf("%w: the signer's certificate asserts neither id-PIV-content-signing nor PIV-I's id-fpki-pivi-content-signing", ErrSignature)
+		return nil, errors.New("the signer's certificate asserts neither id-PIV-content-signing nor PIV-I's id-fpki-pivi-content-signing")
 	}
 	if opts.KeyUsages == nil {
 		opts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} // id-PIV-content-signing is checked above
 	}
-	chains, err = signer.Verify(opts)
+	chains, err := cert.Verify(opts)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the content signing certificate: %w", ErrSignature, err)
+		return nil, fmt.Errorf("the content signing certificate: %w", err)
 	}
-	return signer, chains, nil
+	return chains, nil
 }
 
 // Signed is the CHUID signed by its issuer, as SP 800-73-5 part 1 §3.1.2.1
