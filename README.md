@@ -15,10 +15,11 @@ over any transport: a [`pcsc`](https://github.com/smartcard-go/pcsc)
 transaction, or anything else that sends a command and returns the answer. It
 needs Go 1.27, for generic methods.
 
-> **Status:** version 0. This release reads and writes what the card holds,
-> verifies, changes and unblocks the PINs, authenticates the administrator,
-> and generates and uses the card's keys; typed objects, secure messaging and
-> the virtual contact interface come next.
+> **Status:** version 0. It covers SP 800-73-5 parts 1 and 2: every data
+> object, typed and checked; the PINs, the PUK, the pairing code and on-card
+> comparison; the administrator; the keys, generated and used; the issuer's
+> signatures; and secure messaging with the virtual contact interface. The API
+> may still change.
 
 ## Use
 
@@ -210,6 +211,33 @@ the on-card comparison templates of the BIT Group Template. `piv.SignBiometric`
 signs a record, for an issuer. Comparing biometrics is a matcher's work, and
 not here.
 
+### Secure messaging
+
+`SecureMessaging` establishes secure messaging, SP 800-73-5 part 2 §4: key
+establishment with the card's secure messaging key, cipher suite 2 or 7, its
+CVC checked against the Secure Messaging Certificate Signer, an intermediate
+CVC's included, and the certificate's path validated. Every command the
+session's `Card` sends then goes encrypted and MACed. It is also FIPS 201-3's
+SM-AUTH: the card proved it holds the key its CVC names it by.
+
+```go
+s, err := card.SecureMessaging(ctx, piv.SecureMessagingOptions{
+	Verify: x509.VerifyOptions{Roots: pivRoots},
+})
+id := s.CardUUID()                                            // SM-AUTH: the CVC's subject
+
+err = s.Verify(ctx, piv.PairingCodeReference, []byte("12345678")) // opens the VCI, contactless
+err = s.Verify(ctx, piv.ApplicationPIN, pin)                     // then the PIN, over it
+err = s.VerifyFinger(ctx, piv.PrimaryFingerOCC, minutiae)        // or on-card comparison
+```
+
+An issuer generates the key with `GenerateSecureMessagingKey` and signs its
+CVC with `piv.NewCVC`; how the CVC goes onto the card SP 800-73-5 leaves to
+its maker. `VerifyFinger` takes minutiae in the compact on-card comparison
+format, 3 bytes each, as SP 800-76-2 §5.5.2 has VERIFY carry them, and checks
+their count against the finger's BIT; making them from a fingerprint is a
+capture device's work.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -243,7 +271,11 @@ svc.AddReader("Reader 0", &pcsctest.Card{Respond: card.Respond})
 ```
 
 It answers in 256-byte pieces with `61XX` and takes chained commands, so code
-tested against it meets what a card's long answers look like.
+tested against it meets what a card's long answers look like. With
+`SetUpSecureMessaging` it has a secure messaging key, its CVC and a signer
+under a root of its own; `SetPairingCode`, `SetFinger` and `SetContactless`
+give it a virtual contact interface, on-card comparison, and the contactless
+interface's access rules.
 
 ## The `piv` command
 
@@ -262,8 +294,9 @@ piv info [--roots CA.pem]      # PINs, CHUID, each slot's certificate; with --ro
 # Cardholder: PINs and biometrics
 piv pin status|verify|change|unblock|forget     # --global for the Global PIN
 piv puk change
-piv bio show|export face       # the biometrics, decoded; export writes the image
+piv bio show|export face       # the biometrics, decoded; export writes the image, --png decoded
 piv bio verify --roots CA.pem  # their signatures, against the CHUID
+piv occ status|verify          # on-card comparison: the fingers, and a finger's minutiae
 
 # Keys and certificates
 piv key generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
@@ -281,7 +314,7 @@ piv object show security-object   # every element in words: data groups, hashes,
 piv object show cert-9e           # the 24 certificate objects too; cert show 9e is the same
 
 # Trust: verifying the card
-piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK
+piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK, --sm for SM-AUTH
 piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object's hashes
 
 # Writing: administering and issuing the card
@@ -289,6 +322,7 @@ piv admin authenticate [--one-way]      # check the management key
 piv issue chuid --expiry 2031-12-31 --signer-cert S.pem --signer-key S.key
 piv issue bio face portrait.jpg --signer-cert S.pem --signer-key S.key
 piv issue security-object --signer-cert S.pem --signer-key S.key
+piv issue cvc --generate cs2 --signer-cert S.pem --signer-key S.key --out card.cvc
 ```
 
 **Secrets.** A PIN, the PUK, or the management key in hex is asked for without
@@ -298,6 +332,14 @@ is what its length says, AES-192 then 3DES for 24 bytes, unless
 `--management-algorithm` names it. `--global` or `--application` chooses the
 PIN where the card has both; otherwise it is the one the Discovery Object puts
 first.
+
+**Secure messaging.** `--secure` sends every command under secure messaging,
+the card's CVC checked against the signer it holds; `piv card authenticate
+--sm --roots` checks that signer too. `--pair` opens the virtual contact
+interface, asking for the pairing code or reading `PIV_PAIRING_CODE`: over a
+contactless reader, `piv --pair pin verify` then works as it does in contact.
+`--extended` sends long commands as extended APDUs, for a card and reader that
+take them.
 
 **Readers.** `--reader` takes a reader's name, the number `piv list` gives it,
 or a part of its name no other reader's has. Without it, `piv` uses the first
