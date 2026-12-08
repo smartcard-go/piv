@@ -49,16 +49,128 @@ type Card struct {
 	selected bool
 	pending  []byte // the rest of an answer, for GET RESPONSE
 	chained  []byte // the data of a command chain so far
+
+	pin, puk  *secret
+	globalPIN *secret // nil where the card has no Global PIN
+}
+
+// secret is reference data: a PIN or the PUK, as the card command interface
+// carries it, its retry counter and, for a PIN, its security status.
+type secret struct {
+	value    []byte
+	retries  int
+	reset    int
+	verified bool
+}
+
+func newSecret(value []byte, retries int) *secret {
+	return &secret{value: value, retries: retries, reset: retries}
+}
+
+// guarded are the data objects SP 800-73-5 part 1, table 3, releases only
+// after a PIN is verified.
+var guarded = map[tlv.Tag]bool{
+	piv.ObjectFingerprints:       true,
+	piv.ObjectFacialImage:        true,
+	piv.ObjectPrintedInformation: true,
+	piv.ObjectIrisImages:         true,
+	piv.ObjectPairingCode:        true,
 }
 
 // NewCard is a card with a PIV application of version 1.0 that lists no
 // algorithms, whose Discovery Object names the application PIN alone, and that
 // holds no CHUID and no certificates.
 func NewCard() *Card {
-	c := &Card{objects: make(map[tlv.Tag][]byte)}
+	c := &Card{
+		objects: make(map[tlv.Tag][]byte),
+		pin:     newSecret(padPIN("123456"), 3),
+		puk:     newSecret([]byte("12345678"), 3),
+	}
 	c.SetAlgorithms()
-	c.SetObject(piv.ObjectDiscovery, tlv.Append(tlv.Append(nil, 0x4F, aid), 0x5F2F, []byte{0x40, 0x00}))
+	c.setDiscovery()
 	return c
+}
+
+// padPIN is a PIN as the card command interface carries it, padded to 8 bytes
+// with FF.
+func padPIN(pin string) []byte {
+	b := []byte(pin)
+	for len(b) < 8 {
+		b = append(b, 0xFF)
+	}
+	return b
+}
+
+// SetPIN sets the application PIN, its digits unpadded, and how many wrong
+// tries block it. The defaults are 123456 and 3.
+func (c *Card) SetPIN(pin string, retries int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pin = newSecret(padPIN(pin), retries)
+}
+
+// SetPUK sets the PUK, exactly 8 bytes, and how many wrong tries block it. The
+// defaults are 12345678 and 3.
+func (c *Card) SetPUK(puk []byte, retries int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.puk = newSecret(bytes.Clone(puk), retries)
+}
+
+// SetGlobalPIN gives the card a Global PIN, and says so in its Discovery
+// Object: first, before the application PIN, if primary.
+func (c *Card) SetGlobalPIN(pin string, retries int, primary bool) {
+	c.mu.Lock()
+	c.globalPIN = newSecret(padPIN(pin), retries)
+	c.mu.Unlock()
+	c.setDiscovery(primary)
+}
+
+// setDiscovery writes the Discovery Object: the application PIN, the Global
+// PIN where the card has one, and which comes first.
+func (c *Card) setDiscovery(globalFirst ...bool) {
+	c.mu.Lock()
+	policy := []byte{0x40, 0x00}
+	if c.globalPIN != nil {
+		policy[0] |= 0x20
+		policy[1] = 0x10
+		if len(globalFirst) > 0 && globalFirst[0] {
+			policy[1] = 0x20
+		}
+	}
+	c.mu.Unlock()
+	c.SetObject(piv.ObjectDiscovery, tlv.Append(tlv.Append(nil, 0x4F, aid), 0x5F2F, policy))
+}
+
+// Verified reports whether ref's security status is set, as a test checks
+// what the card was left with.
+func (c *Card) Verified(ref piv.Reference) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.secret(ref)
+	return s != nil && s.verified
+}
+
+// Retries is how many tries ref has left.
+func (c *Card) Retries(ref piv.Reference) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s := c.secret(ref); s != nil {
+		return s.retries
+	}
+	return 0
+}
+
+func (c *Card) secret(ref piv.Reference) *secret {
+	switch ref {
+	case piv.ApplicationPIN:
+		return c.pin
+	case piv.GlobalPIN:
+		return c.globalPIN
+	case piv.PUK:
+		return c.puk
+	}
+	return nil
 }
 
 // SetAlgorithms sets the algorithms the application lists in its cryptographic
@@ -182,15 +294,24 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 		return c.getResponse(), nil
 	case 0xCB:
 		return c.getData(cmd), nil
+	case 0x20:
+		return c.verify(cmd), nil
+	case 0x24:
+		return c.changeReferenceData(cmd), nil
+	case 0x2C:
+		return c.resetRetryCounter(cmd), nil
 	}
 	return status(iso7816.ErrINSNotSupported), nil
 }
 
+// selectApplication answers SELECT. An AID that is not PIV's, which this card
+// supports no other application under, leaves PIV selected and its security
+// status unchanged, as SP 800-73-5 part 2 §3.1.1 has it.
 func (c *Card) selectApplication(cmd iso7816.Command) []byte {
-	c.selected = cmd.P1 == 0x04 && len(cmd.Data) >= 5 && bytes.HasPrefix(aid, cmd.Data)
-	if !c.selected {
+	if cmd.P1 != 0x04 || len(cmd.Data) < 5 || !bytes.HasPrefix(aid, cmd.Data) {
 		return status(iso7816.ErrFileNotFound)
 	}
+	c.selected = true
 	return c.answer(c.template)
 }
 
@@ -210,10 +331,163 @@ func (c *Card) getData(cmd iso7816.Command) []byte {
 		object = object<<8 | tlv.Tag(b)
 	}
 	answer, ok := c.objects[object]
-	if !ok {
+	switch {
+	case !ok:
 		return status(iso7816.ErrFileNotFound)
+	case guarded[object] && !c.cardholderVerified():
+		return status(iso7816.ErrSecurityNotSatisfied)
 	}
 	return c.answer(answer)
+}
+
+func (c *Card) cardholderVerified() bool {
+	return c.pin.verified || (c.globalPIN != nil && c.globalPIN.verified)
+}
+
+// verify answers VERIFY, as SP 800-73-5 part 2 §3.2.1 has it.
+func (c *Card) verify(cmd iso7816.Command) []byte {
+	if !c.selected {
+		return status(iso7816.ErrINSNotSupported)
+	}
+	if cmd.P1 != 0x00 && cmd.P1 != 0xFF {
+		return status(iso7816.ErrIncorrectP1P2)
+	}
+	s := c.verifiable(piv.Reference(cmd.P2))
+	if s == nil {
+		return status(iso7816.ErrReferenceDataNotFound)
+	}
+	switch {
+	case cmd.P1 == 0xFF && len(cmd.Data) == 0: // reset the security status
+		s.verified = false
+		return status(iso7816.StatusOK)
+	case cmd.P1 == 0xFF:
+		return status(iso7816.ErrIncorrectP1P2)
+	case len(cmd.Data) == 0: // the status, without a try
+		if s.verified {
+			return status(iso7816.StatusOK)
+		}
+		return status(iso7816.ErrVerificationFailed | iso7816.Status(s.retries))
+	case s.retries == 0:
+		return status(iso7816.ErrAuthenticationBlocked)
+	case !wellFormedPIN(cmd.Data):
+		return status(iso7816.ErrIncorrectData)
+	}
+	return c.compare(s, cmd.Data, s)
+}
+
+// verifiable is the reference VERIFY may name: the application PIN always,
+// the Global PIN only where the card has one.
+func (c *Card) verifiable(ref piv.Reference) *secret {
+	switch ref {
+	case piv.ApplicationPIN:
+		return c.pin
+	case piv.GlobalPIN:
+		return c.globalPIN
+	case piv.PUK: // VERIFY does not take the PUK
+		return nil
+	}
+	return nil
+}
+
+// compare checks presented against against's reference data. A match sets
+// status's security status and resets against's counter; a mismatch clears the
+// status and costs against a try.
+func (c *Card) compare(against *secret, presented []byte, holder *secret) []byte {
+	if !bytes.Equal(presented, against.value) {
+		against.retries--
+		holder.verified = false
+		return status(iso7816.ErrVerificationFailed | iso7816.Status(against.retries))
+	}
+	against.retries = against.reset
+	holder.verified = true
+	return status(iso7816.StatusOK)
+}
+
+// changeReferenceData answers CHANGE REFERENCE DATA, as SP 800-73-5 part 2
+// §3.2.2 has it.
+func (c *Card) changeReferenceData(cmd iso7816.Command) []byte {
+	if !c.selected {
+		return status(iso7816.ErrINSNotSupported)
+	}
+	ref := piv.Reference(cmd.P2)
+	s := c.secret(ref)
+	if cmd.P1 != 0x00 || s == nil {
+		return status(iso7816.ErrReferenceDataNotFound)
+	}
+	if len(cmd.Data) != 16 {
+		return status(iso7816.ErrIncorrectData)
+	}
+	current, next := cmd.Data[:8], cmd.Data[8:]
+	wellFormed := wellFormedPIN
+	if ref == piv.PUK {
+		wellFormed = func([]byte) bool { return true } // any 8 bytes
+	}
+	switch {
+	case s.retries == 0:
+		return status(iso7816.ErrAuthenticationBlocked)
+	case !wellFormed(current) || (bytes.Equal(current, s.value) && !wellFormed(next)):
+		return status(iso7816.ErrIncorrectData) // no try is spent on a malformed value
+	}
+	answer := c.compare(s, current, s)
+	if answer[0] == 0x90 {
+		s.value = bytes.Clone(next)
+	}
+	return answer
+}
+
+// resetRetryCounter answers RESET RETRY COUNTER, as SP 800-73-5 part 2 §3.2.3
+// has it: the PUK, then the new application PIN.
+func (c *Card) resetRetryCounter(cmd iso7816.Command) []byte {
+	if !c.selected {
+		return status(iso7816.ErrINSNotSupported)
+	}
+	if cmd.P1 != 0x00 || piv.Reference(cmd.P2) != piv.ApplicationPIN {
+		return status(iso7816.ErrReferenceDataNotFound)
+	}
+	if len(cmd.Data) != 16 {
+		return status(iso7816.ErrIncorrectData)
+	}
+	puk, pin := cmd.Data[:8], cmd.Data[8:]
+	switch {
+	case c.puk.retries == 0:
+		return status(iso7816.ErrAuthenticationBlocked)
+	case !wellFormedPIN(pin):
+		return status(iso7816.ErrIncorrectData)
+	case !bytes.Equal(puk, c.puk.value):
+		c.puk.retries--
+		c.pin.verified = false
+		return status(iso7816.ErrVerificationFailed | iso7816.Status(c.puk.retries))
+	}
+	c.puk.retries = c.puk.reset
+	c.pin.value = bytes.Clone(pin)
+	c.pin.retries = c.pin.reset // the PIN's security status is left as it was
+	return status(iso7816.StatusOK)
+}
+
+// wellFormedPIN reports whether b is a PIN as SP 800-73-5 part 2 §2.4.3 has
+// it: 8 bytes, 6 to 8 ASCII digits then FF padding to the end.
+func wellFormedPIN(b []byte) bool {
+	if len(b) != 8 {
+		return false
+	}
+	n := bytes.IndexByte(b, 0xFF)
+	if n < 0 {
+		n = 8
+	}
+	if n < 6 {
+		return false
+	}
+	for _, d := range b[:n] {
+		if d < '0' || d > '9' {
+			return false
+		}
+	}
+	for _, p := range b[n:] {
+		if p != 0xFF {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Card) getResponse() []byte {

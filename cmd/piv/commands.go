@@ -184,21 +184,27 @@ func describe(ctx context.Context, w io.Writer, r pcsc.Reader, c *piv.Card) erro
 	return tw.Flush()
 }
 
+// pins names the card's PINs, the one asked for first leading, with what
+// each one's status is.
 func pins(ctx context.Context, c *piv.Card) string {
-	d, err := c.Discovery(ctx)
-	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
-		return "application PIN (no Discovery Object)"
-	case err != nil:
-		return err.Error()
-	case d.ApplicationPIN && d.GlobalPIN && d.GlobalPINPrimary:
-		return "global PIN first, application PIN"
-	case d.ApplicationPIN && d.GlobalPIN:
-		return "application PIN first, global PIN"
-	case d.GlobalPIN:
-		return "global PIN"
+	refs := []piv.Reference{piv.ApplicationPIN}
+	if d, err := c.Discovery(ctx); err == nil && d.GlobalPIN {
+		refs = []piv.Reference{piv.ApplicationPIN, piv.GlobalPIN}
+		if d.GlobalPINPrimary {
+			refs = []piv.Reference{piv.GlobalPIN, piv.ApplicationPIN}
+		}
 	}
-	return "application PIN"
+	parts := make([]string, len(refs))
+	for i, ref := range refs {
+		name := strings.TrimSuffix(ref.String(), fmt.Sprintf(" (%02X)", byte(ref)))
+		st, err := c.VerificationStatus(ctx, ref)
+		if err != nil {
+			parts[i] = name
+			continue
+		}
+		parts[i] = fmt.Sprintf("%s (%s)", name, describeStatus(st))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func chuid(ctx context.Context, c *piv.Card) string {

@@ -49,6 +49,6 @@ func newApp() *cli.Command {
 				Sources: cli.EnvVars("PIV_READER"),
 			},
 		},
-		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand()},
+		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand()},
 	}
 }
