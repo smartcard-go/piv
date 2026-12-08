@@ -12,25 +12,41 @@ import (
 )
 
 // generalAuthenticate sends GENERAL AUTHENTICATE, SP 800-73-5 part 2 §3.2.4,
-// for the key ref with the algorithm alg, and returns the response (82) the
-// card answers request with. request asks for the response with
-// [wire.Request].
-func (c *Card) generalAuthenticate(ctx context.Context, alg Algorithm, ref byte, request wire.AuthenticationTemplate) ([]byte, error) {
-	data, err := tlv.Marshal(wire.Authentication{Template: request})
+// for the key ref with the algorithm alg, and returns the template the card
+// answers request with: empty where the card answers with no data, as it does
+// a response it checks.
+func (c *Card) generalAuthenticate[T any](ctx context.Context, alg Algorithm, ref byte, request T) (wire.AuthenticationTemplate, error) {
+	data, err := tlv.Marshal(wire.Authentication[T]{Template: request})
 	if err != nil {
-		return nil, err
+		return wire.AuthenticationTemplate{}, err
 	}
 	defer clear(data)
 	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGeneralAuthenticate, P1: byte(alg), P2: ref, Data: data, Ne: iso7816.MaxNe})
 	if err != nil {
+		return wire.AuthenticationTemplate{}, err
+	}
+	if len(resp.Data) == 0 {
+		return wire.AuthenticationTemplate{}, nil
+	}
+	var answer wire.Authentication[wire.AuthenticationTemplate]
+	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
+		clear(resp.Data)
+		return wire.AuthenticationTemplate{}, fmt.Errorf("the card's answer: %w", err)
+	}
+	return answer.Template, nil
+}
+
+// response is the response (82) the card answered a key's request with.
+func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wire.KeyTemplate) ([]byte, error) {
+	request.Response = wire.Request
+	answer, err := c.generalAuthenticate(ctx, alg, ref, request)
+	if err != nil {
 		return nil, err
 	}
-	var answer wire.Authentication
-	if err := tlv.Unmarshal(resp.Data, &answer); err != nil || answer.Template.Response == nil {
-		clear(resp.Data)
+	if answer.Response == nil {
 		return nil, errors.New("the card's answer holds no response (7C 82)")
 	}
-	return answer.Template.Response, nil
+	return answer.Response, nil
 }
 
 // Option is an option of an operation with a key.

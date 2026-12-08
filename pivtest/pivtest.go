@@ -66,6 +66,14 @@ type Card struct {
 
 	keys map[piv.Slot]crypto.Signer // the private key in each slot that has one
 
+	// The administration key, 9B, whether it is authenticated, and the
+	// witness or challenge it last gave.
+	adminAlg       piv.Algorithm
+	adminKey       []byte
+	administrator  bool
+	adminWitness   []byte
+	adminChallenge []byte
+
 	// justVerified is a PIN verified by the command before this one, which a
 	// key whose PIN is verified right before each use, 9C's, needs.
 	justVerified, verifiedNow bool
@@ -101,8 +109,11 @@ func NewCard() *Card {
 	c := &Card{
 		objects: make(map[tlv.Tag][]byte),
 		keys:    make(map[piv.Slot]crypto.Signer),
-		pin:     newSecret(padPIN("123456"), 3),
-		puk:     newSecret([]byte("12345678"), 3),
+
+		adminAlg: piv.AES128,
+		adminKey: bytes.Clone(DefaultAdministrationKey),
+		pin:      newSecret(padPIN("123456"), 3),
+		puk:      newSecret([]byte("12345678"), 3),
 	}
 	c.SetAlgorithms()
 	c.setDiscovery()
@@ -220,6 +231,11 @@ func (c *Card) SetObject(object tlv.Tag, value []byte) {
 		delete(c.objects, object)
 		return
 	}
+	c.setObject(object, value)
+}
+
+// setObject stores object's value, in its wrapper, an empty one included.
+func (c *Card) setObject(object tlv.Tag, value []byte) {
 	wrapper := tlv.Tag(wire.TagData)
 	if object == piv.ObjectDiscovery || object == piv.ObjectBiometricGroup {
 		wrapper = object
@@ -314,6 +330,9 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 	if cmd.INS != wire.INSGetResponse {
 		c.justVerified, c.verifiedNow = c.verifiedNow, false
 	}
+	if cmd.INS != wire.INSGeneralAuthenticate && cmd.INS != wire.INSGetResponse {
+		c.adminWitness, c.adminChallenge = nil, nil // a witness or challenge answers the next command only
+	}
 	switch cmd.INS {
 	case wire.INSSelect:
 		return c.selectApplication(cmd), nil
@@ -327,6 +346,10 @@ func (c *Card) Respond(command []byte) ([]byte, error) {
 		return c.changeReferenceData(cmd), nil
 	case wire.INSResetRetryCounter:
 		return c.resetRetryCounter(cmd), nil
+	case wire.INSPutData:
+		return c.putData(cmd), nil
+	case wire.INSGenerateKeyPair:
+		return c.generateKeyPair(cmd), nil
 	case wire.INSGeneralAuthenticate:
 		return c.generalAuthenticate(cmd), nil
 	}
@@ -341,6 +364,7 @@ func (c *Card) selectApplication(cmd iso7816.Command) []byte {
 		return status(iso7816.ErrFileNotFound)
 	}
 	c.selected = true
+	c.administrator = false
 	return c.answer(c.template)
 }
 

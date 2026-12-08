@@ -36,7 +36,7 @@ func run() int {
 func newApp() *cli.Command {
 	return &cli.Command{
 		Name:                  "piv",
-		Usage:                 "read the PIV application of a smart card or security key",
+		Usage:                 "use the PIV application of a smart card or security key, as SP 800-73-5 defines it",
 		Version:               version.Read().Long(),
 		EnableShellCompletion: true,
 		Suggest:               true,
@@ -49,6 +49,6 @@ func newApp() *cli.Command {
 				Sources: cli.EnvVars("PIV_READER"),
 			},
 		},
-		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand(), keyCommand(), cardCommand()},
+		Commands: []*cli.Command{listCommand(), infoCommand(), certCommand(), pinCommand(), pukCommand(), keyCommand(), cardCommand(), objectCommand()},
 	}
 }

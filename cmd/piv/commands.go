@@ -34,13 +34,36 @@ func infoCommand() *cli.Command {
 
 func certCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "cert",
-		Usage:     "write the certificate in a slot as PEM",
-		ArgsUsage: "SLOT",
-		Description: "SLOT is a key reference in hex, such as 9a, or a name: authentication, " +
-			"signature, key-management, card-authentication, or retired-1 to retired-20.",
-		Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}},
-		Action:    cert,
+		Name:        "cert",
+		Usage:       "the certificate in a slot: get, put and delete",
+		Description: slotHelp,
+		Commands: []*cli.Command{
+			{
+				Name:      "get",
+				Usage:     "write the certificate in SLOT as PEM",
+				ArgsUsage: "SLOT",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}},
+				Action:    cert,
+			},
+			{
+				Name:      "put",
+				Usage:     "put the PEM or DER certificate in FILE in SLOT",
+				ArgsUsage: "SLOT FILE",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
+				Flags: append([]cli.Flag{
+					&cli.BoolFlag{Name: "compress", Usage: "compress it with gzip, for a certificate too large for the card"},
+				}, administrationFlags...),
+				Action: certPut,
+			},
+			{
+				Name:      "delete",
+				Usage:     "empty SLOT's certificate object",
+				ArgsUsage: "SLOT",
+				Arguments: []cli.Argument{&cli.StringArg{Name: "slot"}},
+				Flags:     administrationFlags,
+				Action:    certDelete,
+			},
+		},
 	}
 }
 

@@ -65,6 +65,9 @@ func (c *Card) generalAuthenticate(cmd iso7816.Command) []byte {
 	if !c.selected {
 		return status(iso7816.ErrINSNotSupported)
 	}
+	if cmd.P2 == wire.AdministrationKey {
+		return c.authenticateAdministrator(cmd)
+	}
 	s := piv.Slot(cmd.P2)
 	key, ok := c.keys[s]
 	if !ok {
@@ -73,7 +76,7 @@ func (c *Card) generalAuthenticate(cmd iso7816.Command) []byte {
 	if alg, _ := algorithm(key); byte(alg) != cmd.P1 {
 		return status(iso7816.ErrIncorrectP1P2)
 	}
-	var req wire.Authentication
+	var req wire.Authentication[wire.AuthenticationTemplate]
 	if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
 		return status(iso7816.ErrIncorrectData)
 	}
@@ -106,7 +109,7 @@ func (c *Card) generalAuthenticate(cmd iso7816.Command) []byte {
 	if err != nil {
 		return status(iso7816.ErrIncorrectData)
 	}
-	return c.answer(marshal(wire.Authentication{Template: wire.AuthenticationTemplate{Response: out}}))
+	return c.answer(marshal(wire.Authentication[wire.AuthenticationTemplate]{Template: wire.AuthenticationTemplate{Response: out}}))
 }
 
 // sign is what the card makes of a challenge: an ECDSA signature of the

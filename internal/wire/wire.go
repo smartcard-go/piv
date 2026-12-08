@@ -13,6 +13,8 @@ const (
 	INSChangeReference     = 0x24 // §3.2.2 CHANGE REFERENCE DATA
 	INSResetRetryCounter   = 0x2C // §3.2.3 RESET RETRY COUNTER
 	INSGeneralAuthenticate = 0x87 // §3.2.4 GENERAL AUTHENTICATE
+	INSPutData             = 0xDB // §3.3.1 PUT DATA
+	INSGenerateKeyPair     = 0x47 // §3.3.2 GENERATE ASYMMETRIC KEY PAIR
 )
 
 // Their parameters.
@@ -20,7 +22,8 @@ const (
 	// SelectByName is SELECT's P1: select by the application's AID.
 	SelectByName = 0x04
 
-	// GetDataP1 and GetDataP2 are GET DATA's, 3FFF: the current application.
+	// GetDataP1 and GetDataP2 are GET DATA's and PUT DATA's, 3FFF: the
+	// current application.
 	GetDataP1 = 0x3F
 	GetDataP2 = 0xFF
 
@@ -49,6 +52,14 @@ const (
 // GetData is GET DATA's data field: the tag of the object to read.
 type GetData struct {
 	Tag []byte `tlv:"5C"`
+}
+
+// PutData is PUT DATA's data field for every object but the Discovery Object
+// and the BIT Group Template, part 2 table 10: the object's tag, and its
+// value. Those two are written as they are read, in their own tags.
+type PutData struct {
+	Tag  []byte `tlv:"5C"`
+	Data []byte `tlv:"53"`
 }
 
 // TagData is the tag GET DATA answers most objects in, and PUT DATA writes
@@ -134,18 +145,25 @@ type Certificate struct {
 const CertInfoCompressed = 0x01
 
 // Authentication is GENERAL AUTHENTICATE's data field and answer: the dynamic
-// authentication template, part 2 §3.2.4.
-type Authentication struct {
-	Template AuthenticationTemplate `tlv:"7C"`
+// authentication template, part 2 §3.2.4, of the layout T.
+type Authentication[T any] struct {
+	Template T `tlv:"7C"`
 }
 
-// AuthenticationTemplate is part 2 table 7. An empty, non-nil field asks the
-// card for that object. Its fields are in the order part 2 Appendix A.3 to A.5
-// send them for a key: the request for a response, then what it is a response
-// to.
+// AuthenticationTemplate is part 2 table 7, its objects in the table's order,
+// as Appendix A.1 and A.2 send them to authenticate the administrator. An
+// empty, non-nil field asks the card for that object.
 type AuthenticationTemplate struct {
-	Response       []byte `tlv:"82,optional"`
 	Witness        []byte `tlv:"80,optional"`
+	Challenge      []byte `tlv:"81,optional"`
+	Response       []byte `tlv:"82,optional"`
+	Exponentiation []byte `tlv:"85,optional"`
+}
+
+// KeyTemplate is table 7 as Appendix A.3 to A.5 send it to a key: the request
+// for a response first, then what it is a response to.
+type KeyTemplate struct {
+	Response       []byte `tlv:"82"`
 	Challenge      []byte `tlv:"81,optional"`
 	Exponentiation []byte `tlv:"85,optional"`
 }
@@ -153,3 +171,32 @@ type AuthenticationTemplate struct {
 // Request is an empty object, which asks the card for one, as "82 00" asks
 // for a response.
 var Request = []byte{}
+
+// AdministrationKey is the key reference of the PIV Card Application
+// Administration Key, part 1 table 4: the card management key.
+const AdministrationKey = 0x9B
+
+// GenerateKeyPair is GENERATE ASYMMETRIC KEY PAIR's data field, part 2 table
+// 11.
+type GenerateKeyPair struct {
+	Template ControlReferenceTemplate `tlv:"AC"`
+}
+
+// ControlReferenceTemplate names the key to generate.
+type ControlReferenceTemplate struct {
+	Mechanism AlgorithmID `tlv:"80"`
+	Parameter []byte      `tlv:"81,optional"`
+}
+
+// PublicKey is GENERATE ASYMMETRIC KEY PAIR's answer, part 2 table 12: an RSA
+// key's modulus and exponent, or an ECC key's point, 04 ‖ X ‖ Y.
+type PublicKey struct {
+	Template PublicKeyTemplate `tlv:"7F49"`
+}
+
+// PublicKeyTemplate is the public key's data objects.
+type PublicKeyTemplate struct {
+	Modulus  []byte `tlv:"81,optional"`
+	Exponent []byte `tlv:"82,optional"`
+	Point    []byte `tlv:"86,optional"`
+}

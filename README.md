@@ -15,10 +15,10 @@ over any transport: a [`pcsc`](https://github.com/smartcard-go/pcsc)
 transaction, or anything else that sends a command and returns the answer. It
 needs Go 1.27, for generic methods.
 
-> **Status:** version 0. This release reads what the card gives, verifies,
-> changes and unblocks the PINs, and signs, decrypts and agrees secrets with
-> the card's keys; the management key, key generation and writing objects
-> come next.
+> **Status:** version 0. This release reads and writes what the card holds,
+> verifies, changes and unblocks the PINs, authenticates the administrator,
+> and generates and uses the card's keys; typed objects, secure messaging and
+> the virtual contact interface come next.
 
 ## Use
 
@@ -116,6 +116,25 @@ most the hash's size, as FIPS 186-5 has it.
 PKI-AUTH (9A) or PKI-CAK (9E): the certificate is validated, then the card
 signs a random challenge.
 
+### Card management
+
+Writing to the card wants the administrator authenticated with the
+administration key, 9B, for the rest of the transaction:
+
+```go
+err := card.AuthenticateAdministrator(ctx, piv.AES192, managementKey) // mutual, Appendix A.2
+
+key, err := card.GenerateKey(ctx, piv.SlotSignature, piv.ECCP256) // its public key, from 7F49
+err = card.PutCertificate(ctx, piv.SlotSignature, cert)           // or PutCompressedCertificate
+err = card.PutObject(ctx, piv.ObjectKeyHistory, value)            // any object, in its wrapper
+```
+
+The administrator authenticates the card too: a card that does not know the
+key is `piv.ErrAdministratorNotAuthenticated`. `AuthenticateAdministratorOneWay`
+is Appendix A.1, for a card that does only that. SP 800-73 has no command
+that changes the administration key, and lets a key be generated in 9A, 9C,
+9D and 9E only.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -160,7 +179,8 @@ go install github.com/smartcard-go/piv/cmd/piv@latest
 ```
 piv list                 # the readers, and the PIV application in each
 piv info                 # version, PINs, CHUID and certificates
-piv cert authentication  # the certificate in a slot, as PEM
+piv cert get 9a          # the certificate in a slot, as PEM
+piv cert put 9a FILE     # put one in it; delete to empty it
 piv pin status           # whether each PIN is verified, and the tries left
 piv pin verify           # present the PIN
 piv pin change           # change it, given the current one
@@ -170,9 +190,15 @@ piv key sign 9c FILE     # sign FILE's SHA-256 (--hash, --pss); --out for a file
 piv key decrypt 9d FILE  # PKCS #1 v1.5, or --oaep
 piv key agree 9d PEER    # the ECDH secret with PEER's public key, in hex
 piv card authenticate --roots CA.pem   # PKI-AUTH; --card for PKI-CAK
+piv key generate 9c      # a new key pair (--algorithm); writes its public key
+piv object list          # the objects the card holds
+piv object get chuid     # an object's value; put to replace it
 ```
 
-A PIN is asked for without echo, the new one twice. For scripts, set
+A PIN, or the management key in hex, is asked for without echo, a new PIN
+twice; scripts set `PIV_MANAGEMENT_KEY`. The management key's algorithm is
+what its length says, AES-192 then 3DES for 24 bytes, unless
+`--management-algorithm` names it. For scripts, set
 `PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK` and `PIV_NEW_PUK` instead. `--global` or
 `--application` chooses the PIN where the card has both; otherwise it is the
 one the Discovery Object puts first.

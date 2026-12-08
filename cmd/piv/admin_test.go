@@ -1,0 +1,123 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"strings"
+	"testing"
+
+	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv"
+	"github.com/smartcard-go/piv/pivtest"
+)
+
+func managementKey(t *testing.T) {
+	t.Helper()
+	t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
+}
+
+func TestKeyGenerate(t *testing.T) {
+	card := readers(t)
+	managementKey(t)
+	out, err := execute(t, "key", "generate", "--reader", "Reader 0", "--algorithm", "eccp384", "9d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode([]byte(out))
+	if block == nil || block.Type != "PUBLIC KEY" {
+		t.Fatalf("generate wrote %q", out)
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !card.Key(piv.SlotKeyManagement).Public().(*ecdsa.PublicKey).Equal(pub) {
+		t.Error("the public key is not the card's")
+	}
+}
+
+func TestAWrongManagementKey(t *testing.T) {
+	readers(t)
+	t.Setenv("PIV_MANAGEMENT_KEY", strings.Repeat("ab", 16))
+	_, err := execute(t, "key", "generate", "--reader", "Reader 0", "9d")
+	if err == nil || err.Error() != "the card does not take that management key" {
+		t.Errorf("err = %v", err)
+	}
+	t.Setenv("PIV_MANAGEMENT_KEY", "not hex")
+	if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9d"); err == nil || !strings.Contains(err.Error(), "hex") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A 24-byte key is AES-192 or 3DES; the card says which.
+func TestA24ByteManagementKeyIsTriedAsBoth(t *testing.T) {
+	for _, alg := range []piv.Algorithm{piv.AES192, piv.TripleDES} {
+		t.Run(alg.String(), func(t *testing.T) {
+			card := readers(t)
+			key := bytes.Repeat([]byte{0x5A, 0xA5, 0x3C}, 8)
+			card.SetAdministrationKey(alg, key)
+			t.Setenv("PIV_MANAGEMENT_KEY", hex.EncodeToString(key))
+			if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9e"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestTheManagementKeyIsAskedFor(t *testing.T) {
+	readers(t)
+	answer(t, hex.EncodeToString(pivtest.DefaultAdministrationKey))
+	if _, err := execute(t, "key", "generate", "--reader", "Reader 0", "9c"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCertPutAndDelete(t *testing.T) {
+	readers(t)
+	managementKey(t)
+	cert := certificate(t, "bob")
+	path := file(t, "cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	out, err := execute(t, "cert", "put", "--reader", "Reader 0", "--compress", "signature", path)
+	if err != nil || !strings.Contains(out, "CN=bob") {
+		t.Fatalf("put = %q, %v", out, err)
+	}
+	if out, err := execute(t, "cert", "get", "--reader", "Reader 0", "signature"); err != nil || !strings.Contains(out, "CERTIFICATE") {
+		t.Errorf("get = %q, %v", out, err)
+	}
+	if _, err := execute(t, "cert", "delete", "--reader", "Reader 0", "signature"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execute(t, "cert", "get", "--reader", "Reader 0", "signature"); err == nil {
+		t.Error("the certificate is still there")
+	}
+}
+
+func TestObjectPutGetAndList(t *testing.T) {
+	card := readers(t)
+	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(nil, 0x01, []byte("A. Person")))
+	managementKey(t)
+	value := []byte{0xC1, 0x01, 0x00, 0xC2, 0x01, 0x00}
+	if _, err := execute(t, "object", "put", "--reader", "Reader 0", "key-history", file(t, "kh", value)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := execute(t, "object", "get", "--reader", "Reader 0", "5fc10c")
+	if err != nil || !bytes.Equal([]byte(out), value) {
+		t.Errorf("get = % X, %v", out, err)
+	}
+	out, err = execute(t, "object", "list", "--reader", "Reader 0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"5FC10C key-history 6 bytes", "5FC109 printed-information the PIN guards it", "7E discovery"} {
+		if !says(out, want) {
+			t.Errorf("list does not say %q:\n%s", want, out)
+		}
+	}
+	if _, err := execute(t, "object", "get", "--reader", "Reader 0", "nonsense"); err == nil {
+		t.Error("an unknown object name was taken")
+	}
+}

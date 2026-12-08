@@ -156,7 +156,7 @@ func (k *Key) signECDSA(ctx context.Context, pub *ecdsa.PublicKey, digest []byte
 	}
 	input := fitDigest(digest, (pub.Curve.Params().BitSize+7)/8)
 	sig, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), wire.AuthenticationTemplate{Challenge: input, Response: wire.Request})
+		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Challenge: input})
 	})
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, op
 	}
 	em = leftPad(em, pub.Size()) // EMSA-PSS's is a byte shorter where the modulus is 8n+1 bits
 	sig, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), wire.AuthenticationTemplate{Challenge: em, Response: wire.Request})
+		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Challenge: em})
 	})
 	if err != nil {
 		return nil, err
@@ -280,7 +280,7 @@ func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.Decryp
 		return nil, fmt.Errorf("piv: decrypt with %v: %w", k.slot, rsa.ErrDecryption)
 	}
 	em, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), wire.AuthenticationTemplate{Challenge: ciphertext, Response: wire.Request})
+		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Challenge: ciphertext})
 	})
 	defer clear(em)
 	if err != nil {
@@ -350,7 +350,7 @@ func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]by
 		return nil, fmt.Errorf("piv: ECDH with %v: the peer's key is on another curve", k.slot)
 	}
 	z, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), wire.AuthenticationTemplate{Exponentiation: peer.Bytes(), Response: wire.Request})
+		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Exponentiation: peer.Bytes()})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("piv: ECDH with %v: %w", k.slot, err)

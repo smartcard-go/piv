@@ -124,7 +124,7 @@ func TestCertWritesThePEM(t *testing.T) {
 	card := readers(t)
 	cert := certificate(t, "alice")
 	card.SetCertificate(piv.SlotSignature, cert)
-	out, err := execute(t, "cert", "signature")
+	out, err := execute(t, "cert", "get", "signature")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,14 +136,14 @@ func TestCertWritesThePEM(t *testing.T) {
 
 func TestCertOfAnEmptySlot(t *testing.T) {
 	readers(t)
-	if _, err := execute(t, "cert", "9a"); err == nil || !strings.Contains(err.Error(), "holds no certificate") {
+	if _, err := execute(t, "cert", "get", "9a"); err == nil || !strings.Contains(err.Error(), "holds no certificate") {
 		t.Errorf("cert 9a = %v, want a slot holding no certificate", err)
 	}
 }
 
 func TestCertRefusesWhatIsNotASlot(t *testing.T) {
 	readers(t)
-	if _, err := execute(t, "cert", "pin"); err == nil {
+	if _, err := execute(t, "cert", "get", "pin"); err == nil {
 		t.Error("cert pin was accepted")
 	}
 }
