@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,16 @@ func certificate(t *testing.T, name string) *x509.Certificate {
 // says reports whether out says want, however the columns are padded.
 func says(out, want string) bool {
 	return strings.Contains(strings.Join(strings.Fields(out), " "), strings.Join(strings.Fields(want), " "))
+}
+
+// TestMain unsets the variables the command reads: a PIN, management key or
+// reader exported in the shell running the tests is not the tests'. A test
+// that wants one sets it with t.Setenv.
+func TestMain(m *testing.M) {
+	for _, name := range []string{"PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK", "PIV_MANAGEMENT_KEY"} {
+		_ = os.Unsetenv(name)
+	}
+	os.Exit(m.Run())
 }
 
 // readers puts a PIV card in "Reader 0", an empty reader, and a card that is
