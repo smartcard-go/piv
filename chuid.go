@@ -33,6 +33,9 @@ type CHUID struct {
 	// Signature is the issuer's asymmetric signature, a CMS SignedData,
 	// SP 800-73-5 part 1 §3.1.2.1; nil where the CHUID is not signed.
 	Signature []byte
+
+	// raw is the CHUID's value as it was read, which its signature signs.
+	raw []byte
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
@@ -47,7 +50,7 @@ func (CHUID) Tag() tlv.Tag { return ObjectCHUID }
 // MarshalBinary writes the CHUID's data elements, SP 800-73-5 part 1 table
 // 10. A CHUID without a FASC-N gets 25 bytes of zeros, since the element is
 // mandatory; one without an expiry date fails.
-func (c CHUID) MarshalBinary() ([]byte, error) {
+func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject
 	fascn := c.FASCN
 	if len(fascn) == 0 {
 		fascn = make([]byte, lengthFASCN)
@@ -83,6 +86,7 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 		return err
 	}
 	*c = *ch
+	c.raw = append([]byte(nil), value...)
 	return nil
 }
 

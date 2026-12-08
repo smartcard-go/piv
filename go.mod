@@ -11,5 +11,6 @@ require (
 
 require (
 	github.com/ebitengine/purego v0.11.3 // indirect
+	github.com/smartcard-go/cms v0.0.1
 	golang.org/x/sys v0.50.0 // indirect
 )

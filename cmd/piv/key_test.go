@@ -11,6 +11,7 @@ import (
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
 	"math/big"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv"
 )
@@ -234,4 +237,51 @@ func authority(t *testing.T) (*x509.Certificate, crypto.Signer) {
 		t.Fatal(err)
 	}
 	return cert, key
+}
+
+func TestCardVerify(t *testing.T) {
+	card := readers(t)
+	ca, caKey := authority(t)
+	key := ecKey(t)
+	tmpl := &x509.Certificate{
+		SerialNumber:       big.NewInt(9),
+		Subject:            pkix.Name{CommonName: "content signer"},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(time.Hour),
+		UnknownExtKeyUsage: []asn1.ObjectIdentifier{piv.OIDContentSigning},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, key.Public(), caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := piv.CHUID{Expiry: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)}
+	ch, err = ch.Signed(signer, key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.SetCHUID(ch)
+	value, err := ch.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	so, err := piv.NewSecurityObject(map[tlv.Tag][]byte{piv.ObjectCHUID: value}, signer, key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.Set(so)
+	t.Setenv("PIV_PIN", "123456")
+	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
+	out, err := execute(t, "card", "verify", "--reader", "Reader 0", "--roots", roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"CHUID signed by CN=content signer", "hashes match: chuid"} {
+		if !says(out, want) {
+			t.Errorf("verify does not say %q:\n%s", want, out)
+		}
+	}
 }

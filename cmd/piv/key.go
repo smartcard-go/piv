@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/smartcard-go/iso7816"
+	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -281,7 +283,7 @@ func output(cmd *cli.Command, b []byte) error {
 func cardCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "card",
-		Usage: "authenticate the card",
+		Usage: "authenticate the card, and check its issuer's signatures",
 		Commands: []*cli.Command{{
 			Name:  "authenticate",
 			Usage: "authenticate the card with FIPS 201-3's PKI-AUTH (9A, with the PIN) or, with --card, PKI-CAK (9E)",
@@ -293,8 +295,71 @@ func cardCommand() *cli.Command {
 				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
 			},
 			Action: cardAuthenticate,
+		}, {
+			Name:  "verify",
+			Usage: "check the issuer's signatures: the CHUID's, and the Security Object's over the objects it hashes",
+			Description: "The CHUID's content signing certificate is validated against --roots. The Security " +
+				"Object hashes objects the PIN guards, so the PIN is asked for, or read from PIV_PIN.",
+			Flags: []cli.Flag{
+				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
+				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
+			},
+			Action: cardVerify,
 		}},
 	}
+}
+
+func cardVerify(ctx context.Context, cmd *cli.Command) error {
+	roots, err := certPool(cmd.String("roots"))
+	if err != nil {
+		return err
+	}
+	verify := x509.VerifyOptions{Roots: roots}
+	if path := cmd.String("intermediates"); path != "" {
+		if verify.Intermediates, err = certPool(path); err != nil {
+			return err
+		}
+	}
+	var prompt pinPrompt
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		chuid, err := c.CHUID(ctx)
+		if err != nil {
+			return fmt.Errorf("the CHUID: %w", err)
+		}
+		signer, _, err := chuid.VerifySignature(verify)
+		if err != nil {
+			return err
+		}
+		w := cmd.Root().Writer
+		_, _ = fmt.Fprintf(w, "CHUID            signed by %s\n", signer.Subject)
+		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, iso7816.ErrFileNotFound) {
+			_, err = fmt.Fprintln(w, "Security Object  none")
+			return err
+		}
+		if err := verifyPrimary(ctx, c, &prompt); err != nil {
+			return prompt.explain(err)
+		}
+		checked, err := c.VerifySecurityObject(ctx, verify)
+		if err != nil {
+			return err
+		}
+		names := make([]string, 0, len(checked))
+		for _, t := range checked {
+			names = append(names, objectName(t))
+		}
+		_, err = fmt.Fprintf(w, "Security Object  signed by the same key; hashes match: %s\n", strings.Join(names, ", "))
+		return err
+	})
+}
+
+// objectName is the name the command gives the object tagged t, or its tag.
+func objectName(t tlv.Tag) string {
+	for name, tag := range objects {
+		if tag == t {
+			return name
+		}
+	}
+	return t.String()
 }
 
 func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {

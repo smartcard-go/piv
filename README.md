@@ -153,6 +153,31 @@ They are `CapabilityContainer`, `CHUID`, `Discovery`, `PrintedInformation`,
 `IrisImages`. Each checks its elements' sizes as the part 1 tables give them,
 and writes the empty ones they require.
 
+### The issuer's signatures
+
+The CHUID is signed by its issuer, and the Security Object vouches for the
+other objects with their hashes, so that none can be spliced in from another
+card. Both are checked with [`cms`](https://github.com/smartcard-go/cms):
+
+```go
+chuid, err := card.CHUID(ctx)
+signer, chains, err := chuid.VerifySignature(x509.VerifyOptions{Roots: pivRoots})
+
+err = card.Verify(ctx, piv.ApplicationPIN, pin)                  // some hashed objects need it
+checked, err := card.VerifySecurityObject(ctx, x509.VerifyOptions{Roots: pivRoots})
+```
+
+`VerifySignature` holds the signature to SP 800-73-5 part 1 §3.1.2.1: version
+3, `id-PIV-CHUIDSecurityObject`, one signer named by issuer and serial number,
+the `pivSigner-DN`, and a certificate asserting `id-PIV-content-signing` that
+chains to the roots. Two points the standards leave open are taken both ways,
+and say so where they are: whether the CHUID's empty error detection code is
+signed, and whether an object's hash is of its value or of it in its 53.
+
+An issuer signs with the same package: `chuid.Signed(cert, key, crypto.SHA256)`
+and `piv.NewSecurityObject(objects, cert, key, crypto.SHA256)`, with the key in
+memory or on a card.
+
 ### Any data object
 
 `Read` is a generic method: it reads one of SP 800-73-5's data objects with
@@ -208,6 +233,7 @@ piv key sign 9c FILE     # sign FILE's SHA-256 (--hash, --pss); --out for a file
 piv key decrypt 9d FILE  # PKCS #1 v1.5, or --oaep
 piv key agree 9d PEER    # the ECDH secret with PEER's public key, in hex
 piv card authenticate --roots CA.pem   # PKI-AUTH; --card for PKI-CAK
+piv card verify --roots CA.pem         # the CHUID's signature, and the Security Object
 piv key generate 9c      # a new key pair (--algorithm); writes its public key
 piv object list          # the objects the card holds
 piv object show chuid    # an object decoded, as JSON; put --json FILE writes one
