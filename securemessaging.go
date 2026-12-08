@@ -117,9 +117,13 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // authenticated with it, SM-AUTH.
 //
 // The SecureSession's Card speaks to the card under secure messaging; c goes
-// on speaking to it in the clear. The card destroys the session keys when it
+// on speaking to it as it did. Keys are established in the clear, even from a
+// SecureSession's Card, and the card's new keys replace its old. The card destroys the session keys when it
 // is reset, when secure messaging fails, and when keys are established again.
 func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) { //nolint:gocritic // options, passed once
+	if c.t != c.raw { // keys are established in the clear, and replace the session's
+		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, t: c.raw, raw: c.raw}
+	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
 		return nil, err
@@ -176,7 +180,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	if s.session, err = sm.NewSession(c.t, keys); err != nil {
 		return nil, err
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, t: s.session}
+	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, t: s.session, raw: c.raw}
 	return s, nil
 }
 

@@ -284,13 +284,16 @@ func cardCommand() *cli.Command {
 		Usage: "authenticate the card, and check its issuer's signatures",
 		Commands: []*cli.Command{{
 			Name:  "authenticate",
-			Usage: "authenticate the card with FIPS 201-3's PKI-AUTH (9A, with the PIN) or, with --card, PKI-CAK (9E)",
+			Usage: "authenticate the card with FIPS 201-3's PKI-AUTH (9A, with the PIN), PKI-CAK (9E, --card) or SM-AUTH (--sm)",
 			Description: "The slot's certificate is validated against --roots, then the card signs a random " +
-				"challenge that is checked with the certificate's public key. Revocation is not checked.",
+				"challenge that is checked with the certificate's public key. With --sm, the card establishes secure " +
+				"messaging keys with its secure messaging key, whose CVC is checked against the Secure Messaging " +
+				"Certificate Signer, which is validated against --roots. Revocation is not checked.",
 			Flags: []cli.Flag{
 				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
 				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
 				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
+				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
 			},
 			Action: cardAuthenticate,
 		}, {
@@ -370,6 +373,13 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 		if verify.Intermediates, err = certPool(path); err != nil {
 			return err
 		}
+	}
+	if cmd.Bool("sm") {
+		if cmd.Bool("card") {
+			return usage("--sm and --card are different mechanisms")
+		}
+		verify.KeyUsages = nil // the content signer's purpose is checked apart
+		return cardAuthenticateSM(ctx, cmd, verify)
 	}
 	slot, mechanism := piv.SlotAuthentication, "PKI-AUTH"
 	if cmd.Bool("card") {

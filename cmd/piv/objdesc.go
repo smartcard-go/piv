@@ -77,8 +77,11 @@ func describeDiscovery(d *piv.Discovery) []node {
 		first = "the Global PIN"
 	}
 	vci := "no"
-	if d.VCI {
-		vci = "yes: secure messaging can reach what the contact interface can, once paired"
+	switch {
+	case d.VCI && d.VCIWithoutPairingCode:
+		vci = "yes, under secure messaging alone: no pairing code needed (bit 3)"
+	case d.VCI:
+		vci = "yes: under secure messaging, once the pairing code is verified (piv --pair)"
 	}
 	return []node{
 		leaf("AID", hexOf(d.AID)+" (the PIV application, with its version)"),
@@ -187,11 +190,7 @@ func describeBITGroup(g *piv.BiometricGroup) []node {
 }
 
 func describeSMSigner(s *piv.SecureMessagingSigner) []node {
-	cvc := "none: the certificate's key signs the card's secure messaging CVC"
-	if len(s.IntermediateCVC) > 0 {
-		cvc = fmt.Sprintf("%d bytes", len(s.IntermediateCVC))
-	}
-	return []node{describeCertificate("content signing certificate", s.Certificate), leaf("intermediate CVC", cvc)}
+	return []node{describeCertificate("content signing certificate", s.Certificate), describeIntermediateCVC(s.IntermediateCVC, s.Certificate)}
 }
 
 // certificateObjects are the 24 certificate objects, by the names object

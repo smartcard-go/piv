@@ -15,6 +15,7 @@ const gettingStarted = `Getting started:
    piv cert request 9a --subject "CN=A. Person" a request for a CA to certify the slot's key
    piv key sign 9c contract.pdf --out contract.sig
    piv card verify --roots ca.pem               check the issuer's signatures
+   piv --pair pin verify                        contactless: secure messaging, the pairing code, then the PIN
 
 ` + exitCodesSummary
 
@@ -31,6 +32,8 @@ var examples = map[string]string{
 	"bio show":              "piv bio show face\npiv --json bio show fingerprints",
 	"bio export":            "piv bio export face --out face.jp2",
 	"bio verify":            "piv bio verify --roots ca.pem",
+	"occ status":            "piv occ status\npiv --secure occ status",
+	"occ verify":            "piv occ verify minutiae.bin\npiv --secure occ verify --finger secondary minutiae.bin",
 	"key generate":          "piv key generate 9a --selfsign \"CN=A. Person\"\npiv key generate 9d --algorithm rsa2048 --out 9d.pub",
 	"key sign":              "piv key sign 9c contract.pdf --out contract.sig\npiv key sign 9a challenge.bin --hash sha384 --pss --out challenge.sig",
 	"key public":            "piv key public 9a --out 9a.pub",
@@ -48,9 +51,10 @@ var examples = map[string]string{
 	"object edit":           "piv object edit printed-information",
 	"object get":            "piv object get chuid --out chuid.bin",
 	"object put":            "piv object put chuid chuid.bin\npiv object put key-history --from-json key-history.json",
-	"card authenticate":     "piv card authenticate --roots ca.pem\npiv card authenticate --card --roots ca.pem",
+	"card authenticate":     "piv card authenticate --roots ca.pem\npiv card authenticate --card --roots ca.pem\npiv card authenticate --sm --roots ca.pem",
 	"card verify":           "piv card verify --roots ca.pem",
 	"admin authenticate":    "piv admin authenticate\npiv admin authenticate --one-way --management-algorithm 3des",
+	"issue cvc":             "piv issue cvc --generate cs2 --signer-cert sm-signer.pem --signer-key sm-signer.key --out card.cvc\npiv issue cvc --public-key 04.pub --intermediate intermediate.cvc --intermediate-key intermediate.key --signer-cert sm-signer.pem --signer-key sm-signer.key",
 	"issue chuid":           "piv issue chuid --expiry 2031-12-31 --signer-cert signer.pem --signer-key signer.key",
 	"issue security-object": "piv issue security-object --signer-cert signer.pem --signer-key signer.key",
 	"issue bio":             "piv issue bio face portrait.jpg --signer-cert signer.pem --signer-key signer.key\npiv issue bio iris left.jp2 --eye left --signer-cert signer.pem --signer-key signer.key",

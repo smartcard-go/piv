@@ -322,3 +322,19 @@ func TestContactlessRefusesManagement(t *testing.T) {
 		t.Error("the administrator authenticated contactless")
 	}
 }
+
+func TestSecureMessagingAgainReplacesTheSession(t *testing.T) {
+	card := pivtest.NewCard()
+	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
+	first := secured(t, card, root)
+	second, err := first.SecureMessaging(t.Context(), trusting(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Discovery(t.Context()); err != nil {
+		t.Errorf("the new session: %v", err)
+	}
+	if _, err := first.Discovery(t.Context()); err == nil {
+		t.Error("the old session goes on, its keys replaced")
+	}
+}

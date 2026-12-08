@@ -246,6 +246,10 @@ func (c *Card) secret(ref piv.Reference) *secret {
 func (c *Card) SetAlgorithms(algs ...piv.Algorithm) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setAlgorithms(algs)
+}
+
+func (c *Card) setAlgorithms(algs []piv.Algorithm) {
 	c.algorithms = slices.Clone(algs)
 	t := wire.ApplicationTemplate{
 		PIX:       aid[len(wire.RID):],

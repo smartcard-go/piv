@@ -42,7 +42,11 @@ type contentSigner struct {
 }
 
 func signerOf(cmd *cli.Command) (contentSigner, error) {
-	h, ok := map[string]crypto.Hash{"sha256": crypto.SHA256, "sha384": crypto.SHA384, "sha512": crypto.SHA512}[cmd.String("digest")]
+	digest := cmd.String("digest")
+	if digest == "" { // a command whose signature's hash is the suite's
+		digest = "sha256"
+	}
+	h, ok := map[string]crypto.Hash{"sha256": crypto.SHA256, "sha384": crypto.SHA384, "sha512": crypto.SHA512}[digest]
 	if !ok {
 		return contentSigner{}, usage("--digest %q: sha256, sha384 or sha512", cmd.String("digest"))
 	}
@@ -105,6 +109,7 @@ func issueCommand() *cli.Command {
 		Name:  "issue",
 		Usage: "write and sign what an issuer puts on a card: the CHUID, the Security Object, the biometrics",
 		Commands: []*cli.Command{
+			issueCVCCommand(),
 			{
 				Name:  "chuid",
 				Usage: "write a CHUID, signed by the content signer, SP 800-73-5 part 1 §3.1.2",

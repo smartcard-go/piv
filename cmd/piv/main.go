@@ -64,7 +64,7 @@ func newApp() *cli.Command {
 		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
 			return explained{msg: err.Error(), err: errUsage}
 		},
-		Flags: []cli.Flag{
+		Flags: append([]cli.Flag{
 			&cli.StringFlag{
 				Name:    "reader",
 				Aliases: []string{"r"},
@@ -73,10 +73,10 @@ func newApp() *cli.Command {
 			},
 			&cli.BoolFlag{Name: "json", Usage: "write what the command reports as JSON"},
 			&cli.BoolFlag{Name: "trace", Usage: "write each command sent to the card, and its answer, to standard error, secrets left out"},
-		},
+		}, secureFlags...),
 		Commands: slices.Concat(
 			category(categoryOverview, listCommand(), infoCommand()),
-			category(categoryCardholder, pinCommand(), pukCommand(), bioCommand()),
+			category(categoryCardholder, pinCommand(), pukCommand(), bioCommand(), occCommand()),
 			category(categoryKeys, keyCommand(), certCommand()),
 			category(categoryObjects, objectCommand()),
 			category(categoryVerification, cardCommand()),

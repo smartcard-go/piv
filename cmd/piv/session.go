@@ -100,11 +100,18 @@ func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn fu
 		if cmd.Root().Bool("trace") {
 			t = &tracer{t: t, w: cmd.Root().ErrWriter}
 		}
-		card, err := piv.Select(ctx, t)
+		var opts []iso7816.Option
+		if cmd.Root().Bool("extended") {
+			opts = append(opts, iso7816.WithExtendedLength())
+		}
+		card, err := piv.Select(ctx, t, opts...)
 		if errors.Is(err, iso7816.ErrFileNotFound) {
 			return zero, explained{msg: fmt.Sprintf("%s: no PIV application", r), err: errNoCard}
 		}
 		if err != nil {
+			return zero, err
+		}
+		if card, err = secure(ctx, cmd, card); err != nil {
 			return zero, err
 		}
 		return fn(card)

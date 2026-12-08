@@ -64,7 +64,7 @@ func says(out, want string) bool {
 // reader exported in the shell running the tests is not the tests'. A test
 // that wants one sets it with t.Setenv.
 func TestMain(m *testing.M) {
-	for _, name := range []string{"PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK", "PIV_MANAGEMENT_KEY"} {
+	for _, name := range []string{"PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK", "PIV_MANAGEMENT_KEY", "PIV_PAIRING_CODE", "PIV_SECURE", "PIV_EXTENDED"} {
 		_ = os.Unsetenv(name)
 	}
 	os.Exit(m.Run())

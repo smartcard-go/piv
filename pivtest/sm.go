@@ -46,19 +46,25 @@ var alwaysContactless = map[tlv.Tag]bool{
 // it. A nil cvc leaves the card's as it was.
 func (c *Card) SetSecureMessagingKey(key *ecdh.PrivateKey, cvc *piv.CVC) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.smKey = key
 	if cvc != nil {
 		c.smCVC = bytes.Clone(cvc.Raw)
 	}
+	c.listSuite()
+}
+
+// listSuite lists the secure messaging key's cipher suite, and no other,
+// among the card's algorithms.
+func (c *Card) listSuite() {
 	algs := slices.DeleteFunc(slices.Clone(c.algorithms), func(a piv.Algorithm) bool {
 		return a == piv.CipherSuite2 || a == piv.CipherSuite7
 	})
-	c.mu.Unlock()
 	alg := piv.CipherSuite2
-	if key.Curve() == ecdh.P384() {
+	if c.smKey.Curve() == ecdh.P384() {
 		alg = piv.CipherSuite7
 	}
-	c.SetAlgorithms(append(algs, alg)...)
+	c.setAlgorithms(append(algs, alg))
 }
 
 // SetSecureMessagingCVC sets the CVC that vouches for the card's secure
@@ -317,6 +323,7 @@ func (c *Card) generateSecureMessagingKey(req wire.GenerateKeyPair) []byte {
 		return status(iso7816.ErrIncorrectData)
 	}
 	c.smKey, c.smCVC, c.session = key, nil, nil
+	c.listSuite()
 	return c.answer(marshal(wire.PublicKey{Template: wire.PublicKeyTemplate{Point: key.PublicKey().Bytes()}}))
 }
 
