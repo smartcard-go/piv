@@ -317,13 +317,15 @@ piv object show cert-9e           # the 24 certificate objects too; cert show 9e
 piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK, --sm for SM-AUTH
 piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object's hashes
 
-# Writing: administering and issuing the card
+# Writing: administering the card
 piv admin authenticate [--one-way]      # check the administration key
-piv issue chuid --expiry 2031-12-31 --signer-cert S.pem --signer-key S.key
-piv issue bio face portrait.jpg --signer-cert S.pem --signer-key S.key
-piv issue security-object --signer-cert S.pem --signer-key S.key
 piv issue cvc --generate cs2 --signer-cert S.pem --signer-key S.key --out card.cvc
 ```
+
+A card's CHUID, biometrics and Security Object are issued from a PKI:
+[piv-pki](https://github.com/smartcard-go/piv-pki) enrolls a card, its keys,
+certificates and signed objects, from one of its own. The package signs them
+for any other.
 
 **Secrets.** A PIN, the PUK, or the administration key in hex is asked for without
 echo, a new one twice. Scripts set `PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK`,

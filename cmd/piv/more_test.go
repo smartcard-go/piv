@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/x509"
-	"encoding/binary"
 	"encoding/pem"
 	"image"
 	"image/jpeg"
@@ -12,12 +11,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/biometric"
+	"github.com/smartcard-go/piv/pivtest"
 )
 
 // Every command people run has examples in its help.
@@ -165,49 +166,21 @@ func jpegImage(t *testing.T, w, h int) []byte {
 	return b.Bytes()
 }
 
-// jpeg2000 is the start of a JPEG 2000 codestream of w by h: SOC, then SIZ.
-func jpeg2000(w, h uint32) []byte {
-	b := []byte{0xFF, 0x4F, 0xFF, 0x51, 0x00, 0x29, 0x00, 0x00}
-	b = binary.BigEndian.AppendUint32(b, w)
-	b = binary.BigEndian.AppendUint32(b, h)
-	return append(b, make([]byte, 40)...)
-}
-
-func TestIssue(t *testing.T) {
+// The commands that read what an issuer signed, bio verify, bio show and
+// card verify, of a card a PKI such as piv-pki issued: a signed CHUID,
+// facial image and fingerprints, and the Security Object over them.
+func TestSignedObjects(t *testing.T) {
 	card := readers(t)
-	managementKey(t)
 	t.Setenv("PIV_PIN", "123456")
 	ca, signer, key := newContentSigner(t)
-	certPath, keyPath := signerFiles(t, signer, key)
-	sign := []string{"--signer-cert", certPath, "--signer-key", keyPath}
 	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
+	issue(t, card, signer, key)
 
-	out, err := execute(t, append([]string{"issue", "chuid", "--expiry", "2031-12-31", "--fascn", strings.Repeat("D4", 25)}, sign...)...)
-	if err != nil || !strings.Contains(out, "signed by CN=content signer") {
-		t.Fatalf("issue chuid = %q, %v", out, err)
-	}
-	if _, err := execute(t, append([]string{"issue", "chuid", "--expiry", "2031-12-31"}, sign...)...); exitCode(err) != exitUsage {
-		t.Errorf("replacing the CHUID did not ask: %v", err)
-	}
-
-	for _, tc := range []struct {
-		modality string
-		file     []byte
-	}{
-		{"face", jpegImage(t, 24, 32)},
-		{"iris", jpeg2000(320, 240)},
-		{"fingerprints", minutiaeRecord(t)},
-	} {
-		path := file(t, tc.modality, tc.file)
-		if out, err := execute(t, append([]string{"issue", "bio", tc.modality, path}, sign...)...); err != nil || !strings.Contains(out, "signed by") {
-			t.Fatalf("issue bio %s = %q, %v", tc.modality, out, err)
-		}
-	}
-	out, err = execute(t, "bio", "verify", "--roots", roots)
+	out, err := execute(t, "bio", "verify", "--roots", roots)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"fingerprints signed by", "face signed by", "iris signed by"} {
+	for _, want := range []string{"fingerprints signed by", "face signed by"} {
 		if !says(out, want) {
 			t.Errorf("bio verify does not say %q:\n%s", want, out)
 		}
@@ -215,15 +188,69 @@ func TestIssue(t *testing.T) {
 	if out, err := execute(t, "--json", "bio", "show", "face"); err != nil || !strings.Contains(out, `"width": 24`) {
 		t.Errorf("bio show face = %q, %v", out, err)
 	}
-
-	card.Set(piv.PrintedInformation{Name: "A. Person", Expiry: time.Date(2031, 12, 31, 0, 0, 0, 0, time.UTC)})
-	if out, err := execute(t, append([]string{"issue", "security-object"}, sign...)...); err != nil || !strings.Contains(out, "printed-information") {
-		t.Fatalf("issue security-object = %q, %v", out, err)
-	}
 	out, err = execute(t, "card", "verify", "--roots", roots)
 	if err != nil || !says(out, "hashes match") || !strings.Contains(out, "facial-image") {
 		t.Errorf("card verify = %q, %v", out, err)
 	}
+}
+
+// issue puts on card what an issuer signs, with key, signer's: the CHUID,
+// a facial image, fingerprints and the Printed Information, and the
+// Security Object over them.
+func issue(t *testing.T, card *pivtest.Card, signer *x509.Certificate, key crypto.Signer) {
+	t.Helper()
+	chuid, err := piv.CHUID{
+		FASCN:    bytes.Repeat([]byte{0xD4}, 25),
+		CardUUID: uuid.UUID{0x6f, 0x61, 0xf8, 0x07, 0xd9, 0x87, 0x46, 0xd5, 0xbc, 0x0f, 0x13, 0xda, 0x1f, 0x8c, 0x79, 0x28},
+		Expiry:   time.Date(2031, 12, 31, 0, 0, 0, 0, time.UTC),
+	}.Signed(signer, key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.Set(chuid)
+	face, err := (&biometric.Facial{Images: []biometric.FacialImage{{
+		ImageType: 1, DataType: biometric.ImageJPEG, Width: 24, Height: 32, ColorSpace: 1, SourceType: 2, Image: jpegImage(t, 24, 32),
+	}}}).MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := func(h biometric.Header, data []byte) []byte {
+		r := &biometric.Record{Header: h, Data: data}
+		if err := piv.SignBiometric(r, chuid, signer, key, crypto.SHA256); err != nil {
+			t.Fatal(err)
+		}
+		b, err := r.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	card.Set(piv.FacialImage{Record: signed(biometric.Header{
+		FormatOwner: biometric.OwnerINCITS, FormatType: biometric.FormatFacial, Type: biometric.TypeFacial, DataType: 0x20, Quality: -2,
+	}, face)})
+	card.Set(piv.Fingerprints{Record: signed(biometric.Header{
+		FormatOwner: biometric.OwnerINCITS, FormatType: biometric.FormatMinutiae, Type: biometric.TypeFingerprint, DataType: 0x80, Quality: 80,
+	}, minutiaeRecord(t))})
+	card.Set(piv.PrintedInformation{Name: "A. Person", Expiry: chuid.Expiry})
+
+	c, err := piv.Select(t.Context(), card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+		t.Fatal(err)
+	}
+	values := map[tlv.Tag][]byte{}
+	for _, tag := range []tlv.Tag{piv.ObjectCHUID, piv.ObjectFacialImage, piv.ObjectFingerprints, piv.ObjectPrintedInformation} {
+		if values[tag], err = c.Object(t.Context(), tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	so, err := piv.NewSecurityObject(values, signer, key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.Set(*so)
 }
 
 func minutiaeRecord(t *testing.T) []byte {
