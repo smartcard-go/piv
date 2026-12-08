@@ -6,8 +6,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -33,6 +36,24 @@ func (c *Card) SetKey(s piv.Slot, key crypto.Signer) {
 		return
 	}
 	c.keys[s] = key
+}
+
+// GenerateKey puts a new key of alg in slot s, and a certificate for it,
+// signed by the key itself, as a card's issuer would have put one there: the
+// key and the certificate. It panics where alg is no asymmetric algorithm.
+func (c *Card) GenerateKey(s piv.Slot, alg piv.Algorithm) (crypto.Signer, *x509.Certificate) {
+	key := must(newKey(alg))
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "pivtest " + s.String()},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+	}
+	cert := must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key))))
+	c.SetKey(s, key)
+	c.SetCertificate(s, cert)
+	return key, cert
 }
 
 func algorithm(key crypto.Signer) (piv.Algorithm, error) {

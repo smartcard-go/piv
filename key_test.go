@@ -437,6 +437,35 @@ func TestECDH(t *testing.T) {
 	}
 }
 
+// pivtest's GenerateKey puts a key and its certificate in a slot: Key reads
+// the one off the other, and the key agrees as the certificate says.
+func TestGeneratedKeyIsTheCertificates(t *testing.T) {
+	retired, _ := piv.RetiredSlot(5)
+	for _, alg := range []piv.Algorithm{piv.ECCP256, piv.ECCP384} {
+		card := pivtest.NewCard()
+		priv, cert := card.GenerateKey(retired, alg)
+		if !cert.PublicKey.(*ecdsa.PublicKey).Equal(priv.Public()) || cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
+			t.Fatalf("%v: the certificate is not the key's, signed by it", alg)
+		}
+		key, err := selected(t, card).Key(t.Context(), retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := priv.(*ecdsa.PrivateKey).ECDH()
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := 0
+		z, err := key.ECDH(t.Context(), own.PublicKey(), pin(&asked))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, _ := own.ECDH(own.PublicKey()); string(z) != string(want) {
+			t.Errorf("%v: Z = %X, want %X", alg, z, want)
+		}
+	}
+}
+
 func TestECDHWithAPeerOnAnotherCurve(t *testing.T) {
 	_, key := keyIn(t, piv.SlotKeyManagement, ecKey(t, elliptic.P256()))
 	peer, err := ecdh.P384().GenerateKey(rand.Reader)

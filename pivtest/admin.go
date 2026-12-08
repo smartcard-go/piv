@@ -222,38 +222,45 @@ func (c *Card) generateKeyPair(cmd iso7816.Command) []byte {
 	if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
 		return status(iso7816.ErrIncorrectData)
 	}
-	var (
-		key    crypto.Signer
-		public wire.PublicKeyTemplate
-		err    error
-	)
-	switch alg := piv.Algorithm(req.Template.Mechanism); alg {
-	case piv.RSA1024, piv.RSA2048, piv.RSA3072:
-		bits := map[piv.Algorithm]int{piv.RSA1024: 1024, piv.RSA2048: 2048, piv.RSA3072: 3072}[alg]
-		var k *rsa.PrivateKey
-		if k, err = rsa.GenerateKey(rand.Reader, bits); err == nil {
-			key = k
-			public = wire.PublicKeyTemplate{Modulus: k.N.Bytes(), Exponent: big.NewInt(int64(k.E)).Bytes()}
-		}
-	case piv.ECCP256, piv.ECCP384:
-		curve := elliptic.P256()
-		if alg == piv.ECCP384 {
-			curve = elliptic.P384()
-		}
-		var k *ecdsa.PrivateKey
-		if k, err = ecdsa.GenerateKey(curve, rand.Reader); err == nil {
-			key = k
-			var point []byte
-			if point, err = k.PublicKey.Bytes(); err == nil {
-				public = wire.PublicKeyTemplate{Point: point}
-			}
-		}
-	default:
+	key, err := newKey(piv.Algorithm(req.Template.Mechanism))
+	if err != nil {
 		return status(iso7816.ErrIncorrectData)
 	}
+	public, err := publicTemplate(key)
 	if err != nil {
 		return status(iso7816.ErrConditionsNotSatisfied)
 	}
 	c.keys[s] = key
 	return c.answer(marshal(wire.PublicKey{Template: public}))
+}
+
+// newKey is a new key of alg, an asymmetric one of SP 800-78-5's.
+func newKey(alg piv.Algorithm) (crypto.Signer, error) {
+	switch alg {
+	case piv.RSA1024:
+		return rsa.GenerateKey(rand.Reader, 1024)
+	case piv.RSA2048:
+		return rsa.GenerateKey(rand.Reader, 2048)
+	case piv.RSA3072:
+		return rsa.GenerateKey(rand.Reader, 3072)
+	case piv.ECCP256:
+		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case piv.ECCP384:
+		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	default:
+		return nil, fmt.Errorf("pivtest: %v is no asymmetric algorithm", alg)
+	}
+}
+
+// publicTemplate is key's public key, as GENERATE ASYMMETRIC KEY PAIR answers
+// with it.
+func publicTemplate(key crypto.Signer) (wire.PublicKeyTemplate, error) {
+	switch k := key.(type) {
+	case *rsa.PrivateKey:
+		return wire.PublicKeyTemplate{Modulus: k.N.Bytes(), Exponent: big.NewInt(int64(k.E)).Bytes()}, nil
+	case *ecdsa.PrivateKey:
+		point, err := k.PublicKey.Bytes()
+		return wire.PublicKeyTemplate{Point: point}, err
+	}
+	return wire.PublicKeyTemplate{}, fmt.Errorf("pivtest: a %T", key)
 }
