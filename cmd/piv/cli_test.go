@@ -302,3 +302,21 @@ func TestBio(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpAfterArguments is a command's --help after its arguments: its help,
+// not an argument taken for a help topic.
+func TestHelpAfterArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"bio", "export", "face", "--help"},
+		{"key", "sign", "9c", "file", "--help"},
+		{"bio", "export", "--help"},
+	} {
+		out, err := execute(t, args...)
+		if err != nil || !strings.Contains(out, "USAGE") || !strings.Contains(out, args[0]+" "+args[1]) {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	if _, err := execute(t, "help", "nosuch"); err == nil {
+		t.Error("piv help nosuch found a topic")
+	}
+}

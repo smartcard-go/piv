@@ -86,3 +86,18 @@ func newApp() *cli.Command {
 	addExamples(app)
 	return app
 }
+
+// ShowCommandHelp is urfave's, but a command's --help given after its
+// arguments, as in piv bio export face --help, shows the command's help: the
+// arguments are not help topics, as urfave takes them to be, unless they name
+// one of its commands.
+func init() {
+	show := cli.ShowCommandHelp
+	cli.ShowCommandHelp = func(ctx context.Context, cmd *cli.Command, name string) error {
+		lineage := cmd.Lineage()
+		if cmd.Command(name) == nil && len(lineage) > 1 {
+			return show(ctx, lineage[1], cmd.Name)
+		}
+		return show(ctx, cmd, name)
+	}
+}
