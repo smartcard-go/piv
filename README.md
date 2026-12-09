@@ -415,8 +415,8 @@ piv access check-admin-key [--one-way]
 piv keys generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
 piv keys export 9a             # the key's public key, from its certificate
 piv keys sign 9c FILE --out SIG                  # SHA-256 by default (--hash, --pss); keys verify checks it
-piv keys decrypt 9d FILE       # PKCS #1 v1.5, or --oaep
-piv keys agree 9d PEER         # the ECDH secret with PEER's public key, in hex
+piv keys encrypt|decrypt 9d FILE   # RSA: PKCS #1 v1.5, or --oaep; encrypt needs no card
+piv keys agree 9d PEER         # ECDH: the shared secret with PEER's public key, in hex
 piv certificates show 9a       # subject, issuer, validity, key, usages, names; --verbose for every detail
 piv certificates export|import|delete|selfsign 9a
 piv certificates request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key

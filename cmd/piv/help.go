@@ -35,6 +35,7 @@ var examples = map[string]string{
 	"keys export":            "piv keys export 9a --out 9a.pub",
 	"keys sign":              "piv keys sign 9c contract.pdf --out contract.sig\npiv keys sign 9a challenge.bin --hash sha384 --pss --out challenge.sig",
 	"keys verify":            "piv keys verify 9c contract.pdf contract.sig\npiv keys verify 9c contract.pdf contract.sig --public 9c.pub",
+	"keys encrypt":           "piv keys encrypt 9d session-key --oaep --out session-key.enc\npiv keys encrypt 9d session-key --public 9d.pem --out session-key.enc",
 	"keys decrypt":           "piv keys decrypt 9d session-key.enc --oaep --out session-key",
 	"keys agree":             "piv keys agree 9d peer.pub",
 	"certificates show":      "piv certificates show 9a\npiv --json certificates show 9e",
@@ -111,6 +112,7 @@ func addHelp(root *cli.Command) {
 	var walk func(c *cli.Command, path []string)
 	walk = func(c *cli.Command, path []string) {
 		c.OnUsageError = usageError
+		c.HideHelpCommand = true // --help says the same, in every command
 		switch {
 		case len(path) == 0:
 		case len(c.Commands) > 0:

@@ -337,3 +337,41 @@ func TestASlotIsItsKeyReference(t *testing.T) {
 		t.Errorf("9A in capitals: %v", err)
 	}
 }
+
+// encrypt is decrypt's counterpart: to the slot's certificate's key, or
+// --public's, with no card where --public is given; and only to RSA keys of
+// the slots that decrypt.
+func TestKeyEncrypt(t *testing.T) {
+	card := readers(t)
+	priv := rsaKey()
+	card.SetKey(piv.SlotKeyManagement, priv)
+	card.SetCertificate(piv.SlotKeyManagement, issued(t, priv.Public(), nil, nil))
+	t.Setenv("PIV_PIN", "123456")
+	plain := file(t, "plain", []byte("a session key"))
+	for _, oaep := range [][]string{nil, {"--oaep"}} {
+		ct := filepath.Join(t.TempDir(), "ct")
+		if _, err := execute(t, append([]string{"keys", "encrypt", "-r", "Reader 0", "9d", plain, "--out", ct}, oaep...)...); err != nil {
+			t.Fatal(err)
+		}
+		out, err := execute(t, append([]string{"keys", "decrypt", "-r", "Reader 0", "9d", ct}, oaep...)...)
+		if err != nil || out != "a session key" {
+			t.Errorf("%v: decrypt = %q, %v", oaep, out, err)
+		}
+	}
+	der, err := x509.MarshalPKIXPublicKey(priv.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := file(t, "9d.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	if _, err := execute(t, "keys", "encrypt", "-r", "Nowhere", "9d", plain, "--public", public, "--out", filepath.Join(t.TempDir(), "ct")); err != nil {
+		t.Errorf("--public, with no card: %v", err)
+	}
+	if _, err := execute(t, "keys", "encrypt", "-r", "Reader 0", "9a", plain, "--public", public); exitCode(err) != exitUsage {
+		t.Errorf("to 9a: %v", err)
+	}
+	ec := ecKey(t)
+	card.SetCertificate(piv.SlotKeyManagement, issued(t, ec.Public(), nil, nil))
+	if _, err := execute(t, "keys", "encrypt", "-r", "Reader 0", "9d", plain); exitCode(err) != exitUsage || !strings.Contains(reason(err), "keys agree") {
+		t.Errorf("to an ECC key: %v", err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -100,6 +101,7 @@ func keyCommand() *cli.Command {
 				Action:        keySign,
 			},
 			keyVerifyCommand(),
+			keyEncryptCommand(),
 			{
 				Name:      "decrypt",
 				Usage:     "decrypt FILE, or standard input, with the RSA key in SLOT",
@@ -113,7 +115,7 @@ func keyCommand() *cli.Command {
 			},
 			{
 				Name:      "agree",
-				Usage:     "agree a shared secret with PEER's public key, using the ECC key in SLOT",
+				Usage:     "ECDH: the shared secret of the ECC key in SLOT and PEER's public key",
 				ArgsUsage: "SLOT PEER",
 				Description: "PEER is a PEM public key or certificate. The shared secret, " +
 					"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
@@ -338,6 +340,79 @@ func keyVerifyCommand() *cli.Command {
 	}
 }
 
+// slotPublicKey is the public key of the key in the command's slot: --public's,
+// where it is given, and else the slot's certificate's, read from the card.
+func slotPublicKey(ctx context.Context, cmd *cli.Command) (crypto.PublicKey, error) {
+	public, err := publicArg(cmd)
+	if err != nil || public != nil {
+		return public, err
+	}
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return nil, err
+	}
+	err = onCard(ctx, cmd, func(c *piv.Card) error {
+		key, err := keyOf(ctx, c, slot, nil)
+		if err == nil {
+			public = key.Public()
+		}
+		return err
+	})
+	return public, err
+}
+
+func keyEncryptCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "encrypt",
+		Usage:     "encrypt FILE, or standard input, to the RSA key in SLOT",
+		ArgsUsage: "SLOT [FILE]",
+		Description: "The public key is the slot's certificate's, or --public's; the card is not asked to do " +
+			"anything, as encrypting needs no private key. The plaintext is padded as PKCS #1 v1.5 or, with " +
+			"--oaep, OAEP with --hash for both the label and MGF1. SLOT is 9d, or 82 to 95.",
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
+		ShellComplete: completeArgs(establishingSlots, files),
+		Flags:         []cli.Flag{&cli.BoolFlag{Name: "oaep", Usage: "encrypt with RSA OAEP"}, hashFlag(), publicFlag(), outFlag()},
+		Action:        keyEncrypt,
+	}
+}
+
+func keyEncrypt(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return err
+	}
+	if !slot.KeyEstablishment() {
+		return usage("the card decrypts only with 9d, or 82 to 95, not %v", slot)
+	}
+	h, ok := hashes[cmd.String("hash")]
+	if !ok {
+		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
+	}
+	plaintext, err := input(cmd)
+	if err != nil {
+		return err
+	}
+	public, err := slotPublicKey(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	pub, ok := public.(*rsa.PublicKey)
+	if !ok {
+		return usage("the key in %v is %s, not RSA: an ECC key agrees a secret, with keys agree", slot, publicKeyName(public))
+	}
+	var ciphertext []byte
+	if cmd.Bool("oaep") {
+		ciphertext, err = rsa.EncryptOAEP(h.New(), rand.Reader, pub, plaintext, nil)
+	} else {
+		//nolint:staticcheck // SP 800-73-5 part 2 Appendix A.5.1: what the card decrypts, decrypt included
+		ciphertext, err = rsa.EncryptPKCS1v15(rand.Reader, pub, plaintext)
+	}
+	if err != nil {
+		return err
+	}
+	return outputBinary(cmd, ciphertext)
+}
+
 func keyVerify(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
@@ -351,24 +426,9 @@ func keyVerify(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	public, err := publicArg(cmd)
+	public, err := slotPublicKey(ctx, cmd)
 	if err != nil {
 		return err
-	}
-	if public == nil {
-		slot, err := slotArg(cmd)
-		if err != nil {
-			return err
-		}
-		if err := onCard(ctx, cmd, func(c *piv.Card) error {
-			key, err := keyOf(ctx, c, slot, nil)
-			if err == nil {
-				public = key.Public()
-			}
-			return err
-		}); err != nil {
-			return err
-		}
 	}
 	hh := h.New()
 	hh.Write(data)
