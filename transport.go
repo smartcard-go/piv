@@ -1,6 +1,9 @@
 package piv
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // How the package reaches a card. Not of SP 800-73, which speaks of the card
 // alone: a Transport is whatever holds the card for a transaction.
@@ -75,6 +78,7 @@ func transact[T Transmitter](t Transport[T], opts options) func(context.Context,
 			f, ok := any(tx).(freshTransmitter)
 			fresh := ok && f.Fresh()
 			card.pin = opts.pin
+			card.keyAlgs = slices.Clone(opts.keyAlgs)
 			if card, err = opts.secure(ctx, card); err != nil {
 				return err
 			}

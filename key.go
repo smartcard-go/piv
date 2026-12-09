@@ -58,7 +58,7 @@ func (c *Card) KeyFor(s Slot, public crypto.PublicKey) (*Key, error) {
 	if _, ok := s.CertificateObject(); !ok {
 		return nil, errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
-	alg, registered, err := algorithmOf(public)
+	alg, registered, err := algorithmOf(public, c.keyAlgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -66,10 +66,13 @@ func (c *Card) KeyFor(s Slot, public crypto.PublicKey) (*Key, error) {
 }
 
 // algorithmOf is the algorithm of SP 800-78-5 table 9 that public is a key
-// of, or else a registered one.
-func algorithmOf(public crypto.PublicKey) (Algorithm, *KeyAlgorithm, error) {
+// of, or else a scoped or globally registered one.
+func algorithmOf(public crypto.PublicKey, extra ...*KeyAlgorithm) (Algorithm, *KeyAlgorithm, error) {
 	switch pub := public.(type) {
 	case *rsa.PublicKey:
+		if pub == nil || pub.N == nil {
+			return 0, nil, errorf("%w: incomplete RSA key", ErrUnsupportedKey)
+		}
 		switch pub.N.BitLen() {
 		case 1024:
 			return RSA1024, nil, nil
@@ -80,6 +83,9 @@ func algorithmOf(public crypto.PublicKey) (Algorithm, *KeyAlgorithm, error) {
 		}
 		return 0, nil, errorf("%w: RSA of %d bits", ErrUnsupportedKey, pub.N.BitLen())
 	case *ecdsa.PublicKey:
+		if pub == nil || pub.Curve == nil {
+			return 0, nil, errorf("%w: incomplete ECC key", ErrUnsupportedKey)
+		}
 		switch pub.Curve {
 		case elliptic.P256():
 			return ECCP256, nil, nil
@@ -88,7 +94,7 @@ func algorithmOf(public crypto.PublicKey) (Algorithm, *KeyAlgorithm, error) {
 		}
 		return 0, nil, errorf("%w: ECC on %s", ErrUnsupportedKey, pub.Curve.Params().Name)
 	}
-	if a, ok := registeredOf(public); ok {
+	if a, ok := findAlgorithmByKey(public, extra); ok {
 		return a.ID, a, nil
 	}
 	return 0, nil, errorf("%w: %T", ErrUnsupportedKey, public)

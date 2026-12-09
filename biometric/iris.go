@@ -1,6 +1,7 @@
 package biometric
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"time"
@@ -119,17 +120,17 @@ func ParseIris(b []byte) (*Iris, error) {
 		return nil, fmt.Errorf("%w: an iris record of %d bytes", ErrMalformed, len(b))
 	case h.Format != formatIris || h.Version != versionIris:
 		return nil, fmt.Errorf("%w: a record of format %q, version %q, not ISO/IEC 19794-6:2011", ErrMalformed, h.Format[:], h.Version[:])
-	case int(h.Length) != len(b):
+	case uint64(h.Length) != uint64(len(b)):
 		return nil, fmt.Errorf("%w: a record of %d bytes that says %d", ErrMalformed, len(b), h.Length)
 	}
 	ir := &Iris{Certification: h.Certification, Eyes: h.Eyes}
 	b = b[n:]
 	for range h.Representations {
 		var rh representationHeader
-		if _, err := binary.Decode(b, binary.BigEndian, &rh); err != nil || int(rh.Length) > len(b) {
+		if _, err := binary.Decode(b, binary.BigEndian, &rh); err != nil || uint64(rh.Length) > uint64(len(b)) {
 			return nil, fmt.Errorf("%w: an iris representation is cut short", ErrMalformed)
 		}
-		if int(rh.Length) < binary.Size(rh) {
+		if uint64(rh.Length) < uint64(binary.Size(rh)) {
 			return nil, fmt.Errorf("%w: an iris representation of %d bytes, shorter than its own header", ErrMalformed, rh.Length)
 		}
 		img, err := parseIrisImage(b[:rh.Length], rh)
@@ -163,7 +164,7 @@ func parseIrisImage(rep []byte, rh representationHeader) (IrisImage, error) {
 	}
 	var ih imageHeader
 	n, err := binary.Decode(b, binary.BigEndian, &ih)
-	if err != nil || int(ih.ImageLength) != len(b)-n {
+	if err != nil || uint64(ih.ImageLength) != uint64(len(b)-n) {
 		return IrisImage{}, fmt.Errorf("%w: the iris image is cut short", ErrMalformed)
 	}
 	img.Number, img.EyeLabel, img.ImageType, img.ImageFormat, img.Properties = ih.Number, ih.EyeLabel, ih.ImageType, ih.ImageFormat, ih.Properties
@@ -171,14 +172,23 @@ func parseIrisImage(rep []byte, rh representationHeader) (IrisImage, error) {
 	img.Roll, img.RollUncertainty = ih.Roll, ih.RollUncertainty
 	img.CenterXLow, img.CenterXHigh, img.CenterYLow, img.CenterYHigh = ih.CenterXLow, ih.CenterXHigh, ih.CenterYLow, ih.CenterYHigh
 	img.DiameterLow, img.DiameterHigh = ih.DiameterLow, ih.DiameterHigh
-	img.Image = append([]byte(nil), b[n:]...)
+	img.Image = bytes.Clone(b[n:])
 	return img, nil
 }
 
 // MarshalBinary writes the record.
 func (ir *Iris) MarshalBinary() ([]byte, error) {
+	if len(ir.Images) > 0xFFFF {
+		return nil, fmt.Errorf("%w: %d iris representations, at most 65535", ErrMalformed, len(ir.Images))
+	}
 	var body []byte
 	for _, img := range ir.Images {
+		if len(img.Quality) > 0xFF {
+			return nil, fmt.Errorf("%w: %d quality blocks, at most 255", ErrMalformed, len(img.Quality))
+		}
+		if uint64(len(img.Image)) > 0xFFFFFFFF {
+			return nil, fmt.Errorf("%w: iris image of %d bytes", ErrMalformed, len(img.Image))
+		}
 		c := img.Captured.UTC()
 		rh := representationHeader{
 			Captured: captureTime{
@@ -187,7 +197,7 @@ func (ir *Iris) MarshalBinary() ([]byte, error) {
 				Millisecond: uint16(c.Nanosecond() / int(time.Millisecond)), //nolint:gosec // below 1000
 			},
 			Technology: img.Technology, Vendor: img.Vendor, DeviceType: img.DeviceType,
-			QualityBlocks: uint8(len(img.Quality)), //nolint:gosec // few
+			QualityBlocks: uint8(len(img.Quality)),
 		}
 		ih := imageHeader{
 			Number: img.Number, EyeLabel: img.EyeLabel, ImageType: img.ImageType, ImageFormat: img.ImageFormat,
@@ -195,9 +205,13 @@ func (ir *Iris) MarshalBinary() ([]byte, error) {
 			Roll: img.Roll, RollUncertainty: img.RollUncertainty,
 			CenterXLow: img.CenterXLow, CenterXHigh: img.CenterXHigh, CenterYLow: img.CenterYLow, CenterYHigh: img.CenterYHigh,
 			DiameterLow: img.DiameterLow, DiameterHigh: img.DiameterHigh,
-			ImageLength: uint32(len(img.Image)), //nolint:gosec // within a card's container
+			ImageLength: uint32(len(img.Image)),
 		}
-		rh.Length = uint32(binary.Size(rh) + len(img.Quality)*binary.Size(qualityBlock{}) + binary.Size(ih) + len(img.Image)) //nolint:gosec // likewise
+		repLen := uint64(binary.Size(rh)) + uint64(len(img.Quality))*uint64(binary.Size(qualityBlock{})) + uint64(binary.Size(ih)) + uint64(len(img.Image))
+		if repLen > 0xFFFFFFFF {
+			return nil, fmt.Errorf("%w: iris representation of %d bytes", ErrMalformed, repLen)
+		}
+		rh.Length = uint32(repLen)
 		var err error
 		if body, err = binary.Append(body, binary.BigEndian, rh); err != nil {
 			return nil, err
@@ -212,8 +226,12 @@ func (ir *Iris) MarshalBinary() ([]byte, error) {
 		}
 		body = append(body, img.Image...)
 	}
-	h := irisHeader{Format: formatIris, Version: versionIris, Representations: uint16(len(ir.Images)), Certification: ir.Certification, Eyes: ir.Eyes} //nolint:gosec // few
-	h.Length = uint32(binary.Size(h) + len(body))                                                                                                      //nolint:gosec // within a card's container
+	h := irisHeader{Format: formatIris, Version: versionIris, Representations: uint16(len(ir.Images)), Certification: ir.Certification, Eyes: ir.Eyes}
+	total := uint64(binary.Size(h)) + uint64(len(body))
+	if total > 0xFFFFFFFF {
+		return nil, fmt.Errorf("%w: iris record of %d bytes", ErrMalformed, total)
+	}
+	h.Length = uint32(total)
 	b, err := binary.Append(nil, binary.BigEndian, h)
 	return append(b, body...), err
 }

@@ -1,14 +1,18 @@
 package piv_test
 
 import (
+	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -309,5 +313,192 @@ func TestSlotText(t *testing.T) {
 	}
 	if b, _ := piv.SlotSignature.MarshalText(); string(b) != "9C" {
 		t.Errorf("MarshalText = %s", b)
+	}
+}
+
+func TestNamesAndAlgorithms(t *testing.T) {
+	retired, _ := piv.RetiredSlot(3)
+	for _, tc := range []struct {
+		got, want string
+	}{
+		{piv.SlotAuthentication.Name(), "PIV authentication"},
+		{retired.Name(), "retired key management 3"},
+		{piv.Slot(0x05).Name(), "05"},
+		{piv.SlotAuthentication.String(), "9A (PIV authentication)"},
+		{piv.Slot(0x05).String(), "05"},
+		{piv.ApplicationPIN.Name(), "application PIN"},
+		{piv.PrimaryFingerOCC.Name(), "primary finger OCC"},
+		{piv.Reference(0x42).Name(), "key reference 42"},
+		{piv.ApplicationPIN.String(), "application PIN (80)"},
+		{piv.Reference(0x42).String(), "key reference 42"},
+		{piv.ECCP256.String(), "ECC P-256"},
+		{piv.RSA2048.String(), "RSA 2048"},
+		{piv.Algorithm(0x99).String(), "99"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+func TestConformanceIsSafeAndDoesNotDuplicatePrefix(t *testing.T) {
+	var ch piv.CHUID
+	// Non-16-byte Cardholder UUID (tag 0x36) should be noted in Conformance.
+	raw := []byte{
+		0x30, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0x34, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+		0x35, 8, '2', '0', '3', '0', '0', '1', '0', '1',
+		0x36, 4, 1, 2, 3, 4,
+		0xFE, 0,
+	}
+	if err := ch.UnmarshalBinary(raw); err != nil {
+		t.Fatalf("UnmarshalBinary: %v", err)
+	}
+	err1 := piv.Conformance(&ch)
+	if err1 == nil {
+		t.Fatal("expected nonconformance for 4-byte cardholder UUID")
+	}
+	if !strings.HasPrefix(err1.Error(), "piv: ") || strings.Count(err1.Error(), "piv:") != 1 {
+		t.Errorf("Conformance error = %q, want single piv: prefix", err1)
+	}
+	nc1, ok := errors.AsType[*piv.NonconformantError](err1)
+	if !ok || len(nc1.Problems) == 0 {
+		t.Fatalf("Conformance = %v, want *NonconformantError", err1)
+	}
+	orig := nc1.Problems[0]
+	nc1.Problems[0] = "mutated"
+	err2 := piv.Conformance(&ch)
+	nc2, _ := errors.AsType[*piv.NonconformantError](err2)
+	if nc2.Problems[0] != orig {
+		t.Errorf("mutating returned Problems affected subsequent Conformance call: got %q, want %q", nc2.Problems[0], orig)
+	}
+}
+
+func TestNilAndInvalidInputGuards(t *testing.T) {
+	ctx := t.Context()
+	card := pivtest.NewCard()
+	c := selected(t, card)
+
+	// Nil / incomplete public keys in KeyFor.
+	for _, pub := range []crypto.PublicKey{
+		(*rsa.PublicKey)(nil),
+		&rsa.PublicKey{},
+		(*ecdsa.PublicKey)(nil),
+		&ecdsa.PublicKey{},
+	} {
+		if _, err := c.KeyFor(piv.SlotSignature, pub); err == nil {
+			t.Errorf("KeyFor(%#v) succeeded", pub)
+		}
+	}
+
+	// Zero-hash RSA PSSOptions in Key.Sign.
+	rsaKey, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.RSA2048)
+	key, err := c.KeyFor(piv.SlotCardAuthentication, rsaKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := make([]byte, 32)
+	if _, err := key.Sign(ctx, digest, &rsa.PSSOptions{}); err == nil {
+		t.Error("Key.Sign with zero-hash PSSOptions succeeded")
+	}
+
+	// Nil peer in Key.ECDH.
+	ecKey, _ := card.GenerateKey(piv.SlotKeyManagement, piv.ECCP256)
+	kmKey, err := c.KeyFor(piv.SlotKeyManagement, ecKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kmKey.ECDH(ctx, nil); err == nil {
+		t.Error("Key.ECDH(nil) succeeded")
+	}
+
+	// Nil certificate in PutCertificate / PutCompressedCertificate.
+	if err := c.PutCertificate(ctx, piv.SlotAuthentication, nil); err == nil {
+		t.Error("PutCertificate(nil) succeeded")
+	}
+	if err := c.PutCompressedCertificate(ctx, piv.SlotAuthentication, nil); err == nil {
+		t.Error("PutCompressedCertificate(nil) succeeded")
+	}
+
+	// Nil inputs to CVC helpers and SignBiometric.
+	if _, err := piv.NewCVC(nil, rsaKey); err == nil {
+		t.Error("NewCVC(nil, signer) succeeded")
+	}
+	if _, err := piv.NewCVC(&piv.CVC{}, nil); err == nil {
+		t.Error("NewCVC(tmpl, nil) succeeded")
+	}
+	if _, err := piv.NewCVC(&piv.CVC{}, rsaKey); err == nil {
+		t.Error("NewCVC with nil PublicKey succeeded")
+	}
+	if got := (&piv.CVC{}).Suite(); got != 0 {
+		t.Errorf("CVC.Suite() with nil PublicKey = %v, want 0", got)
+	}
+	if err := (&piv.CVC{}).CheckSignatureFrom(nil); err == nil {
+		t.Error("CVC.CheckSignatureFrom(nil) succeeded")
+	}
+	if got := piv.IntermediateSubjectID(nil); got != nil {
+		t.Errorf("IntermediateSubjectID(nil) = %x, want nil", got)
+	}
+	if err := piv.SignBiometric(nil, piv.CHUID{}, nil, rsaKey, crypto.SHA256); err == nil {
+		t.Error("SignBiometric(nil) succeeded")
+	}
+
+	// Nil option in piv.Do is ignored safely.
+	if _, err := piv.Do(ctx, card, func(*piv.Card) (struct{}, error) { return struct{}{}, nil }, nil); err != nil {
+		t.Errorf("Do with nil Option: %v", err)
+	}
+
+	// VerifyFinger with invalid length fails before sending any APDU.
+	sent := 0
+	spy := transmitFunc(func(ctx context.Context, cmd []byte) ([]byte, error) {
+		sent++
+		return card.Transmit(ctx, cmd)
+	})
+	sc, err := piv.Select(ctx, spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent = 0
+	if err := sc.VerifyFinger(ctx, piv.PrimaryFingerOCC, []byte{1, 2}); !errors.Is(err, piv.ErrReferenceData) || sent != 0 {
+		t.Errorf("VerifyFinger invalid length = %v (sent %d APDUs), want ErrReferenceData and 0 APDUs", err, sent)
+	}
+}
+
+func TestSlotOfObjectAndStoredCertAndObjectHashes(t *testing.T) {
+	for s := range piv.Slots() {
+		tag, ok := s.CertificateObject()
+		if !ok {
+			t.Fatalf("slot %v has no certificate object", s)
+		}
+		got, ok := piv.SlotOfObject(tag)
+		if !ok || got != s {
+			t.Errorf("SlotOfObject(%v) = (%v, %v), want (%v, true)", tag, got, ok, s)
+		}
+	}
+	if _, ok := piv.SlotOfObject(piv.ObjectCHUID); ok {
+		t.Error("SlotOfObject(ObjectCHUID) unexpectedly matched a slot")
+	}
+
+	ctx := t.Context()
+	card := pivtest.NewCard()
+	cert := certificate(t, "alice")
+	c := selected(t, card)
+	if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutCompressedCertificate(ctx, piv.SlotAuthentication, cert); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := c.StoredCertificate(ctx, piv.SlotAuthentication)
+	if err != nil || !stored.Compressed {
+		t.Fatalf("StoredCertificate = %+v, %v", stored, err)
+	}
+	gotCert, err := stored.Certificate()
+	if err != nil || !gotCert.Equal(cert) {
+		t.Fatalf("stored.Certificate() = %v, %v", gotCert, err)
+	}
+
+	if _, err := c.VerifyObjectHashes(ctx, 0, nil); !errors.Is(err, piv.ErrSignature) {
+		t.Errorf("VerifyObjectHashes(0) = %v, want ErrSignature", err)
 	}
 }

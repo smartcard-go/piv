@@ -126,6 +126,9 @@ func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, op
 // rsa.PSSSaltLengthAuto and rsa.PSSSaltLengthEqualsHash, and never more, as
 // FIPS 186-5 §5.4 has it.
 func saltLength(opts *rsa.PSSOptions) (int, error) {
+	if opts.Hash == 0 || !opts.Hash.Available() {
+		return 0, errorf("PSS with %v, which is not available", opts.Hash)
+	}
 	hLen := opts.Hash.Size()
 	switch n := opts.SaltLength; {
 	case n == rsa.PSSSaltLengthAuto, n == rsa.PSSSaltLengthEqualsHash:

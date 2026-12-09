@@ -34,22 +34,32 @@ const (
 	PairingCodeReference Reference = 0x98
 )
 
-func (r Reference) String() string {
+// Name returns the reference's human-readable name without its key reference
+// code in hex.
+func (r Reference) Name() string {
 	switch r {
 	case GlobalPIN:
-		return "global PIN (00)"
+		return "global PIN"
 	case ApplicationPIN:
-		return "application PIN (80)"
+		return "application PIN"
 	case PUK:
-		return "PUK (81)"
+		return "PUK"
 	case PrimaryFingerOCC:
-		return "primary finger OCC (96)"
+		return "primary finger OCC"
 	case SecondaryFingerOCC:
-		return "secondary finger OCC (97)"
+		return "secondary finger OCC"
 	case PairingCodeReference:
-		return "pairing code (98)"
+		return "pairing code"
 	}
 	return fmt.Sprintf("key reference %02X", byte(r))
+}
+
+func (r Reference) String() string {
+	switch r {
+	case GlobalPIN, ApplicationPIN, PUK, PrimaryFingerOCC, SecondaryFingerOCC, PairingCodeReference:
+		return fmt.Sprintf("%s (%02X)", r.Name(), byte(r))
+	}
+	return r.Name()
 }
 
 // ErrReferenceData is reference data that is not as SP 800-73-5 part 2

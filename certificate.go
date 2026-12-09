@@ -18,9 +18,10 @@ import (
 // a reader inflate one without end.
 const maxCertificate = 1 << 20
 
-// Certificate is the certificate in slot s. A slot without one fails with an
-// error matching [ErrNotFound].
-func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, error) {
+// StoredCertificate reads slot s's certificate object as stored on the card,
+// including whether it is gzip-compressed and any MSCUID. A slot without one
+// fails with an error matching [ErrNotFound].
+func (c *Card) StoredCertificate(ctx context.Context, s Slot) (*StoredCertificate, error) {
 	object, ok := s.CertificateObject()
 	if !ok {
 		return nil, errorf("%w: %v is not a key slot", ErrNotForSlot, s)
@@ -29,8 +30,23 @@ func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, erro
 	if err != nil {
 		return nil, err
 	}
-	cert, err := parseCertificate(value)
+	stored, err := ParseStoredCertificate(value)
 	if err != nil {
+		return nil, errorf("object %v: %w", object, err)
+	}
+	return stored, nil
+}
+
+// Certificate is the certificate in slot s. A slot without one fails with an
+// error matching [ErrNotFound].
+func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, error) {
+	stored, err := c.StoredCertificate(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := stored.Certificate()
+	if err != nil {
+		object, _ := s.CertificateObject()
 		return nil, errorf("object %v: %w", object, err)
 	}
 	return cert, nil

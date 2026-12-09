@@ -178,9 +178,9 @@ linters:
         - name: max-control-nesting
     thelper:
       test:
-        # The platform-generic bodies in internal/scard take a *testing.T but are
-        # test bodies, not helpers: Helper() would point their failures at the
-        # call and not at the line that failed.
+        # Shared test bodies that take *testing.T are test cases rather than
+        # helpers: calling t.Helper() would point failures at the caller instead
+        # of the line that failed.
         begin: false
     nolintlint:
       require-explanation: true

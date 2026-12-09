@@ -254,3 +254,102 @@ func TestParsePublicKey(t *testing.T) {
 		t.Errorf("an algorithm of no public key: %v, want ErrUnsupportedKey", err)
 	}
 }
+
+type scopedEd25519Key []byte
+
+func scopedEd25519Alg(id piv.Algorithm) piv.KeyAlgorithm {
+	return piv.KeyAlgorithm{
+		ID:   id,
+		Owns: func(public crypto.PublicKey) bool { _, ok := public.(scopedEd25519Key); return ok },
+		ParsePublicKey: func(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
+			if len(t.Point) != ed25519.PublicKeySize {
+				return nil, errors.New("wrong size")
+			}
+			return scopedEd25519Key(bytes.Clone(t.Point)), nil
+		},
+		Sign: func(ctx context.Context, k *piv.Key, msg []byte, _ crypto.SignerOpts) ([]byte, error) {
+			sig, err := k.Challenge(ctx, msg)
+			if err != nil {
+				return nil, err
+			}
+			if !ed25519.Verify(ed25519.PublicKey(k.Public().(scopedEd25519Key)), msg, sig) {
+				return nil, errors.New("signature does not verify")
+			}
+			return sig, nil
+		},
+	}
+}
+
+func TestWithKeyAlgorithm(t *testing.T) {
+	ctx := t.Context()
+	card := newMakerCard()
+	alg := scopedEd25519Alg(algEd25519)
+
+	pub, err := piv.Do(ctx, card, func(c *piv.Card) (crypto.PublicKey, error) {
+		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
+			return nil, err
+		}
+		k, err := c.GenerateKey(ctx, piv.SlotSignature, algEd25519)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := k.Public().(scopedEd25519Key); !ok {
+			return nil, errors.New("scoped algorithm did not take precedence")
+		}
+		return k.Public(), nil
+	}, piv.WithKeyAlgorithm(alg))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := piv.NewSigner(ctx, card, piv.SlotSignature, pub, piv.WithKeyAlgorithm(alg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	msg := []byte("signed with a scoped algorithm")
+	sig, err := s.SignMessageContext(ctx, msg, crypto.Hash(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pub.(scopedEd25519Key)), msg, sig) {
+		t.Error("scoped signature did not verify")
+	}
+
+	// Without WithKeyAlgorithm, the scoped key type is unknown.
+	if _, err := piv.NewSigner(ctx, card, piv.SlotSignature, pub); !errors.Is(err, piv.ErrUnsupportedKey) {
+		t.Errorf("NewSigner without scoped alg = %v, want ErrUnsupportedKey", err)
+	}
+}
+
+func TestScopedKeyAlgorithmValidation(t *testing.T) {
+	ctx := t.Context()
+	card := pivtest.NewCard()
+	alg := scopedEd25519Alg(0xF6)
+
+	if _, err := piv.Do(ctx, card, func(*piv.Card) (struct{}, error) { return struct{}{}, nil },
+		piv.WithKeyAlgorithm(piv.KeyAlgorithm{ID: piv.ECCP256, Owns: alg.Owns, ParsePublicKey: alg.ParsePublicKey}),
+	); err == nil {
+		t.Error("WithKeyAlgorithm accepted standard algorithm")
+	}
+	if _, err := piv.Do(ctx, card, func(*piv.Card) (struct{}, error) { return struct{}{}, nil },
+		piv.WithKeyAlgorithm(alg), piv.WithKeyAlgorithm(alg),
+	); err == nil {
+		t.Error("WithKeyAlgorithm accepted duplicate algorithm")
+	}
+
+	c := selected(t, card)
+	if err := c.AddKeyAlgorithm(piv.KeyAlgorithm{ID: 0xF6}); err == nil {
+		t.Error("AddKeyAlgorithm accepted nil callbacks")
+	}
+	if err := c.AddKeyAlgorithm(alg); err != nil {
+		t.Fatalf("AddKeyAlgorithm: %v", err)
+	}
+	if err := c.AddKeyAlgorithm(alg); err == nil {
+		t.Error("AddKeyAlgorithm accepted duplicate ID")
+	}
+	k, err := c.KeyFor(piv.SlotSignature, scopedEd25519Key(make([]byte, ed25519.PublicKeySize)))
+	if err != nil || k.Algorithm() != 0xF6 {
+		t.Errorf("KeyFor scoped = %v, %v", k, err)
+	}
+}

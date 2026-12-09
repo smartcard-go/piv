@@ -126,7 +126,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts *SecureMessagingOptions
 		opts = &SecureMessagingOptions{}
 	}
 	if c.session != nil { // keys are established in the clear, and replace the session's
-		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw, primary: c.primary, pin: c.pin}
+		c = &Card{ch: iso7816.NewChannel(c.raw, c.chOpts...), chOpts: c.chOpts, app: c.app, raw: c.raw, primary: c.primary, pin: c.pin}
 	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
@@ -142,7 +142,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts *SecureMessagingOptions
 	// H1 to H3: an ephemeral key, and the request.
 	eph, err := suite.Curve.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	q := eph.PublicKey().Bytes() // 04 || X || Y
 	x := &sm.Exchange{ClientID: opts.ClientID, Ephemeral: q[1:]}
@@ -176,16 +176,25 @@ func (c *Card) SecureMessaging(ctx context.Context, opts *SecureMessagingOptions
 	want, err := sm.Cryptogram(keys.Confirm, x)
 	clear(keys.Confirm)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	if subtle.ConstantTimeCompare(want, cryptogram) != 1 {
 		return nil, errorf("%w: the card's key confirmation cryptogram is wrong", ErrSecureMessaging)
 	}
 	session, err := sm.NewSession(c.raw, keys)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session, primary: c.primary, pin: c.pin}
+	s.Card = &Card{
+		ch:      iso7816.NewChannel(session, iso7816.WithExtendedLength()),
+		chOpts:  c.chOpts,
+		app:     c.app,
+		raw:     c.raw,
+		session: session,
+		primary: c.primary,
+		pin:     c.pin,
+		keyAlgs: c.keyAlgs,
+	}
 	return s, nil
 }
 

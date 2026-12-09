@@ -76,7 +76,7 @@ func (d Discovery) MarshalBinary() ([]byte, error) {
 			w.PINPolicy[1] = wire.PolicyGlobalPINFirst
 		}
 	}
-	return tlv.Marshal(w)
+	return marshalTLV(w)
 }
 
 // UnmarshalBinary reads the AID and the PIN usage policy of SP 800-73-5 part

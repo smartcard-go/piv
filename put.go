@@ -27,7 +27,7 @@ func (c *Card) PutObject(ctx context.Context, object Tag, value []byte) error {
 	} else {
 		var err error
 		if data, err = tlv.Marshal(wire.PutData{Tag: tagBytes(object), Data: value}); err != nil {
-			return err
+			return errorf("put object %v: %w", object, err)
 		}
 	}
 	cmd := iso7816.Command{INS: wire.INSPutData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data}
@@ -43,19 +43,25 @@ func (c *Card) PutObject(ctx context.Context, object Tag, value []byte) error {
 // PutCertificate puts cert in slot s, as a certificate object of SP 800-73-5
 // part 1 table 11 and the like.
 func (c *Card) PutCertificate(ctx context.Context, s Slot, cert *x509.Certificate) error {
+	if cert == nil {
+		return errorf("put certificate in %v: nil certificate", s)
+	}
 	return c.putCertificate(ctx, s, cert.Raw, 0)
 }
 
 // PutCompressedCertificate puts cert in slot s compressed with gzip, with the
 // CertInfo bit that says so set, for a certificate too large for the card.
 func (c *Card) PutCompressedCertificate(ctx context.Context, s Slot, cert *x509.Certificate) error {
+	if cert == nil {
+		return errorf("put certificate in %v: nil certificate", s)
+	}
 	var b bytes.Buffer
 	zw := gzip.NewWriter(&b)
 	if _, err := zw.Write(cert.Raw); err != nil {
-		return err
+		return errorf("put certificate in %v: %w", s, err)
 	}
 	if err := zw.Close(); err != nil {
-		return err
+		return errorf("put certificate in %v: %w", s, err)
 	}
 	return c.putCertificate(ctx, s, b.Bytes(), wire.CertInfoCompressed)
 }
@@ -67,7 +73,7 @@ func (c *Card) putCertificate(ctx context.Context, s Slot, der []byte, info byte
 	}
 	value, err := tlv.Marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request})
 	if err != nil {
-		return err
+		return errorf("put certificate in %v: %w", s, err)
 	}
 	return c.PutObject(ctx, object, value)
 }

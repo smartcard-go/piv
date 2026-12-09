@@ -34,6 +34,7 @@ type options struct {
 	channel         []ChannelOption
 	secureChannel   func(ctx context.Context, t Transmitter) (Transmitter, error)
 	secureMessaging *SecureMessagingOptions
+	keyAlgs         []*KeyAlgorithm
 }
 
 // errTwoSecureChannels is WithSecureChannel and WithSecureMessaging given
@@ -43,10 +44,22 @@ var errTwoSecureChannels = errors.New("WithSecureChannel and WithSecureMessaging
 func optionsOf(o []Option) (options, error) {
 	var opts options
 	for _, f := range o {
-		f(&opts)
+		if f != nil {
+			f(&opts)
+		}
 	}
 	if opts.secureChannel != nil && opts.secureMessaging != nil {
 		return options{}, errorf("%w", errTwoSecureChannels)
+	}
+	for i, a := range opts.keyAlgs {
+		if err := validateKeyAlgorithm(*a); err != nil {
+			return options{}, err
+		}
+		for _, prev := range opts.keyAlgs[:i] {
+			if prev.ID == a.ID {
+				return options{}, errorf("key algorithm %v given more than once", a.ID)
+			}
+		}
 	}
 	return opts, nil
 }
@@ -65,7 +78,15 @@ func (opts *options) secure(ctx context.Context, c *Card) (*Card, error) {
 		if err != nil {
 			return nil, errorf("open a secure channel: %w", err)
 		}
-		return &Card{ch: iso7816.NewChannel(t, opts.channel...), app: c.app, raw: c.raw, primary: c.primary, pin: c.pin}, nil
+		return &Card{
+			ch:      iso7816.NewChannel(t, opts.channel...),
+			chOpts:  c.chOpts,
+			app:     c.app,
+			raw:     c.raw,
+			primary: c.primary,
+			pin:     c.pin,
+			keyAlgs: c.keyAlgs,
+		}, nil
 	}
 	return c, nil
 }
@@ -80,6 +101,17 @@ func WithPIN(pin PINPrompt) Option {
 // [WithExtendedLength].
 func WithChannel(opts ...ChannelOption) Option {
 	return func(o *options) { o.channel = append(o.channel, opts...) }
+}
+
+// WithKeyAlgorithm registers a custom [KeyAlgorithm] for the Cards [Do],
+// [NewSigner] and [NewDecrypter] select, without modifying the global
+// registry. It takes precedence over [RegisterKeyAlgorithm] and allows
+// conflicting vendor algorithm identifiers to coexist safely in one process.
+func WithKeyAlgorithm(a KeyAlgorithm) Option {
+	return func(o *options) {
+		alg := a
+		o.keyAlgs = append(o.keyAlgs, &alg)
+	}
 }
 
 // WithSecureChannel has each transaction speak to the card through a secure

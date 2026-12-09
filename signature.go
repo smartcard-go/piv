@@ -237,7 +237,7 @@ func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) 
 func signProfile(content []byte, contentType asn1.ObjectIdentifier, cert *x509.Certificate, key crypto.Signer, h crypto.Hash, omit bool, attrs []cms.Attribute) ([]byte, error) {
 	dn, err := cms.NewAttribute(OIDSignerDN, asn1.RawValue{FullBytes: cert.RawSubject})
 	if err != nil {
-		return nil, err
+		return nil, errorf("sign: %w", err)
 	}
 	sig, err := cms.Sign(content, cert, key, cms.SignOptions{
 		ContentType:      contentType,

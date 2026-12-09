@@ -32,14 +32,22 @@ func symmetricCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 	default:
 		return nil, errorf("%w: %v is not a symmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
-	switch {
-	case len(key) != n:
+	if len(key) != n {
 		return nil, errorf("%w: an %v key of %d bytes, not %d", ErrUnsupportedKey, alg, len(key), n)
-	case alg == TripleDES:
-		return des.NewTripleDESCipher(key) //nolint:gosec // as SP 800-78-5 table 8 allows
-	default:
-		return aes.NewCipher(key)
 	}
+	var (
+		block cipher.Block
+		err   error
+	)
+	if alg == TripleDES {
+		block, err = des.NewTripleDESCipher(key) //nolint:gosec // as SP 800-78-5 table 8 allows
+	} else {
+		block, err = aes.NewCipher(key)
+	}
+	if err != nil {
+		return nil, errorf("%w", err)
+	}
+	return block, nil
 }
 
 // AuthenticateAdministrator authenticates the client to the card as the PIV

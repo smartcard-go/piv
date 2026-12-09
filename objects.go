@@ -22,6 +22,15 @@ func orEmpty(b []byte) []byte {
 	return b
 }
 
+// marshalTLV marshals v as BER-TLV, wrapping any error with errorf.
+func marshalTLV(v any) ([]byte, error) {
+	b, err := tlv.Marshal(v)
+	if err != nil {
+		return nil, errorf("%w", err)
+	}
+	return b, nil
+}
+
 // DataModelPIV is the Card Capability Container's registered data model
 // number for PIV, SP 800-73-5 part 1 §3.1.1.
 const DataModelPIV = 0x10
@@ -54,7 +63,7 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) {
 	if err := limit("the applications CardURL (F3)", c.ApplicationsCardURL, 128); err != nil {
 		return nil, err
 	}
-	return tlv.Marshal(wire.CapabilityContainer{
+	return marshalTLV(wire.CapabilityContainer{
 		CardIdentifier:         orEmpty(c.CardIdentifier),
 		ContainerVersion:       orEmpty(c.ContainerVersion),
 		GrammarVersion:         orEmpty(c.GrammarVersion),
@@ -159,7 +168,7 @@ func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 			return nil, err
 		}
 	}
-	return tlv.Marshal(wire.PrintedInformation{
+	return marshalTLV(wire.PrintedInformation{
 		Name:                     orEmpty([]byte(p.Name)),
 		EmployeeAffiliation:      orEmpty([]byte(p.EmployeeAffiliation)),
 		Expiry:                   []byte(strings.ToUpper(p.Expiry.Format(wire.PrintedExpiryLayout))),
@@ -274,7 +283,7 @@ func (k KeyHistory) MarshalBinary() ([]byte, error) {
 	if err := limit("the off-card certificate URL (F3)", []byte(k.OffCardCertURL), 118); err != nil {
 		return nil, err
 	}
-	return tlv.Marshal(wire.KeyHistory{
+	return marshalTLV(wire.KeyHistory{
 		OnCardCerts:    []byte{byte(k.OnCardCerts)},  //nolint:gosec // checked above
 		OffCardCerts:   []byte{byte(k.OffCardCerts)}, //nolint:gosec // checked above
 		OffCardCertURL: k.OffCardCertURL,
@@ -327,7 +336,7 @@ func (g BiometricGroup) MarshalBinary() ([]byte, error) {
 	if len(g.BITs) < 1 || len(g.BITs) > 2 {
 		return nil, errorf("a BIT group of %d BITs, not one or two", len(g.BITs))
 	}
-	return tlv.Marshal(wire.BiometricGroup{Fingers: g.Fingers, BITs: g.BITs})
+	return marshalTLV(wire.BiometricGroup{Fingers: g.Fingers, BITs: g.BITs})
 }
 
 // UnmarshalBinary reads the elements of table 42.
@@ -361,7 +370,7 @@ func (s SecureMessagingSigner) MarshalBinary() ([]byte, error) {
 	if s.Certificate == nil {
 		return nil, errorf("a secure messaging signer without its certificate")
 	}
-	return tlv.Marshal(wire.SecureMessagingSigner{Certificate: s.Certificate.Raw, IntermediateCVC: s.IntermediateCVC, ErrorDetection: empty})
+	return marshalTLV(wire.SecureMessagingSigner{Certificate: s.Certificate.Raw, IntermediateCVC: s.IntermediateCVC, ErrorDetection: empty})
 }
 
 // UnmarshalBinary reads the elements of table 43, inflating a compressed
@@ -394,7 +403,7 @@ func (p PairingCode) MarshalBinary() ([]byte, error) {
 	if !pairingCode(p.Code) {
 		return nil, errorf("%w: a pairing code is eight ASCII digits", ErrReferenceData)
 	}
-	return tlv.Marshal(wire.PairingCode{Code: p.Code, ErrorDetection: empty})
+	return marshalTLV(wire.PairingCode{Code: p.Code, ErrorDetection: empty})
 }
 
 // UnmarshalBinary reads the element of table 44.
@@ -470,7 +479,7 @@ func (i *IrisImages) UnmarshalBinary(value []byte) (err error) {
 }
 
 func marshalBiometric(record []byte) ([]byte, error) {
-	return tlv.Marshal(wire.Biometric{Record: orEmpty(record), ErrorDetection: empty})
+	return marshalTLV(wire.Biometric{Record: orEmpty(record), ErrorDetection: empty})
 }
 
 func unmarshalBiometric(value []byte) ([]byte, error) {

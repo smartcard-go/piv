@@ -17,12 +17,14 @@ import (
 // and a Card remembers what it has read, such as which PIN comes first.
 type Card struct {
 	ch      *iso7816.Channel
+	chOpts  []ChannelOption // options passed to Select, preserved when re-establishing secure messaging
 	app     Application
 	raw     iso7816.Transmitter // the card's own, beneath any secure messaging session
 	session *sm.Session         // the session ch speaks under, or nil
 
-	primary *primaryPIN // which PIN comes first, shared by the Cards that speak to one card
-	pin     PINPrompt   // asks for the PIN a key wants, or nil
+	primary *primaryPIN     // which PIN comes first, shared by the Cards that speak to one card
+	pin     PINPrompt       // asks for the PIN a key wants, or nil
+	keyAlgs []*KeyAlgorithm // custom key algorithms scoped to this card
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
@@ -39,7 +41,7 @@ func Select(ctx context.Context, t Transmitter, opts ...ChannelOption) (*Card, e
 	if err != nil {
 		return nil, err
 	}
-	return &Card{ch: ch, app: app, raw: t, primary: &primaryPIN{}}, nil
+	return &Card{ch: ch, chOpts: slices.Clone(opts), app: app, raw: t, primary: &primaryPIN{}}, nil
 }
 
 // Application is what the PIV application reported when it was selected.
@@ -53,6 +55,22 @@ func (c *Card) Application() Application {
 // wants one, rather than fail with [ErrSecurityNotSatisfied]: see
 // [PINPrompt]. Nil asks for none.
 func (c *Card) SetPINPrompt(pin PINPrompt) { c.pin = pin }
+
+// AddKeyAlgorithm registers a custom key algorithm for this Card alone,
+// without touching the global registry. It takes precedence over
+// [RegisterKeyAlgorithm] for this Card and any [SecureSession] opened from it.
+// It fails if a is one of SP 800-78-5's algorithms, lacks Owns or
+// ParsePublicKey, or duplicates an identifier already added to c.
+func (c *Card) AddKeyAlgorithm(a KeyAlgorithm) error {
+	if err := validateKeyAlgorithm(a); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(c.keyAlgs, func(r *KeyAlgorithm) bool { return r.ID == a.ID }) {
+		return errorf("key algorithm %v already added to card", a.ID)
+	}
+	c.keyAlgs = append(c.keyAlgs, &a)
+	return nil
+}
 
 // Channel is the channel the card is spoken to over, for commands this package
 // does not send itself, such as a vendor's.
@@ -99,18 +117,19 @@ var ErrEmpty error = emptyError{}
 func (c *Card) Object(ctx context.Context, object Tag) ([]byte, error) {
 	data, err := tlv.Marshal(wire.GetData{Tag: tagBytes(object)})
 	if err != nil {
-		return nil, err
+		return nil, errorf("object %v: %w", object, err)
 	}
 	cmd := iso7816.Command{INS: wire.INSGetData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data, Ne: iso7816.MaxNe}
 	resp, err := c.ch.Send(ctx, cmd)
 	if err != nil {
 		return nil, errorf("object %v: %w", object, err)
 	}
+	if len(resp.Data) == 0 {
+		return nil, errorf("object %v: %w", object, ErrEmpty)
+	}
 	want := wrapper(object)
 	obj, _, err := tlv.Decode(resp.Data)
 	switch {
-	case err != nil && len(resp.Data) == 0:
-		return nil, errorf("object %v: %w", object, ErrEmpty)
 	case err != nil:
 		return nil, errorf("object %v: %w", object, err)
 	case obj.Tag != want:

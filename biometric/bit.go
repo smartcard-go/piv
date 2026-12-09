@@ -1,6 +1,8 @@
 package biometric
 
 import (
+	"fmt"
+
 	"github.com/smartcard-go/iso7816/tlv"
 )
 
@@ -31,7 +33,7 @@ type MatchingParameters struct {
 func ParseBIT(value []byte) (*BIT, error) {
 	var b BIT
 	if err := tlv.Unmarshal(value, &b); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	return &b, nil
 }

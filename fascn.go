@@ -185,18 +185,40 @@ func (f FASCN) String() string {
 
 // OrganizationalCategory is the OC field in words, TIG SCEPACS §6.
 func (f FASCN) OrganizationalCategory() string {
-	return map[string]string{
-		"1": "federal government agency", "2": "state government agency",
-		"3": "commercial enterprise", "4": "foreign government",
-	}[f.OrgCategory]
+	switch f.OrgCategory {
+	case "1":
+		return "federal government agency"
+	case "2":
+		return "state government agency"
+	case "3":
+		return "commercial enterprise"
+	case "4":
+		return "foreign government"
+	default:
+		return ""
+	}
 }
 
 // PersonAssociation is the POA field in words, TIG SCEPACS §6.
 func (f FASCN) PersonAssociation() string {
-	return map[string]string{
-		"1": "employee", "2": "civil", "3": "executive staff", "4": "uniformed service",
-		"5": "contractor", "6": "organizational affiliate", "7": "organizational beneficiary",
-	}[f.Association]
+	switch f.Association {
+	case "1":
+		return "employee"
+	case "2":
+		return "civil"
+	case "3":
+		return "executive staff"
+	case "4":
+		return "uniformed service"
+	case "5":
+		return "contractor"
+	case "6":
+		return "organizational affiliate"
+	case "7":
+		return "organizational beneficiary"
+	default:
+		return ""
+	}
 }
 
 // The FASC-N Identifier of a card that a federal agency did not issue: a

@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"reflect"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/smartcard-go/piv/biometric"
 )
@@ -44,8 +45,8 @@ func TestMinutiae(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Views[1].Extended = nil // no extended data reads as none
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -68,8 +69,8 @@ func TestFacial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -92,8 +93,8 @@ func TestIris(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -189,8 +190,11 @@ func TestBIT(t *testing.T) {
 		t.Errorf("% X", b)
 	}
 	out, err := biometric.ParseBIT(b)
-	if err != nil || !reflect.DeepEqual(in, out) {
-		t.Errorf("ParseBIT = %+v, %v", out, err)
+	if err != nil {
+		t.Fatalf("ParseBIT: %v", err)
+	}
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("ParseBIT mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -211,6 +215,44 @@ func TestMalformedRecords(t *testing.T) {
 	}
 	if _, err := biometric.ParseMinutiae([]byte("FMR\x00 21\x00")); !errors.Is(err, biometric.ErrMalformed) {
 		t.Errorf("another version: %v", err)
+	}
+}
+
+func TestDateAndBoundsValidation(t *testing.T) {
+	r := record(t)
+	b, err := r.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// CreationDate sits at offset 18..25 in the 88-byte CBEFF header:
+	// [0]=century, [1]=year(0..99), [2]=month, [3]=day, [4]=hour, [5]=min, [6]=sec, [7]=0x5A.
+	for name, patch := range map[string]func([]byte){
+		"year offset 100": func(d []byte) { d[18+1] = 100 },
+		"minute 60":       func(d []byte) { d[18+5] = 60 },
+		"second 60":       func(d []byte) { d[18+6] = 60 },
+	} {
+		bad := bytes.Clone(b)
+		patch(bad)
+		if _, err := biometric.Parse(bad); !errors.Is(err, biometric.ErrMalformed) {
+			t.Errorf("%s: Parse = %v, want ErrMalformed", name, err)
+		}
+	}
+
+	if _, err := biometric.ParseBIT([]byte{0xFF, 0xFF}); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("ParseBIT garbage = %v, want ErrMalformed", err)
+	}
+
+	tooManyMinutiae := &biometric.Minutiae{
+		Views: []biometric.FingerView{{Minutiae: make([]biometric.Minutia, 256)}},
+	}
+	if _, err := tooManyMinutiae.MarshalBinary(); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("256 minutiae: %v, want ErrMalformed", err)
+	}
+	tooManyViews := &biometric.Minutiae{
+		Views: make([]biometric.FingerView, 256),
+	}
+	if _, err := tooManyViews.MarshalBinary(); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("256 views: %v, want ErrMalformed", err)
 	}
 }
 

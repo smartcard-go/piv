@@ -14,12 +14,13 @@ import (
 // package is the standard.
 
 // KeyAlgorithm is an asymmetric algorithm SP 800-78-5 does not list, a card
-// maker's, registered with [RegisterKeyAlgorithm]. For SP 800-78-5's own algorithms
-// the package does what the standard says; for a key of a registered one, it
-// hands each operation to a function here, which uses the card through
-// [Key.Challenge] or [Key.Exponentiate] and checks the card's answer before
-// returning it, as the package does its own. A nil function is an operation
-// the algorithm does not do.
+// maker's, registered globally with [RegisterKeyAlgorithm] or scoped to a
+// transaction or card with [WithKeyAlgorithm] and [Card.AddKeyAlgorithm]. For
+// SP 800-78-5's own algorithms the package does what the standard says; for a
+// key of a registered one, it hands each operation to a function here, which
+// uses the card through [Key.Challenge] or [Key.Exponentiate] and checks the
+// card's answer before returning it, as the package does its own. A nil
+// function is an operation the algorithm does not do.
 type KeyAlgorithm struct {
 	// ID is the algorithm's identifier, as GENERAL AUTHENTICATE's P1 and
 	// GENERATE ASYMMETRIC KEY PAIR's mechanism (80) name it.
@@ -50,12 +51,6 @@ type PublicKeyTemplate struct {
 	Raw      []byte // every element, as ParsePublicKey was given them
 }
 
-// standardAlgorithms are the identifiers of SP 800-78-5 tables 8 and 9, and
-// of part 2's cipher suites, which no registered algorithm may take.
-var standardAlgorithms = []Algorithm{
-	TripleDES, RSA1024, RSA2048, RSA3072, AES128, AES192, AES256, ECCP256, ECCP384, CipherSuite2, CipherSuite7,
-}
-
 // registered are the algorithms RegisterKeyAlgorithm registered.
 var registered struct {
 	sync.RWMutex
@@ -63,20 +58,31 @@ var registered struct {
 	algorithms []*KeyAlgorithm
 }
 
+// validateKeyAlgorithm checks that a is a non-standard KeyAlgorithm with the
+// required callbacks populated.
+func validateKeyAlgorithm(a KeyAlgorithm) error {
+	if a.Owns == nil || a.ParsePublicKey == nil {
+		return errorf("key algorithm %v without Owns or ParsePublicKey", a.ID)
+	}
+	if isStandardAlgorithm(a.ID) {
+		return errorf("key algorithm %v is one of SP 800-78-5's", a.ID)
+	}
+	return nil
+}
+
 // RegisterKeyAlgorithm registers a, for every card the program speaks to, as
 // database/sql registers a driver: a card maker's package does it when the
 // program starts, in a function its users call or in its init function.
+// Where two card makers give one identifier different meanings in the same
+// program, use [WithKeyAlgorithm] or [Card.AddKeyAlgorithm] instead.
 //
 // It panics where a's identifier is one of SP 800-78-5's, or registered
 // already: two makers may give one identifier different meanings, and a
 // program that uses both must find that out at once. It panics, too, where
 // Owns or ParsePublicKey is nil.
 func RegisterKeyAlgorithm(a KeyAlgorithm) {
-	if a.Owns == nil || a.ParsePublicKey == nil {
-		panic(fmt.Sprintf("piv: RegisterKeyAlgorithm of %v without Owns or ParsePublicKey", a.ID))
-	}
-	if slices.Contains(standardAlgorithms, a.ID) {
-		panic(fmt.Sprintf("piv: RegisterKeyAlgorithm of %v, one of SP 800-78-5's", a.ID))
+	if err := validateKeyAlgorithm(a); err != nil {
+		panic("piv: RegisterKeyAlgorithm: " + err.Error())
 	}
 	registered.Lock()
 	defer registered.Unlock()
@@ -84,6 +90,25 @@ func RegisterKeyAlgorithm(a KeyAlgorithm) {
 		panic(fmt.Sprintf("piv: RegisterKeyAlgorithm of %v, registered already", a.ID))
 	}
 	registered.algorithms = append(registered.algorithms, &a)
+}
+
+// findAlgorithmByID returns the scoped or globally registered algorithm id
+// names. Scoped algorithms in extra take precedence over global registrations.
+func findAlgorithmByID(id Algorithm, extra []*KeyAlgorithm) (*KeyAlgorithm, bool) {
+	if i := slices.IndexFunc(extra, func(a *KeyAlgorithm) bool { return a.ID == id }); i >= 0 {
+		return extra[i], true
+	}
+	return registeredFor(id)
+}
+
+// findAlgorithmByKey returns the scoped or globally registered algorithm that
+// owns public. Scoped algorithms in extra take precedence over global
+// registrations.
+func findAlgorithmByKey(public crypto.PublicKey, extra []*KeyAlgorithm) (*KeyAlgorithm, bool) {
+	if i := slices.IndexFunc(extra, func(a *KeyAlgorithm) bool { return a.Owns(public) }); i >= 0 {
+		return extra[i], true
+	}
+	return registeredOf(public)
 }
 
 // registeredFor is the registered algorithm id names.

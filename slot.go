@@ -112,30 +112,59 @@ func (s Slot) CertificateObject() (Tag, bool) {
 	return 0, false
 }
 
-func (s Slot) String() string {
+// SlotOfObject is the key slot whose certificate object is tag.
+func SlotOfObject(tag Tag) (Slot, bool) {
+	switch tag {
+	case 0x5FC105:
+		return SlotAuthentication, true
+	case 0x5FC10A:
+		return SlotSignature, true
+	case 0x5FC10B:
+		return SlotKeyManagement, true
+	case 0x5FC101:
+		return SlotCardAuthentication, true
+	}
+	if tag >= 0x5FC10D && tag <= 0x5FC10D+Tag(lastRetired-firstRetired) {
+		return firstRetired + Slot(tag-0x5FC10D), true
+	}
+	return 0, false
+}
+
+// Name returns the slot's purpose without its key reference in hex, or its
+// key reference in hex where the slot is not one SP 800-73-5 defines.
+func (s Slot) Name() string {
 	switch s {
 	case SlotAuthentication:
-		return "9A (PIV authentication)"
+		return "PIV authentication"
 	case SlotSignature:
-		return "9C (digital signature)"
+		return "digital signature"
 	case SlotKeyManagement:
-		return "9D (key management)"
+		return "key management"
 	case SlotCardAuthentication:
-		return "9E (card authentication)"
+		return "card authentication"
 	case SlotAdministration:
-		return "9B (card application administration)"
+		return "card application administration"
 	case SlotSecureMessaging:
-		return "04 (secure messaging)"
+		return "secure messaging"
 	}
 	if s >= firstRetired && s <= lastRetired {
-		return fmt.Sprintf("%02X (retired key management %d)", byte(s), s-firstRetired+1)
+		return fmt.Sprintf("retired key management %d", s-firstRetired+1)
 	}
 	return fmt.Sprintf("%02X", byte(s))
 }
 
-// UnmarshalText reads a slot as its key reference in hex, such as 9a, or by
-// name: authentication, signature, key-management, card-authentication, or
-// retired-1 to retired-20.
+func (s Slot) String() string {
+	hexRef := fmt.Sprintf("%02X", byte(s))
+	if name := s.Name(); name != hexRef {
+		return fmt.Sprintf("%s (%s)", hexRef, name)
+	}
+	return hexRef
+}
+
+// UnmarshalText reads a certificate-holding key slot as its key reference in
+// hex, such as 9a, or by name: authentication, signature, key-management,
+// card-authentication, or retired-1 to retired-20. Non-certificate slots such
+// as [SlotAdministration] and [SlotSecureMessaging] are rejected.
 func (s *Slot) UnmarshalText(text []byte) error {
 	name := strings.ToLower(string(text))
 	switch name {

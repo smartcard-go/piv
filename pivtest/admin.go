@@ -167,8 +167,6 @@ func random(n int) []byte {
 	return b
 }
 
-// writable reports whether PUT DATA may write object: one of SP 800-73-5
-// part 1 table 3's.
 // objectTag is the data object GET DATA's and PUT DATA's tag list (5C)
 // names: a tag of 1 to 3 bytes.
 func objectTag(b []byte) (tlv.Tag, bool) {
@@ -182,6 +180,8 @@ func objectTag(b []byte) (tlv.Tag, bool) {
 	return object, true
 }
 
+// writable reports whether PUT DATA may write object: one of SP 800-73-5
+// part 1 table 3's.
 func writable(object tlv.Tag) bool {
 	switch object {
 	case piv.ObjectCapability, piv.ObjectCHUID, piv.ObjectFingerprints, piv.ObjectSecurityObject,

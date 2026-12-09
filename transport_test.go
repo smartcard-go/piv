@@ -205,19 +205,36 @@ func TestSignContextGivesUpWithItsContext(t *testing.T) {
 	}
 }
 
-// The context a Signer is made with bounds its life: cancelled, it stops an
-// operation under way, and fails every later one.
-func TestASignersContextEndsIt(t *testing.T) {
+// The context NewSigner takes bounds only its setup; Close stops an operation
+// under way and fails every later one with ErrClosed.
+func TestSignerCloseEndsIt(t *testing.T) {
 	card := pivtest.NewCard()
 	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
-	life, stop := context.WithCancel(t.Context())
-	s, err := piv.NewSigner(life, card, piv.SlotCardAuthentication, priv.Public())
+	setup, cancelSetup := context.WithCancel(t.Context())
+	s, err := piv.NewSigner(setup, card, piv.SlotCardAuthentication, priv.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
+	cancelSetup() // setup context ending does not end the Signer
+
 	digest := sha256.Sum256([]byte("message"))
 	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); err != nil {
+		t.Fatalf("Sign after setup context canceled: %v", err)
+	}
+
+	// An already-canceled operation context fails before touching the transport.
+	tr := &counting{card: card}
+	sCount, err := piv.NewSigner(t.Context(), tr, piv.SlotCardAuthentication, priv.Public())
+	if err != nil {
 		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := sCount.SignContext(canceled, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
+		t.Errorf("SignContext with canceled ctx = %v, want Canceled", err)
+	}
+	if n := tr.transactions.Load(); n != 0 {
+		t.Errorf("SignContext with canceled ctx ran %d transactions, want 0", n)
 	}
 
 	holdCard(t, card)
@@ -227,12 +244,17 @@ func TestASignersContextEndsIt(t *testing.T) {
 		done <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
-	stop()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Errorf("Sign under way when the Signer's context ended = %v, want Canceled", err)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
-		t.Errorf("Sign after the Signer's context ended = %v, want Canceled", err)
+	if err := <-done; !errors.Is(err, piv.ErrClosed) {
+		t.Errorf("Sign under way when Close was called = %v, want ErrClosed", err)
+	}
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, piv.ErrClosed) {
+		t.Errorf("Sign after Close = %v, want ErrClosed", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("second Close = %v, want nil", err)
 	}
 }
 
@@ -241,19 +263,19 @@ func TestThePINPromptHasTheOperationsContext(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetPIN("123456", 3)
 	card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
-	life, stop := context.WithCancel(t.Context())
+	opCtx, stop := context.WithCancel(t.Context())
 	prompt := piv.WithPIN(func(ctx context.Context, _ piv.Reference) ([]byte, error) {
-		stop() // the program shuts down while the cardholder is asked
+		stop() // the operation is canceled while the cardholder is asked
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	s, err := piv.NewSigner(life, card, piv.SlotAuthentication, nil, prompt)
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, nil, prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte("message"))
-	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
-		t.Errorf("Sign whose prompt was cancelled = %v, want Canceled", err)
+	if _, err := s.SignContext(opCtx, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
+		t.Errorf("SignContext whose prompt was canceled = %v, want Canceled", err)
 	}
 }
 

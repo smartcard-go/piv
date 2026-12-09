@@ -191,10 +191,10 @@ func (c ciphers) iv(n counter, response bool) []byte {
 // encrypt is data padded and encrypted, as the value of 87 holds it:
 // the padding content indicator, then the ciphertext.
 func (c ciphers) encrypt(data []byte, n counter, response bool) []byte {
-	padded := append(append([]byte(nil), data...), paddingStart)
-	for len(padded)%blockSize != 0 {
-		padded = append(padded, 0)
-	}
+	padLen := blockSize - (len(data) % blockSize)
+	padded := make([]byte, len(data)+padLen)
+	copy(padded, data)
+	padded[len(data)] = paddingStart
 	out := make([]byte, 1+len(padded))
 	out[0] = paddingIndicator
 	cipher.NewCBCEncrypter(c.enc, c.iv(n, response)).CryptBlocks(out[1:], padded)
@@ -231,15 +231,13 @@ func commandHeader(ins, p1, p2 byte) []byte {
 // commandMAC is TC-MAC, §4.2.3: the CMAC under SKMAC of the MAC chaining
 // value, the encoded header and the data objects, 87 and 97, of body.
 func (c ciphers) commandMAC(mcv [blockSize]byte, ins, p1, p2 byte, body []byte) [blockSize]byte {
-	msg := append(mcv[:], commandHeader(ins, p1, p2)...)
-	return [blockSize]byte(cmac.Sum(c.mac, append(msg, body...)))
+	return [blockSize]byte(cmac.Sum(c.mac, slices.Concat(mcv[:], commandHeader(ins, p1, p2), body)))
 }
 
 // responseMAC is TR-MAC, §4.2.5: the CMAC under SKRMAC of the MAC chaining
 // value, the encoded data, 87, if any, and the encoded status word, 99.
 func (c ciphers) responseMAC(mcv [blockSize]byte, enc, sw []byte) [blockSize]byte {
-	msg := append(mcv[:], enc...)
-	return [blockSize]byte(cmac.Sum(c.rmac, append(msg, sw...)))
+	return [blockSize]byte(cmac.Sum(c.rmac, slices.Concat(mcv[:], enc, sw)))
 }
 
 // object is a secure messaging data object as it came, tag and length

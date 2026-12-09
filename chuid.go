@@ -75,7 +75,7 @@ func (c CHUID) MarshalBinary() ([]byte, error) {
 	if c.CardholderUUID != (uuid.UUID{}) {
 		w.CardholderUUID = c.CardholderUUID[:]
 	}
-	return tlv.Marshal(w)
+	return marshalTLV(w)
 }
 
 // UnmarshalBinary reads the CHUID's data elements, passing over any it does
@@ -91,6 +91,8 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 	*c = CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature), Raw: bytes.Clone(value)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
+	} else if len(w.CardholderUUID) > 0 {
+		c.notef("the cardholder UUID (36) is %d bytes, not %d", len(w.CardholderUUID), len(c.CardholderUUID))
 	}
 	c.require("the FASC-N (30)", w.FASCN)
 	if w.FASCN != nil && len(w.FASCN) != fascnLength {

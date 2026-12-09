@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -71,7 +72,7 @@ type NonconformantError struct {
 }
 
 func (e *NonconformantError) Error() string {
-	return fmt.Sprintf("piv: object %v is not as SP 800-73-5 part 1 has it: %s", e.Object, strings.Join(e.Problems, "; "))
+	return fmt.Sprintf("object %v is not as SP 800-73-5 part 1 has it: %s", e.Object, strings.Join(e.Problems, "; "))
 }
 
 // Is reports that e is an ErrNonconformant.
@@ -83,12 +84,17 @@ func (*NonconformantError) Is(target error) bool { return target == ErrNonconfor
 // v's fields have become since it was read does not change it.
 func Conformance(v DataObject) error {
 	c, ok := v.(conformer)
-	if !ok || c.nonconformance() == nil {
+	if !ok {
 		return nil
 	}
 	err := c.nonconformance()
-	err.Object = v.Tag()
-	return err
+	if err == nil {
+		return nil
+	}
+	return pivError{&NonconformantError{
+		Object:   v.Tag(),
+		Problems: slices.Clone(err.Problems),
+	}}
 }
 
 // conformer is an object that says how it departs from part 1, as it was

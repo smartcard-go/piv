@@ -136,20 +136,23 @@ free for other programs between them, and goroutines may share one.
 
 ```go
 s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, nil, piv.WithPIN(ask)) // nil: read the certificate once
+defer s.Close()
 tlsCert := tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: s}
 
 d, err := piv.NewDecrypter(ctx, t, piv.SlotKeyManagement, pub, piv.WithPIN(ask)) // no card needed until it is used
+defer d.Close()
 opCtx, cancel := context.WithTimeout(ctx, 30*time.Second) // this decryption alone
 defer cancel()
 pt, err := d.DecryptContext(opCtx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
 ```
 
-Contexts bound everything. The one a key is made with bounds its life: cancel
-it, at shutdown say, and an operation under way gives up, whether waiting for
-the card, for the PIN or for the card's work, and later ones fail. `Sign` and
-`Decrypt`, which take no context, are bounded by it alone; `SignContext` and
-`DecryptContext` by their own as well. The PIN prompt is handed the
-operation's context, to give up with it.
+The context passed to `NewSigner` or `NewDecrypter` bounds only setup (reading
+the slot's certificate when `public` is nil). Call `Close`, at shutdown say, to
+end a key's life: any operation under way gives up, whether waiting for the
+card, for the PIN or for the card's work, and later ones fail with
+`piv.ErrClosed`. `SignContext`, `DecryptContext`, and `ECDH` are bounded by
+their own context as well, and the PIN prompt is handed the operation's context
+so it can give up with it.
 
 The PIN is asked for only when the card refuses without it, so once for a key
 whose PIN stays verified, and again only where another program reset the
@@ -503,7 +506,7 @@ internal/wire  the card command interface: instructions, and each data object as
 internal/pkcs1 RSA's padding, RFC 8017, which crypto/rsa does not export
 pivtest        a PIV card in memory
 cmd/piv        the command
-tools          the code-generation, license and release tools, with a go.mod of their own
+tools          the license and release tools, with a go.mod of their own
 ```
 
 This repository follows SP 800-73 and nothing else. What a card's maker adds
@@ -512,7 +515,6 @@ to the standard belongs in a repository of its own, built on this one.
 ## Development
 
 ```
-make generate   # the Algorithm names, with enumer
 make vet        # go vet, for each platform
 make test       # go test -race
 make fuzz       # fuzz each parser of what a card sends back; FUZZTIME=10m for longer

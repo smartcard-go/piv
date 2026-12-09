@@ -133,6 +133,9 @@ func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey) ([]byte, error) {
 }
 
 func (k *Key) agreeECDH(ctx context.Context, pub *ecdsa.PublicKey, peer *ecdh.PublicKey) ([]byte, error) {
+	if peer == nil {
+		return nil, errors.New("nil peer public key")
+	}
 	own, err := pub.ECDH()
 	if err != nil {
 		return nil, err

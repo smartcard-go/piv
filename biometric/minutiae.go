@@ -1,6 +1,7 @@
 package biometric
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 )
@@ -103,7 +104,7 @@ func ParseMinutiae(b []byte) (*Minutiae, error) {
 		return nil, fmt.Errorf("%w: a minutiae record of %d bytes", ErrMalformed, len(b))
 	case h.Format != formatMinutiae || h.Version != versionMinutiae:
 		return nil, fmt.Errorf("%w: a record of format %q, version %q, not INCITS 378-2004", ErrMalformed, h.Format[:], h.Version[:])
-	case int(h.Length) != len(b):
+	case uint64(h.Length) != uint64(len(b)):
 		return nil, fmt.Errorf("%w: a record of %d bytes that says %d", ErrMalformed, len(b), h.Length)
 	}
 	m := &Minutiae{
@@ -134,7 +135,9 @@ func ParseMinutiae(b []byte) (*Minutiae, error) {
 		if n, err = binary.Decode(b, binary.BigEndian, &extended); err != nil || int(extended) > len(b)-n {
 			return nil, fmt.Errorf("%w: the extended data is cut short", ErrMalformed)
 		}
-		v.Extended = append([]byte(nil), b[n:n+int(extended)]...)
+		if extended > 0 {
+			v.Extended = bytes.Clone(b[n : n+int(extended)])
+		}
 		b = b[n+int(extended):]
 		m.Views = append(m.Views, v)
 	}
@@ -146,38 +149,50 @@ func ParseMinutiae(b []byte) (*Minutiae, error) {
 
 // MarshalBinary writes the record.
 func (m *Minutiae) MarshalBinary() ([]byte, error) {
+	if len(m.Views) > 0xFF {
+		return nil, fmt.Errorf("%w: %d finger views, at most 255", ErrMalformed, len(m.Views))
+	}
 	h := minutiaeHeader{
 		Format: formatMinutiae, Version: versionMinutiae,
 		ProductOwner: m.ProductOwner, ProductType: m.ProductType,
 		Equipment: uint16(m.EquipmentCompliance&low4)<<12 | m.EquipmentID&low12,
 		Width:     m.Width, Height: m.Height, ResolutionX: m.ResolutionX, ResolutionY: m.ResolutionY,
-		Views: uint8(len(m.Views)), //nolint:gosec // a record holds few views; checked by the length below
+		Views: uint8(len(m.Views)),
 	}
 	var body []byte
 	for _, v := range m.Views {
+		if len(v.Minutiae) > 0xFF {
+			return nil, fmt.Errorf("%w: %d minutiae in a view, at most 255", ErrMalformed, len(v.Minutiae))
+		}
+		if len(v.Extended) > 0xFFFF {
+			return nil, fmt.Errorf("%w: %d bytes of extended data, at most 65535", ErrMalformed, len(v.Extended))
+		}
 		var err error
 		if body, err = binary.Append(body, binary.BigEndian, viewHeader{
 			Position: v.Position, ViewImpression: v.View<<4 | v.Impression&low4, Quality: v.Quality,
-			Minutiae: uint8(len(v.Minutiae)), //nolint:gosec // at most 128, SP 800-76-2 table 6
+			Minutiae: uint8(len(v.Minutiae)),
 		}); err != nil {
 			return nil, err
 		}
 		for _, mn := range v.Minutiae {
+			if mn.Angle/angleUnit > 0xFF {
+				return nil, fmt.Errorf("%w: minutia angle %d out of range", ErrMalformed, mn.Angle)
+			}
 			if body, err = binary.Append(body, binary.BigEndian, minutia{
 				TypeX: uint16(mn.Type)<<14 | mn.X&low14, Y: mn.Y & low14,
-				Angle: uint8(mn.Angle / angleUnit), Quality: mn.Quality, //nolint:gosec // below 360
+				Angle: uint8(mn.Angle / angleUnit), Quality: mn.Quality,
 			}); err != nil {
 				return nil, err
 			}
 		}
-		body = binary.BigEndian.AppendUint16(body, uint16(len(v.Extended))) //nolint:gosec // checked by the length below
+		body = binary.BigEndian.AppendUint16(body, uint16(len(v.Extended)))
 		body = append(body, v.Extended...)
 	}
 	length := binary.Size(h) + len(body)
-	if length > 0xFFFF || len(m.Views) > 0xFF {
+	if length > 0xFFFF {
 		return nil, fmt.Errorf("%w: a minutiae record of %d bytes", ErrMalformed, length)
 	}
-	h.Length = uint16(length) //nolint:gosec // checked above
+	h.Length = uint16(length)
 	b, err := binary.Append(nil, binary.BigEndian, h)
 	return append(b, body...), err
 }

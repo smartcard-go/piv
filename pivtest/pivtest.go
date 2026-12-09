@@ -371,6 +371,9 @@ func marshal(v any) []byte {
 // another stops waiting when ctx ends. It makes the card a
 // piv.Transport, for piv.Do and piv.NewSigner.
 func (c *Card) Transact(ctx context.Context, fn func(*Card) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select { // wait for any other transaction, as long as ctx lets
 	case c.tx <- struct{}{}:
 	case <-ctx.Done():

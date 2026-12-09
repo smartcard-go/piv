@@ -215,14 +215,14 @@ func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte)
 	if ref != PrimaryFingerOCC && ref != SecondaryFingerOCC {
 		return errorf("%w: %v is not a finger", ErrWrongReference, ref)
 	}
+	if len(minutiae) == 0 || len(minutiae)%biometric.CompactMinutiaLength != 0 {
+		return errorf("%w: OCC data of %d bytes, not 3 a minutia", ErrReferenceData, len(minutiae))
+	}
 	bit, err := c.fingerBIT(ctx, ref)
 	if err != nil {
 		return err
 	}
 	n := len(minutiae) / biometric.CompactMinutiaLength
-	if len(minutiae) == 0 || len(minutiae)%biometric.CompactMinutiaLength != 0 {
-		return errorf("%w: OCC data of %d bytes, not 3 a minutia", ErrReferenceData, len(minutiae))
-	}
 	if p := bit.Header.Parameters; p != nil && p.Minutiae != [2]byte{} && (n < int(p.Minutiae[0]) || n > int(p.Minutiae[1])) {
 		return errorf("%w: %d minutiae, where the BIT takes %d to %d", ErrReferenceData, n, p.Minutiae[0], p.Minutiae[1])
 	}

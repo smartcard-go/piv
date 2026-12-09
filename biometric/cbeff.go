@@ -119,11 +119,11 @@ func Parse(b []byte) (*Record, error) {
 	if h.Version != patronVersion {
 		return nil, fmt.Errorf("%w: patron header version %#02x, not Patron Format PIV's %#02x", ErrMalformed, h.Version, patronVersion)
 	}
-	end := HeaderLength + int(h.BDBLength)
-	if end+int(h.SBLength) != len(b) {
+	if uint64(HeaderLength)+uint64(h.BDBLength)+uint64(h.SBLength) != uint64(len(b)) {
 		return nil, fmt.Errorf("%w: a header of %d, data of %d and signature of %d bytes in a record of %d",
 			ErrMalformed, HeaderLength, h.BDBLength, h.SBLength, len(b))
 	}
+	end := HeaderLength + int(h.BDBLength)
 	r := &Record{
 		Header: Header{
 			SecurityOptions: h.SecurityOptions,
@@ -236,14 +236,17 @@ const signAttempts = 64
 const dateLength = 8
 
 func parseDate(b []byte) (time.Time, error) {
-	if bytes.Equal(b, make([]byte, dateLength)) {
+	if [dateLength]byte(b) == [dateLength]byte{} {
 		return time.Time{}, nil // none given
 	}
 	if b[7] != 'Z' {
 		return time.Time{}, errors.New("a date not in UTC (Z)")
 	}
+	if b[1] >= 100 {
+		return time.Time{}, fmt.Errorf("% X is not a date", b)
+	}
 	t := time.Date(int(b[0])*100+int(b[1]), time.Month(b[2]), int(b[3]), int(b[4]), int(b[5]), int(b[6]), 0, time.UTC)
-	if t.Month() != time.Month(b[2]) || t.Day() != int(b[3]) || t.Hour() != int(b[4]) {
+	if t.Month() != time.Month(b[2]) || t.Day() != int(b[3]) || t.Hour() != int(b[4]) || t.Minute() != int(b[5]) || t.Second() != int(b[6]) {
 		return time.Time{}, fmt.Errorf("% X is not a date", b)
 	}
 	return t, nil

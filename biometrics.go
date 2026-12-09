@@ -17,13 +17,21 @@ var OIDEntryUUID = asn1.ObjectIdentifier{1, 3, 6, 1, 1, 16, 4}
 
 // CBEFF reads the record, the CBEFF header, data block and signature block of
 // SP 800-76-2 §9.
-func (f Fingerprints) CBEFF() (*biometric.Record, error) { return biometric.Parse(f.Record) }
+func (f Fingerprints) CBEFF() (*biometric.Record, error) { return parseCBEFF(f.Record) }
 
 // CBEFF reads the record.
-func (f FacialImage) CBEFF() (*biometric.Record, error) { return biometric.Parse(f.Record) }
+func (f FacialImage) CBEFF() (*biometric.Record, error) { return parseCBEFF(f.Record) }
 
 // CBEFF reads the record.
-func (i IrisImages) CBEFF() (*biometric.Record, error) { return biometric.Parse(i.Record) }
+func (i IrisImages) CBEFF() (*biometric.Record, error) { return parseCBEFF(i.Record) }
+
+func parseCBEFF(raw []byte) (*biometric.Record, error) {
+	r, err := biometric.Parse(raw)
+	if err != nil {
+		return nil, errorf("%w", err)
+	}
+	return r, nil
+}
 
 // VerifySignature checks the record's signature as SP 800-76-2 §9.3 and FIPS
 // 201-3 §4.2.3.2 have it, against the card's CHUID: see [verifyBiometric].
@@ -73,7 +81,7 @@ func verifyBiometric(raw []byte, t biometric.Type, chuid CHUID, opts x509.Verify
 	}
 	content, err := r.Signed()
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSignature, err)
 	}
 	signer, _, err := verifyProfile(r.SignatureBlock, OIDBiometricObject, [][]byte{content}, []*x509.Certificate{chuidSigner}, opts,
 		func(s *cms.SignerInfo) error {
@@ -109,6 +117,9 @@ func attributeIs(s *cms.SignerInfo, t asn1.ObjectIdentifier, want []byte) error 
 // signing key, the certificate is left out, as FIPS 201-3 §4.2.3.2 has it;
 // otherwise cert goes in.
 func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) error {
+	if r == nil {
+		return errorf("sign biometric: nil record")
+	}
 	if len(chuid.FASCN) != fascnLength {
 		return errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), fascnLength)
 	}
@@ -118,17 +129,20 @@ func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key
 	}
 	fascn, err := cms.NewAttribute(OIDFASCN, chuid.FASCN)
 	if err != nil {
-		return err
+		return errorf("sign biometric: %w", err)
 	}
 	entry, err := cms.NewAttribute(OIDEntryUUID, chuid.CardUUID[:])
 	if err != nil {
-		return err
+		return errorf("sign biometric: %w", err)
 	}
 	omit := false
 	if sd, err := cms.Parse(chuid.Signature); err == nil && len(sd.Certificates) == 1 {
 		omit = sd.Certificates[0].Equal(cert)
 	}
-	return r.Sign(func(content []byte) ([]byte, error) {
+	if err := r.Sign(func(content []byte) ([]byte, error) {
 		return signProfile(content, OIDBiometricObject, cert, key, h, omit, []cms.Attribute{fascn, entry})
-	})
+	}); err != nil {
+		return errorf("sign biometric: %w", err)
+	}
+	return nil
 }

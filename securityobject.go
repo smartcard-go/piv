@@ -6,7 +6,6 @@ import (
 	"crypto"
 	"crypto/subtle"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
 	"errors"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/iso7816/tlv"
+	"golang.org/x/crypto/cryptobyte"
+	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 
 	"github.com/smartcard-go/piv/internal/wire"
 )
@@ -45,7 +46,7 @@ func (s SecurityObject) MarshalBinary() ([]byte, error) {
 	if err := limit("the mapping (BA)", mapping, 30); err != nil {
 		return nil, err
 	}
-	return tlv.Marshal(wire.SecurityObject{Mapping: mapping, SignedData: s.SignedData, ErrorDetection: empty})
+	return marshalTLV(wire.SecurityObject{Mapping: mapping, SignedData: s.SignedData, ErrorDetection: empty})
 }
 
 // UnmarshalBinary reads the elements of table 13.
@@ -77,13 +78,6 @@ var OIDLDSSecurityObjectArc1327 = asn1.ObjectIdentifier{1, 3, 27, 1, 1, 1}
 // ldsContent reports whether t is an LDS Security Object's content type.
 func ldsContent(t asn1.ObjectIdentifier) bool {
 	return t.Equal(OIDLDSSecurityObject) || t.Equal(OIDLDSSecurityObjectArc1327)
-}
-
-// ldsSecurityObject is ICAO 9303 part 10 §4.6.2.3's LDSSecurityObject.
-type ldsSecurityObject struct {
-	Version             int
-	HashAlgorithm       pkix.AlgorithmIdentifier
-	DataGroupHashValues []dataGroupHash
 }
 
 type dataGroupHash struct {
@@ -155,20 +149,20 @@ func (s SecurityObject) Contents() (crypto.Hash, []ObjectHash, error) {
 	return s.hashes(sd.Content)
 }
 
-// hashes reads the LDS Security Object lds, and maps its hashes to objects.
+// hashes reads the LDS Security Object content, and maps its hashes to objects.
 func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error) {
-	var lds ldsSecurityObject
-	if rest, err := asn1.Unmarshal(content, &lds); err != nil || len(rest) > 0 {
-		return 0, nil, errorf("%w: the LDS Security Object: %w", ErrSignature, cmp.Or(err, errors.New("trailing data")))
+	algOID, dgHashes, err := parseLDSSecurityObject(content)
+	if err != nil {
+		return 0, nil, errorf("%w: the LDS Security Object: %w", ErrSignature, err)
 	}
 	var h crypto.Hash
 	for hash, oid := range securityHashes {
-		if oid.Equal(lds.HashAlgorithm.Algorithm) {
+		if oid.Equal(algOID) {
 			h = hash
 		}
 	}
 	if h == 0 {
-		return 0, nil, errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, lds.HashAlgorithm.Algorithm)
+		return 0, nil, errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, algOID)
 	}
 	hashes := make([]ObjectHash, 0, len(s.Mapping))
 	for _, g := range s.Mapping {
@@ -176,13 +170,53 @@ func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error
 		if !ok {
 			return 0, nil, errorf("%w: data group %d maps container %04X, which SP 800-73-5 does not have", ErrSignature, g.Number, g.Container)
 		}
-		i := slices.IndexFunc(lds.DataGroupHashValues, func(d dataGroupHash) bool { return d.Number == int(g.Number) })
+		i := slices.IndexFunc(dgHashes, func(d dataGroupHash) bool { return d.Number == int(g.Number) })
 		if i < 0 {
 			return 0, nil, errorf("%w: data group %d has no hash", ErrSignature, g.Number)
 		}
-		hashes = append(hashes, ObjectHash{Object: object, Hash: lds.DataGroupHashValues[i].Hash})
+		hashes = append(hashes, ObjectHash{Object: object, Hash: dgHashes[i].Hash})
 	}
 	return h, hashes, nil
+}
+
+// parseLDSSecurityObject strictly decodes an ICAO 9303 part 10 §4.6.2.3
+// LDSSecurityObject DER structure.
+func parseLDSSecurityObject(content []byte) (asn1.ObjectIdentifier, []dataGroupHash, error) {
+	in := cryptobyte.String(content)
+	var outer, algSeq, dgSeq cryptobyte.String
+	var version int
+	if !in.ReadASN1(&outer, cbasn1.SEQUENCE) || !in.Empty() {
+		return nil, nil, errors.New("malformed DER sequence")
+	}
+	if !outer.ReadASN1Integer(&version) || version < 0 {
+		return nil, nil, errors.New("invalid version")
+	}
+	var algOID asn1.ObjectIdentifier
+	if !outer.ReadASN1(&algSeq, cbasn1.SEQUENCE) || !algSeq.ReadASN1ObjectIdentifier(&algOID) {
+		return nil, nil, errors.New("invalid hashAlgorithm")
+	}
+	if !algSeq.Empty() {
+		var nullVal cryptobyte.String
+		if !algSeq.ReadASN1(&nullVal, cbasn1.NULL) || !nullVal.Empty() || !algSeq.Empty() {
+			return nil, nil, errors.New("invalid hashAlgorithm parameters")
+		}
+	}
+	if !outer.ReadASN1(&dgSeq, cbasn1.SEQUENCE) || !outer.Empty() {
+		return nil, nil, errors.New("invalid dataGroupHashValues")
+	}
+	var out []dataGroupHash
+	for !dgSeq.Empty() {
+		var item, hashBytes cryptobyte.String
+		var num int
+		if !dgSeq.ReadASN1(&item, cbasn1.SEQUENCE) ||
+			!item.ReadASN1Integer(&num) ||
+			!item.ReadASN1(&hashBytes, cbasn1.OCTET_STRING) ||
+			!item.Empty() {
+			return nil, nil, errors.New("invalid dataGroupHash entry")
+		}
+		out = append(out, dataGroupHash{Number: num, Hash: []byte(hashBytes)})
+	}
+	return algOID, out, nil
 }
 
 // ContainerObject is the object of a container ID of SP 800-73-5 part 1
@@ -245,6 +279,18 @@ func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions
 	if err != nil {
 		return nil, errorf("the Security Object: %w", err)
 	}
+	return c.VerifyObjectHashes(ctx, h, hashes)
+}
+
+// VerifyObjectHashes reads each object in hashes from the card and verifies its
+// digest under h, as returned by [SecurityObject.VerifySignature]. Whether an
+// object's hash is of its raw value or of the value wrapped in its GET DATA
+// tag (53, 7E, or 7F61), either is accepted. It returns the objects checked
+// before any failure.
+func (c *Card) VerifyObjectHashes(ctx context.Context, h crypto.Hash, hashes []ObjectHash) ([]Tag, error) {
+	if h == 0 || !h.Available() {
+		return nil, errorf("%w: hash algorithm %v is not available", ErrSignature, h)
+	}
 	checked := make([]Tag, 0, len(hashes))
 	for _, oh := range hashes {
 		value, err := c.Object(ctx, oh.Object)
@@ -296,17 +342,17 @@ func NewSecurityObject(objects map[Tag][]byte, cert *x509.Certificate, key crypt
 	slices.SortFunc(entries, func(a, b entry) int { return cmp.Compare(a.container, b.container) })
 
 	so := &SecurityObject{}
-	lds := ldsSecurityObject{HashAlgorithm: pkix.AlgorithmIdentifier{Algorithm: oid}}
+	var dgHashes []dataGroupHash
 	for i, e := range entries {
 		n := i + 1
 		hh := h.New()
 		hh.Write(objects[e.tag])
 		so.Mapping = append(so.Mapping, DataGroup{Number: byte(n), Container: e.container})
-		lds.DataGroupHashValues = append(lds.DataGroupHashValues, dataGroupHash{Number: n, Hash: hh.Sum(nil)})
+		dgHashes = append(dgHashes, dataGroupHash{Number: n, Hash: hh.Sum(nil)})
 	}
-	content, err := asn1.Marshal(lds)
+	content, err := marshalLDSSecurityObject(oid, dgHashes)
 	if err != nil {
-		return nil, err
+		return nil, errorf("encode the Security Object: %w", err)
 	}
 	so.SignedData, err = cms.Sign(content, cert, key, cms.SignOptions{
 		ContentType:      OIDLDSSecurityObject,
@@ -317,4 +363,23 @@ func NewSecurityObject(objects map[Tag][]byte, cert *x509.Certificate, key crypt
 		return nil, errorf("sign the Security Object: %w", err)
 	}
 	return so, nil
+}
+
+func marshalLDSSecurityObject(hashOID asn1.ObjectIdentifier, groups []dataGroupHash) ([]byte, error) {
+	var b cryptobyte.Builder
+	b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+		b.AddASN1Int64(0)
+		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+			b.AddASN1ObjectIdentifier(hashOID)
+		})
+		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+			for _, g := range groups {
+				b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+					b.AddASN1Int64(int64(g.Number))
+					b.AddASN1OctetString(g.Hash)
+				})
+			}
+		})
+	})
+	return b.Bytes()
 }

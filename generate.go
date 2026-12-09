@@ -38,16 +38,16 @@ func (c *Card) GenerateKeyWithElements(ctx context.Context, s Slot, alg Algorith
 	if !s.Generation() {
 		return nil, errorf("%w: a key is generated in 9A, 9C, 9D or 9E, not %v", ErrNotForSlot, s)
 	}
-	if !asymmetric(alg) {
+	if !asymmetric(alg, c.keyAlgs...) {
 		return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
 	elements, err := c.generateKeyPair(ctx, byte(s), alg, elements)
 	if err != nil {
 		return nil, errorf("generate a key in %v: %w", s, err)
 	}
-	public, err := ParsePublicKey(alg, elements)
+	public, err := parsePublicKey(alg, elements, c.keyAlgs...)
 	if err != nil {
-		return nil, errorf("generate a key in %v: %w", s, err)
+		return nil, errorf("generate a key in %v: the public key: %w", s, err)
 	}
 	return c.KeyFor(s, public)
 }
@@ -120,7 +120,7 @@ func ParsePublicKey(alg Algorithm, elements []byte) (crypto.PublicKey, error) {
 	return public, nil
 }
 
-func parsePublicKey(alg Algorithm, elements []byte) (crypto.PublicKey, error) {
+func parsePublicKey(alg Algorithm, elements []byte, extra ...*KeyAlgorithm) (crypto.PublicKey, error) {
 	var w wire.PublicKeyTemplate
 	if err := tlv.Unmarshal(elements, &w); err != nil {
 		return nil, err
@@ -144,19 +144,19 @@ func parsePublicKey(alg Algorithm, elements []byte) (crypto.PublicKey, error) {
 	case ECCP384:
 		return ecdsa.ParseUncompressedPublicKey(elliptic.P384(), w.Point)
 	}
-	if a, ok := registeredFor(alg); ok {
+	if a, ok := findAlgorithmByID(alg, extra); ok {
 		return a.ParsePublicKey(PublicKeyTemplate{Modulus: w.Modulus, Exponent: w.Exponent, Point: w.Point, Raw: elements})
 	}
 	return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
 }
 
 // asymmetric reports whether alg is an asymmetric algorithm of SP 800-78-5
-// table 9, or a registered one.
-func asymmetric(alg Algorithm) bool {
+// table 9, or a scoped or globally registered one.
+func asymmetric(alg Algorithm, extra ...*KeyAlgorithm) bool {
 	switch alg { //nolint:exhaustive // the asymmetric algorithms; the rest are not
 	case RSA1024, RSA2048, RSA3072, ECCP256, ECCP384:
 		return true
 	}
-	_, ok := registeredFor(alg)
+	_, ok := findAlgorithmByID(alg, extra)
 	return ok
 }
