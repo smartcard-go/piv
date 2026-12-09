@@ -91,8 +91,9 @@ func TestSecureMessagingChecksTheSigner(t *testing.T) {
 	other := pivtest.NewCard().SetUpSecureMessaging(piv.CipherSuite2, false)
 
 	c := selected(t, card)
-	if _, err := c.SecureMessaging(t.Context(), trusting(other)); !errors.Is(err, piv.ErrSecureMessaging) {
-		t.Errorf("a signer under another root: %v", err)
+	_, err := c.SecureMessaging(t.Context(), trusting(other))
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok || !errors.Is(err, piv.ErrSecureMessaging) {
+		t.Errorf("a signer under another root: %v, want ErrSecureMessaging and x509's UnknownAuthorityError", err)
 	}
 	s, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{SignerTrusted: true})
 	if err != nil {
@@ -117,6 +118,16 @@ func TestSecureMessagingChecksTheCVC(t *testing.T) {
 	opts.Signer = signer
 	if _, err := selected(t, stranger).SecureMessaging(t.Context(), opts); !errors.Is(err, piv.ErrSecureMessaging) {
 		t.Errorf("a CVC its signer did not sign: %v", err)
+	}
+
+	// An intermediate CVC that is none: what ParseCVC says of it stays in
+	// the chain.
+	bad := *signer
+	bad.IntermediateCVC = []byte{0x01, 0x02, 0x03}
+	opts.Signer = &bad
+	_, err = selected(t, card).SecureMessaging(t.Context(), opts)
+	if !errors.Is(err, piv.ErrSecureMessaging) || !errors.Is(err, piv.ErrCVC) {
+		t.Errorf("a malformed intermediate CVC: %v, want ErrSecureMessaging and ErrCVC", err)
 	}
 }
 

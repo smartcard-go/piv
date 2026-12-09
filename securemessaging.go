@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"slices"
 	"uuid"
 
@@ -215,47 +214,44 @@ func readAnswer(suite *sm.Suite, b []byte, x *sm.Exchange) (cvc *CVC, cryptogram
 // by the content signing certificate's key, each issuer identification
 // number its signer's, and the certificate's path.
 func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) { //nolint:gocritic // options, passed once
-	fail := func(format string, a ...any) error {
-		return errorf("%w: %s", ErrSecureMessaging, fmt.Sprintf(format, a...))
-	}
 	if s == nil || s.Certificate == nil {
-		return nil, nil, fail("no content signing certificate vouches for the card's CVC")
+		return nil, nil, errorf("%w: no content signing certificate vouches for the card's CVC", ErrSecureMessaging)
 	}
 	issuer, err := IssuerID(s.Certificate.SubjectKeyId)
 	if err != nil {
-		return nil, nil, fail("the content signing certificate: %v", err)
+		return nil, nil, errorf("%w: the content signing certificate: %w", ErrSecureMessaging, err)
 	}
 	var intermediate *CVC
 	signedBy := s.Certificate.PublicKey
 	if len(s.IntermediateCVC) > 0 {
 		if intermediate, err = ParseCVC(tlv.Append(nil, tagCVC, s.IntermediateCVC)); err != nil {
-			return nil, nil, fail("the intermediate CVC: %v", err)
+			return nil, nil, errorf("%w: the intermediate CVC: %w", ErrSecureMessaging, err)
 		}
 		switch {
 		case intermediate.Role != CVCRoleRoot:
-			return nil, nil, fail("the intermediate CVC has role %02X, not 12", intermediate.Role)
+			return nil, nil, errorf("%w: the intermediate CVC has role %02X, not 12", ErrSecureMessaging, intermediate.Role)
 		case intermediate.IssuerID != issuer:
-			return nil, nil, fail("the intermediate CVC's issuer is %X, not the content signing certificate's %X", intermediate.IssuerID, issuer)
+			return nil, nil, errorf("%w: the intermediate CVC's issuer is %X, not the content signing certificate's %X", ErrSecureMessaging, intermediate.IssuerID, issuer)
 		case !bytes.Equal(intermediate.SubjectID, IntermediateSubjectID(intermediate.PublicKey)):
-			return nil, nil, fail("the intermediate CVC's subject identifier is not its key's")
+			return nil, nil, errorf("%w: the intermediate CVC's subject identifier is not its key's", ErrSecureMessaging)
 		}
 		if err := intermediate.CheckSignatureFrom(s.Certificate.PublicKey); err != nil {
-			return nil, nil, fail("the intermediate CVC: %v", err)
+			return nil, nil, errorf("%w: the intermediate CVC: %w", ErrSecureMessaging, err)
 		}
 		issuer, signedBy = [8]byte(intermediate.SubjectID), intermediate.PublicKey
 	}
 	if cvc.IssuerID != issuer {
-		return nil, nil, fail("the card's CVC names issuer %X, not its signer's %X", cvc.IssuerID, issuer)
+		return nil, nil, errorf("%w: the card's CVC names issuer %X, not its signer's %X", ErrSecureMessaging, cvc.IssuerID, issuer)
 	}
 	if err := cvc.CheckSignatureFrom(signedBy); err != nil {
-		return nil, nil, fail("the card's CVC: %v", err)
+		return nil, nil, errorf("%w: the card's CVC: %w", ErrSecureMessaging, err)
 	}
 	if opts.SignerTrusted {
 		return intermediate, nil, nil
 	}
 	chains, err := verifyContentSigner(s.Certificate, opts.Verify)
 	if err != nil {
-		return nil, nil, fail("%v", err)
+		return nil, nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	return intermediate, chains, nil
 }
