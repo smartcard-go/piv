@@ -265,7 +265,7 @@ func TestTwoPIVCardsAreNotGuessedBetween(t *testing.T) {
 		svc.AddReader(name, &pcsctest.Card{ATR: "\x3B\xFD", Respond: pivtest.NewCard().Respond})
 	}
 	_, err := execute(t, "info")
-	if exitCode(err) != exitUsage || reason(err) != "2 readers hold a PIV card: 0 Reader A, 1 Reader B; choose one with --reader, by its number or name" {
+	if exitCode(err) != exitUsage || reason(err) != "2 readers hold a PIV card; choose one with --reader, by its number or name:\n  0  Reader A\n  1  Reader B" {
 		t.Errorf("info with two PIV cards: %v", err)
 	}
 	if _, err := execute(t, "--reader", "1", "info"); err != nil {
