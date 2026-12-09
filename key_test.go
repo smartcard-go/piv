@@ -397,6 +397,22 @@ func TestADecrypterIsACryptoDecrypter(t *testing.T) {
 	}
 }
 
+// badlyPadded is msg encrypted with OAEP, which PKCS #1 v1.5 does not
+// unpad. An OAEP encoding starts 00, as v1.5's does, and one in about 256
+// has 02 next and, by chance, unpads: those are drawn again.
+func badlyPadded(t *testing.T, priv *rsa.PrivateKey, msg []byte) []byte {
+	t.Helper()
+	for {
+		ct, err := rsa.EncryptOAEP(sha512.New(), rand.Reader, &priv.PublicKey, msg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rsa.DecryptPKCS1v15(nil, priv, ct); err != nil {
+			return ct
+		}
+	}
+}
+
 // Bleichenbacher: a bad padding is a random key, not an error.
 func TestASessionKeyIsRandomWhereThePaddingIsBad(t *testing.T) {
 	priv := rsaKeys()[2048]
@@ -411,10 +427,7 @@ func TestASessionKeyIsRandomWhereThePaddingIsBad(t *testing.T) {
 	if got, err := key.Decrypt(t.Context(), ct, opts); err != nil || string(got) != string(sessionKey) {
 		t.Errorf("a good ciphertext: %q, %v", got, err)
 	}
-	bad, err := rsa.EncryptOAEP(sha512.New(), rand.Reader, &priv.PublicKey, sessionKey, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	bad := badlyPadded(t, priv, sessionKey)
 	got, err := key.Decrypt(t.Context(), bad, opts)
 	if err != nil || len(got) != 16 || string(got) == string(sessionKey) {
 		t.Errorf("a bad padding: %q, %v; want 16 random bytes", got, err)
