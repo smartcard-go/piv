@@ -114,15 +114,15 @@ func keyCommand() *cli.Command {
 				Action:        keyDecrypt,
 			},
 			{
-				Name:      "agree",
-				Usage:     "ECDH: the shared secret of the ECC key in SLOT and PEER's public key",
+				Name:      "ecdh",
+				Usage:     "the shared secret of the ECC key in SLOT and PEER's public key",
 				ArgsUsage: "SLOT PEER",
 				Description: "PEER is a PEM public key or certificate. The shared secret, " +
 					"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "peer"}},
 				ShellComplete: completeArgs(establishingSlots, files),
 				Flags:         []cli.Flag{publicFlag(), outFlag()},
-				Action:        keyAgree,
+				Action:        keyECDH,
 			},
 		},
 	}
@@ -174,7 +174,7 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	})
 }
 
-func keyAgree(ctx context.Context, cmd *cli.Command) error {
+func keyECDH(ctx context.Context, cmd *cli.Command) error {
 	if _, err := slotArg(cmd); err != nil {
 		return err
 	}
@@ -398,7 +398,7 @@ func keyEncrypt(ctx context.Context, cmd *cli.Command) error {
 	}
 	pub, ok := public.(*rsa.PublicKey)
 	if !ok {
-		return usage("the key in %v is %s, not RSA: an ECC key agrees a secret, with keys agree", slot, publicKeyName(public))
+		return usage("the key in %v is %s, not RSA: an ECC key agrees a secret, with keys ecdh", slot, publicKeyName(public))
 	}
 	var ciphertext []byte
 	if cmd.Bool("oaep") {

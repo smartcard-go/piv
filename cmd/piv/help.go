@@ -37,7 +37,7 @@ var examples = map[string]string{
 	"keys verify":            "piv keys verify 9c contract.pdf contract.sig\npiv keys verify 9c contract.pdf contract.sig --public 9c.pub",
 	"keys encrypt":           "piv keys encrypt 9d session-key --oaep --out session-key.enc\npiv keys encrypt 9d session-key --public 9d.pem --out session-key.enc",
 	"keys decrypt":           "piv keys decrypt 9d session-key.enc --oaep --out session-key",
-	"keys agree":             "piv keys agree 9d peer.pub",
+	"keys ecdh":              "piv keys ecdh 9d peer.pub",
 	"certificates show":      "piv certificates show 9a\npiv --json certificates show 9e",
 	"certificates export":    "piv certificates export 9a > 9a.pem\npiv --json certificates export 9e",
 	"certificates import":    "piv certificates import 9a issued.pem\npiv certificates import 9d big.pem --compress",

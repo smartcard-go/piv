@@ -141,7 +141,7 @@ func TestKeyDecrypt(t *testing.T) {
 	}
 }
 
-func TestKeyAgree(t *testing.T) {
+func TestKeyECDH(t *testing.T) {
 	card := readers(t)
 	priv := ecKey(t)
 	retired, _ := piv.RetiredSlot(3)
@@ -151,7 +151,7 @@ func TestKeyAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execute(t, "keys", "agree", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
+	out, err := execute(t, "keys", "ecdh", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
 		"84", file(t, "peer.pem", publicPEM(t, peer.PublicKey())))
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +371,7 @@ func TestKeyEncrypt(t *testing.T) {
 	}
 	ec := ecKey(t)
 	card.SetCertificate(piv.SlotKeyManagement, issued(t, ec.Public(), nil, nil))
-	if _, err := execute(t, "keys", "encrypt", "-r", "Reader 0", "9d", plain); exitCode(err) != exitUsage || !strings.Contains(reason(err), "keys agree") {
+	if _, err := execute(t, "keys", "encrypt", "-r", "Reader 0", "9d", plain); exitCode(err) != exitUsage || !strings.Contains(reason(err), "keys ecdh") {
 		t.Errorf("to an ECC key: %v", err)
 	}
 }
