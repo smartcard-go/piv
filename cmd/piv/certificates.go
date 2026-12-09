@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"os"
 	"slices"
@@ -46,10 +45,11 @@ func certCommand() *cli.Command {
 			},
 			{
 				Name:          "export",
-				Usage:         "write the certificate in SLOT as PEM",
+				Usage:         "write the certificate in SLOT, as PEM or DER",
 				ArgsUsage:     "SLOT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 				ShellComplete: completeArgs(slots),
+				Flags:         []cli.Flag{derFlag(), outFlag()},
 				Action:        cert,
 			},
 			{
@@ -84,7 +84,8 @@ func cert(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return onCard(ctx, cmd, func(c *piv.Card) error {
+	var der []byte
+	err = onCard(ctx, cmd, func(c *piv.Card) error {
 		cert, err := c.Certificate(ctx, slot)
 		if errors.Is(err, piv.ErrNotFound) {
 			return explained{msg: fmt.Sprintf("slot %v holds no certificate", slot), err: err}
@@ -92,10 +93,16 @@ func cert(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		return report(cmd, certificateOf(c, slot, cert, true), func(w io.Writer) error {
-			return pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-		})
+		if asJSON(cmd) {
+			return report(cmd, certificateOf(c, slot, cert, true), nil)
+		}
+		der = cert.Raw
+		return nil
 	})
+	if err != nil || der == nil {
+		return err
+	}
+	return outputEncoded(cmd, "CERTIFICATE", der)
 }
 
 func certPut(ctx context.Context, cmd *cli.Command) error {

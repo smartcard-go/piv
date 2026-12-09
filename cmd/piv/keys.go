@@ -294,12 +294,12 @@ func readPublicKey(path string) (crypto.PublicKey, error) {
 func keyPublicCommand() *cli.Command {
 	return &cli.Command{
 		Name:          "export",
-		Usage:         "write the public key in SLOT as PEM, from the slot's certificate",
+		Usage:         "write the public key in SLOT, as PEM or DER, from the slot's certificate",
 		ArgsUsage:     "SLOT",
 		Description:   "SP 800-73 has no command that reads a key's public key; the slot's certificate holds it.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(slots),
-		Flags:         []cli.Flag{outFlag()},
+		Flags:         []cli.Flag{derFlag(), outFlag()},
 		Action:        keyPublic,
 	}
 }
@@ -324,7 +324,7 @@ func keyPublic(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	return outputEncoded(cmd, "PUBLIC KEY", der)
 }
 
 func keyVerifyCommand() *cli.Command {

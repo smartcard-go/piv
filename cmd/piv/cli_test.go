@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +139,42 @@ func TestBinaryOutputDoesNotGoToATerminal(t *testing.T) {
 	_, err := execute(t, "keys", "sign", "--public", public, "9e", file(t, "data", []byte("x")))
 	if exitCode(err) != exitUsage || !strings.Contains(err.Error(), "--out") {
 		t.Errorf("sign to a terminal: %v", err)
+	}
+}
+
+// TestExportDER is certificates export and keys export with --der: the
+// certificate's and the public key's DER, as x509 reads them; PEM without
+// it; and DER, binary, not to a terminal.
+func TestExportDER(t *testing.T) {
+	card := readers(t)
+	cert := certificate(t, "alice")
+	card.SetCertificate(piv.SlotAuthentication, cert)
+	dir := t.TempDir()
+	if _, err := execute(t, "certificates", "export", "9a", "--der", "--out", filepath.Join(dir, "9a.der")); err != nil {
+		t.Fatal(err)
+	}
+	if der, err := os.ReadFile(filepath.Join(dir, "9a.der")); err != nil || !bytes.Equal(der, cert.Raw) {
+		t.Errorf("certificates export --der: %v", err)
+	}
+	if out, err := execute(t, "certificates", "export", "9a"); err != nil || !strings.HasPrefix(out, "-----BEGIN CERTIFICATE-----") {
+		t.Errorf("certificates export: %q, %v", out, err)
+	}
+	if _, err := execute(t, "keys", "export", "9a", "--der", "--out", filepath.Join(dir, "9a.pub.der")); err != nil {
+		t.Fatal(err)
+	}
+	der, err := os.ReadFile(filepath.Join(dir, "9a.pub.der"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if public, err := x509.ParsePKIXPublicKey(der); err != nil || !cert.PublicKey.(*ecdsa.PublicKey).Equal(public) {
+		t.Errorf("keys export --der: %v", err)
+	}
+
+	terminal := isTerminal
+	t.Cleanup(func() { isTerminal = terminal })
+	isTerminal = func(io.Writer) bool { return true }
+	if _, err := execute(t, "certificates", "export", "9a", "--der"); exitCode(err) != exitUsage {
+		t.Errorf("DER to a terminal: %v", err)
 	}
 }
 

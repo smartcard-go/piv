@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
@@ -44,6 +45,20 @@ func output(cmd *cli.Command, b []byte) error {
 	}
 	_, err := cmd.Root().Writer.Write(b)
 	return err
+}
+
+// derFlag has a command write DER rather than PEM.
+func derFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "der", Usage: "write DER, binary, rather than PEM"}
+}
+
+// outputEncoded writes der as PEM of the type pemType or, with --der, as it
+// is: binary, so to --out or a redirect, not a terminal.
+func outputEncoded(cmd *cli.Command, pemType string, der []byte) error {
+	if cmd.Bool("der") {
+		return outputBinary(cmd, der)
+	}
+	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: pemType, Bytes: der}))
 }
 
 // outputBinary writes b, bytes such as a signature or plaintext, as output
