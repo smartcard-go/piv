@@ -247,7 +247,7 @@ func (r *recordJSON) write(w io.Writer) error {
 		if !s.SigningTime.IsZero() {
 			_, _ = fmt.Fprintf(tw, "  signed\t%s\n", s.SigningTime.Format(time.DateOnly))
 		}
-		_, _ = fmt.Fprint(tw, "  \tpiv bio verify --roots checks it\n")
+		_, _ = fmt.Fprint(tw, "  \tpiv check signatures --roots checks it\n")
 	}
 	return tw.Flush()
 }

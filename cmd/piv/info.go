@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/smartcard-go/pcsc"
@@ -95,6 +95,7 @@ type infoJSON struct {
 	AID            string            `json:"aid"`
 	Algorithms     []string          `json:"algorithms,omitempty"`
 	PINs           []pinJSON         `json:"pins"`
+	Fingers        []occJSON         `json:"fingers,omitempty"`
 	CHUID          *chuidJSON        `json:"chuid,omitempty"`
 	SecurityObject *signatureJSON    `json:"security_object,omitempty"` // with --roots
 	Certificates   []certificateJSON `json:"certificates"`
@@ -107,11 +108,12 @@ type objectJSON struct {
 	Size   int    `json:"size,omitempty"`
 }
 
-func listCommand() *cli.Command {
+func readersCommand() *cli.Command {
 	return &cli.Command{
-		Name:   "list",
-		Usage:  "list the readers, and the PIV application in each",
-		Action: list,
+		Name:    "readers",
+		Aliases: []string{"list"},
+		Usage:   "list the readers, and whether each holds a PIV card",
+		Action:  list,
 	}
 }
 
@@ -136,15 +138,15 @@ func list(ctx context.Context, cmd *cli.Command) error {
 		rows = append(rows, row)
 	}
 	return report(cmd, rows, func(w io.Writer) error {
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		s := newSheet(w)
 		for _, r := range rows {
 			what := "PIV " + r.PIV
 			if r.PIV == "" {
 				what = r.Status
 			}
-			_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\n", r.Index, r.Reader, what)
+			s.row(strconv.Itoa(r.Index), r.Reader, what)
 		}
-		return tw.Flush()
+		return s.flush()
 	})
 }
 
@@ -183,37 +185,6 @@ func pinStatuses(ctx context.Context, c *piv.Card) ([]pinJSON, error) {
 	return out, nil
 }
 
-func (p pinJSON) String() string {
-	switch {
-	case p.Verified:
-		return p.Name + " (verified)"
-	case p.Blocked:
-		return p.Name + " (blocked)"
-	}
-	return fmt.Sprintf("%s (%d tries left)", p.Name, *p.Retries)
-}
-
-func pinStatus(ctx context.Context, cmd *cli.Command) error {
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		pins, err := pinStatuses(ctx, c)
-		if err != nil {
-			return err
-		}
-		return report(cmd, pins, func(w io.Writer) error {
-			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-			for _, p := range pins {
-				first := ""
-				if p.Primary && len(pins) > 1 {
-					first = " (asked for first)"
-				}
-				status := strings.TrimSuffix(strings.TrimPrefix(p.String(), p.Name+" ("), ")")
-				_, _ = fmt.Fprintf(tw, "%s (%s)%s\t%s\n", p.Name, p.Reference, first, status)
-			}
-			return tw.Flush()
-		})
-	})
-}
-
 // certificateOf describes a slot's certificate.
 func certificateOf(c *piv.Card, s piv.Slot, cert *x509.Certificate, withPEM bool) certificateJSON {
 	alg := cert.PublicKeyAlgorithm.String()
@@ -240,9 +211,10 @@ func certificateOf(c *piv.Card, s piv.Slot, cert *x509.Certificate, withPEM bool
 func infoCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "info",
-		Usage: "show what a card holds, with no PIN: version, PINs, CHUID and each slot's certificate",
-		Description: "With --roots, it also checks that the CHUID's signature holds, and the Security " +
-			"Object's: piv card verify checks the objects the Security Object hashes, with the PIN.",
+		Usage: "show what the card holds; no PIN needed",
+		Description: "The card's PINs and fingers, with the tries left; each slot's certificate; and its CHUID. " +
+			"With --roots, it also checks that the CHUID's signature holds, and the Security " +
+			"Object's: piv check signatures checks the objects the Security Object hashes too, with the PIN.",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "roots", Usage: "check the issuer's signatures against the trust anchors, PEM certificates in `FILE`"},
 		},
@@ -282,6 +254,9 @@ func describe(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Veri
 	}
 	var err error
 	if in.PINs, err = pinStatuses(ctx, c); err != nil {
+		return in, err
+	}
+	if in.Fingers, err = fingerStatuses(ctx, c); err != nil {
 		return in, err
 	}
 	ch, err := c.CHUID(ctx)
@@ -341,56 +316,62 @@ func (s *signatureJSON) String() string {
 	return "does not hold: " + strings.TrimPrefix(s.Error, "piv: ")
 }
 
-// write writes the description as two tables: the card's facts, then its
-// certificates.
+// write writes the description: the card, what guards it, and its slots.
 func (in *infoJSON) write(w io.Writer) error {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintf(tw, "reader\t%s\n", in.Reader)
-	_, _ = fmt.Fprintf(tw, "version\t%s\n", in.Version)
-	_, _ = fmt.Fprintf(tw, "AID\t%s\n", strings.ToUpper(in.AID))
+	now := time.Now()
+	s := newSheet(w)
+	s.row("Reader", in.Reader)
+	s.row("PIV", in.Version+", AID "+strings.ToUpper(in.AID))
 	if len(in.Algorithms) > 0 {
-		_, _ = fmt.Fprintf(tw, "algorithms\t%s\n", strings.Join(in.Algorithms, ", "))
+		s.row("Algorithms", strings.Join(in.Algorithms, ", "))
 	}
-	pins := make([]string, len(in.PINs))
-	for i, p := range in.PINs {
-		pins[i] = p.String()
-	}
-	_, _ = fmt.Fprintf(tw, "PIN\t%s\n", strings.Join(pins, ", "))
 	if ch := in.CHUID; ch == nil {
-		_, _ = fmt.Fprint(tw, "CHUID\tnone\n")
+		s.row("CHUID", "none")
 	} else {
-		s := fmt.Sprintf("card %s, expires %s", ch.CardUUID, ch.Expiry)
-		if ch.Signed {
-			s += ", signed"
+		s.row("Card UUID", ch.CardUUID)
+		if ch.CardholderUUID != "" {
+			s.row("Cardholder UUID", ch.CardholderUUID)
 		}
-		_, _ = fmt.Fprintf(tw, "CHUID\t%s\n", s)
 		if ch.FASCNFields != nil {
-			_, _ = fmt.Fprintf(tw, "  FASC-N\t%s\n", ch.FASCNFields)
+			s.row("FASC-N", ch.FASCNFields.String())
 		}
-		if ch.Signature != nil {
-			_, _ = fmt.Fprintf(tw, "  signature\t%s\n", ch.Signature)
+		about := []string{"not signed"}
+		switch {
+		case ch.Signature != nil:
+			about[0] = ch.Signature.String()
+		case ch.Signed:
+			about[0] = "signed"
 		}
+		if t, err := time.Parse(time.DateOnly, ch.Expiry); err == nil {
+			about = append([]string{expiry(t, now)}, about...)
+		}
+		s.row("CHUID", strings.Join(about, "; "))
 	}
 	if in.SecurityObject != nil {
-		_, _ = fmt.Fprintf(tw, "Security Object\t%s\n", in.SecurityObject)
+		s.row("Security Object", in.SecurityObject.String())
 	}
-	if len(in.Certificates) == 0 {
-		_, _ = fmt.Fprint(tw, "certificates\tnone\n")
-	}
-	if err := tw.Flush(); err != nil || len(in.Certificates) == 0 {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+
+	s.section("Access")
+	(&accessJSON{PINs: in.PINs, Fingers: in.Fingers}).rows(s)
+
+	s.section("Slots")
+	certs := make(map[string]*certificateJSON, len(in.Certificates))
 	for i := range in.Certificates {
-		c := &in.Certificates[i]
-		expiry := "expires " + c.NotAfter.Format(time.DateOnly)
-		if c.Expired {
-			expiry = "expired " + c.NotAfter.Format(time.DateOnly)
-		}
-		_, _ = fmt.Fprintf(tw, "%s (%s)\t%s\t%s\t%s\n", c.Slot, c.Name, c.Subject, c.Algorithm, expiry)
+		certs[in.Certificates[i].Slot] = &in.Certificates[i]
 	}
-	return tw.Flush()
+	for sl := range piv.Slots() {
+		ref := fmt.Sprintf("%02X", byte(sl))
+		c, ok := certs[ref]
+		switch {
+		case ok:
+			s.row(ref, c.Name, c.Algorithm, c.Subject, expiry(c.NotAfter, now))
+		case slices.Contains(mainSlots, sl):
+			s.row(ref, nameWithoutCode(sl), "no certificate")
+		}
+	}
+	return s.flush()
 }
+
+// mainSlots are the slots info lists even where they are empty: the four
+// every card has room for, SP 800-73-5 part 1 table 5.
+var mainSlots = []piv.Slot{piv.SlotAuthentication, piv.SlotSignature, piv.SlotKeyManagement, piv.SlotCardAuthentication}

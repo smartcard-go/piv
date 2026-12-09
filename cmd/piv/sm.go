@@ -16,21 +16,22 @@ import (
 func secureFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{
-			Name:    "secure",
-			Aliases: []string{"s"},
-			Usage: "speak to the card under secure messaging, SP 800-73-5 part 2 §4: encrypted and MACed, its CVC " +
-				"checked against the signer the card holds (piv card authenticate --sm checks that signer too)",
-			Sources: cli.EnvVars("PIV_SECURE"),
+			Name:     "secure",
+			Aliases:  []string{"s"},
+			Category: categoryCard,
+			Usage:    "speak to the card under secure messaging: encrypted and MACed, SP 800-73-5 part 2 §4",
+			Sources:  cli.EnvVars("PIV_SECURE"),
 		},
 		&cli.BoolFlag{
-			Name: "pair",
-			Usage: "open the virtual contact interface: secure messaging, then the pairing code, read from " +
-				"PIV_PAIRING_CODE or asked for; over it, a contactless card takes the PIN and the keys",
+			Name:     "pair",
+			Category: categoryCard,
+			Usage:    "contactless: secure messaging and the pairing code (PIV_PAIRING_CODE), to use the PIN and keys",
 		},
 		&cli.BoolFlag{
-			Name:    "extended",
-			Usage:   "send long commands as extended APDUs, not chained, for a card and reader that take them",
-			Sources: cli.EnvVars("PIV_EXTENDED"),
+			Name:     "extended",
+			Category: categoryCard,
+			Usage:    "send long commands as extended APDUs, where the card and reader take them",
+			Sources:  cli.EnvVars("PIV_EXTENDED"),
 		},
 	}
 }

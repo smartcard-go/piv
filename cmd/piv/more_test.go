@@ -43,21 +43,21 @@ func TestKeyPublicAndVerify(t *testing.T) {
 	priv := ecKey(t)
 	card.SetKey(piv.SlotSignature, priv)
 	card.SetCertificate(piv.SlotSignature, issued(t, priv.Public(), nil, nil))
-	out, err := execute(t, "key", "public", "9c")
+	out, err := execute(t, "keys", "export", "9c")
 	if err != nil || !strings.Contains(out, "PUBLIC KEY") {
 		t.Fatalf("public = %q, %v", out, err)
 	}
 	t.Setenv("PIV_PIN", "123456")
 	data := file(t, "data", []byte("signed"))
 	sig := t.TempDir() + "/sig"
-	if _, err := execute(t, "key", "sign", "--out", sig, "9c", data); err != nil {
+	if _, err := execute(t, "keys", "sign", "--out", sig, "9c", data); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := execute(t, "key", "verify", "9c", data, sig); err != nil || !strings.Contains(out, "holds") {
+	if out, err := execute(t, "keys", "verify", "9c", data, sig); err != nil || !strings.Contains(out, "holds") {
 		t.Errorf("verify = %q, %v", out, err)
 	}
 	other := file(t, "other", []byte("not signed"))
-	if _, err := execute(t, "key", "verify", "9c", other, sig); exitCode(err) != exitNotVerified {
+	if _, err := execute(t, "keys", "verify", "9c", other, sig); exitCode(err) != exitNotVerified {
 		t.Errorf("another file: %v, exit %d", err, exitCode(err))
 	}
 }
@@ -66,7 +66,7 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	card := readers(t)
 	managementKey(t)
 	t.Setenv("PIV_PIN", "123456")
-	if _, err := execute(t, "key", "generate", "9a", "--selfsign", "CN=Me"); err != nil {
+	if _, err := execute(t, "keys", "generate", "9a", "--selfsign", "CN=Me"); err != nil {
 		t.Fatal(err)
 	}
 	c, err := piv.Select(t.Context(), card)
@@ -77,7 +77,7 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	if err != nil || cert.Subject.CommonName != "Me" {
 		t.Fatalf("Certificate = %v, %v", cert, err)
 	}
-	if _, err := execute(t, "key", "generate", "9d", "--selfsign", "CN=Me"); exitCode(err) != exitUsage {
+	if _, err := execute(t, "keys", "generate", "9d", "--selfsign", "CN=Me"); exitCode(err) != exitUsage {
 		t.Errorf("--selfsign on 9D: %v", err)
 	}
 }
@@ -85,10 +85,10 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 func TestPINForget(t *testing.T) {
 	card := readers(t)
 	t.Setenv("PIV_PIN", "123456")
-	if _, err := execute(t, "pin", "verify"); err != nil {
+	if _, err := execute(t, "access", "verify-pin"); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := execute(t, "pin", "forget"); err != nil || !strings.Contains(out, "forgotten") {
+	if out, err := execute(t, "access", "forget-pin"); err != nil || !strings.Contains(out, "forgotten") {
 		t.Fatalf("forget = %q, %v", out, err)
 	}
 	if card.Verified(piv.ApplicationPIN) {
@@ -99,14 +99,14 @@ func TestPINForget(t *testing.T) {
 func TestAdminAuthenticate(t *testing.T) {
 	readers(t)
 	managementKey(t)
-	if out, err := execute(t, "admin", "authenticate"); err != nil || !strings.Contains(out, "proved") {
+	if out, err := execute(t, "access", "check-admin-key"); err != nil || !strings.Contains(out, "proved") {
 		t.Errorf("mutual = %q, %v", out, err)
 	}
-	if out, err := execute(t, "admin", "authenticate", "--one-way"); err != nil || !strings.Contains(out, "not authenticated") {
+	if out, err := execute(t, "access", "check-admin-key", "--one-way"); err != nil || !strings.Contains(out, "not authenticated") {
 		t.Errorf("one-way = %q, %v", out, err)
 	}
 	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
-	if _, err := execute(t, "admin", "authenticate"); exitCode(err) != exitWrongSecret {
+	if _, err := execute(t, "access", "check-admin-key"); exitCode(err) != exitWrongSecret {
 		t.Errorf("a wrong key: %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestObjectEdit(t *testing.T) {
 		}
 		return os.WriteFile(path, bytes.Replace(b, []byte(`"OnCardCerts": 1`), []byte(`"OnCardCerts": 2`), 1), 0o600)
 	}
-	if out, err := execute(t, "object", "edit", "key-history"); err != nil || !strings.Contains(out, "written") {
+	if out, err := execute(t, "objects", "edit", "key-history"); err != nil || !strings.Contains(out, "written") {
 		t.Fatalf("edit = %q, %v", out, err)
 	}
 	c, err := piv.Select(t.Context(), card)
@@ -138,11 +138,11 @@ func TestObjectEdit(t *testing.T) {
 	editFile = func(_ context.Context, _ *cli.Command, path string) error {
 		return os.WriteFile(path, []byte(`{"OnCardCerts": 0, "OffCardCerts": 1}`), 0o600)
 	}
-	if _, err := execute(t, "object", "edit", "key-history"); exitCode(err) != exitUsage {
+	if _, err := execute(t, "objects", "edit", "key-history"); exitCode(err) != exitUsage {
 		t.Errorf("an edit that breaks footnote 25: %v", err)
 	}
 	editFile = func(context.Context, *cli.Command, string) error { return nil }
-	if out, err := execute(t, "object", "edit", "key-history"); err != nil || !strings.Contains(out, "no change") {
+	if out, err := execute(t, "objects", "edit", "key-history"); err != nil || !strings.Contains(out, "no change") {
 		t.Errorf("no edit = %q, %v", out, err)
 	}
 }
@@ -177,7 +177,7 @@ func TestSignedObjects(t *testing.T) {
 	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
 	issue(t, card, signer, key)
 
-	out, err := execute(t, "bio", "verify", "--roots", roots)
+	out, err := execute(t, "check", "signatures", "--roots", roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,10 +186,10 @@ func TestSignedObjects(t *testing.T) {
 			t.Errorf("bio verify does not say %q:\n%s", want, out)
 		}
 	}
-	if out, err := execute(t, "--json", "bio", "show", "face"); err != nil || !strings.Contains(out, `"width": 24`) {
+	if out, err := execute(t, "--json", "biometrics", "show", "face"); err != nil || !strings.Contains(out, `"width": 24`) {
 		t.Errorf("bio show face = %q, %v", out, err)
 	}
-	out, err = execute(t, "card", "verify", "--roots", roots)
+	out, err = execute(t, "check", "signatures", "--roots", roots)
 	if err != nil || !says(out, "hashes match") || !strings.Contains(out, "facial-image") {
 		t.Errorf("card verify = %q, %v", out, err)
 	}
@@ -270,7 +270,7 @@ func TestShowingANonconformingObject(t *testing.T) {
 	card := readers(t)
 	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(nil, 0x01, []byte("A. Person")))
 	t.Setenv("PIV_PIN", "123456")
-	out, err := execute(t, "object", "show", "printed-information")
+	out, err := execute(t, "objects", "show", "printed-information")
 	if err != nil {
 		t.Fatal(err)
 	}

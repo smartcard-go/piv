@@ -24,8 +24,9 @@ func objectCommand() *cli.Command {
 	desc := "OBJECT is a tag in hex, such as 5fc102, or one of " + names(objects) + ". " +
 		"A value is the object's, without the 53 (or 7E, 7F61) it is wrapped in."
 	return &cli.Command{
-		Name:        "object",
-		Usage:       "the card's data objects: list, show, edit, get and put",
+		Name:        "objects",
+		Aliases:     []string{"object"},
+		Usage:       "read and write the card's data objects",
 		Description: desc,
 		Commands: []*cli.Command{
 			{
@@ -35,7 +36,7 @@ func objectCommand() *cli.Command {
 			},
 			{
 				Name:      "show",
-				Usage:     "show OBJECT decoded, as JSON",
+				Usage:     "show OBJECT decoded, every element named",
 				ArgsUsage: "OBJECT",
 				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
 					"it, or reads PIV_PIN.",
@@ -43,9 +44,8 @@ func objectCommand() *cli.Command {
 				ShellComplete: completeArgs(shownObjects),
 				Action:        objectShow,
 			},
-			objectEditCommand(),
 			{
-				Name:          "get",
+				Name:          "export",
 				Usage:         "write OBJECT's value",
 				ArgsUsage:     "OBJECT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
@@ -54,7 +54,7 @@ func objectCommand() *cli.Command {
 				Action:        objectGet,
 			},
 			{
-				Name:          "put",
+				Name:          "import",
 				Usage:         "replace OBJECT's value with FILE's, or standard input's",
 				ArgsUsage:     "OBJECT [FILE]",
 				Description:   desc + " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for.",
@@ -66,6 +66,7 @@ func objectCommand() *cli.Command {
 				}, administrationFlags()...),
 				Action: objectPut,
 			},
+			objectEditCommand(),
 		},
 	}
 }
@@ -83,6 +84,9 @@ var objects = func() map[string]tlv.Tag {
 // objectArg is the object the OBJECT argument names, or gives in hex.
 func objectArg(cmd *cli.Command) (tlv.Tag, error) {
 	name := strings.ToLower(cmd.StringArg("object"))
+	if name == "" {
+		return 0, usage("give an OBJECT, such as chuid; piv objects list lists those the card holds")
+	}
 	if t, ok := objects[name]; ok {
 		return t, nil
 	}
@@ -101,7 +105,7 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 	var prompt pinPrompt
 	if err := onCard(ctx, cmd, func(c *piv.Card) error {
 		var err error
-		value, err = readGuarded(ctx, c, &prompt, func() ([]byte, error) { return c.Object(ctx, object) })
+		value, err = readGuarded(ctx, c, &prompt, object, func() ([]byte, error) { return c.Object(ctx, object) })
 		if err != nil {
 			return prompt.explain(err)
 		}
@@ -274,7 +278,7 @@ func parseTag(s string) (tlv.Tag, bool) {
 func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		v, err := readGuarded(ctx, c, &prompt, func() (any, error) { return t.get(ctx, c) })
+		v, err := readGuarded(ctx, c, &prompt, t.fresh().Tag(), func() (any, error) { return t.get(ctx, c) })
 		if err != nil {
 			return prompt.explain(err)
 		}
@@ -341,16 +345,29 @@ func verifyPrimary(ctx context.Context, c *piv.Card, prompt *pinPrompt) error {
 	return c.VerifyPIN(ctx, ref, pin)
 }
 
-// readGuarded runs read and, where the card answers that the PIN guards
-// what it reads, asks for the PIN, verifies it, and runs read again.
-func readGuarded[T any](ctx context.Context, c *piv.Card, prompt *pinPrompt, read func() (T, error)) (T, error) {
+// readGuarded runs read, which reads object, and, where the card answers
+// that the PIN guards it, asks for the PIN, verifies it, and runs read
+// again. An object the card does not hold, or holds empty, it says so of.
+func readGuarded[T any](ctx context.Context, c *piv.Card, prompt *pinPrompt, object tlv.Tag, read func() (T, error)) (T, error) {
 	v, err := read()
 	if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 		if err = verifyPrimary(ctx, c, prompt); err == nil {
 			v, err = read()
 		}
 	}
-	return v, err
+	return v, notHeld(object, err)
+}
+
+// notHeld says, in the command's words, that the card does not hold object,
+// or holds it empty, where err is that; and is err otherwise.
+func notHeld(object tlv.Tag, err error) error {
+	switch {
+	case errors.Is(err, piv.ErrEmpty):
+		return explained{msg: fmt.Sprintf("the card's %s (%v) is empty", objectName(object), object), err: err}
+	case errors.Is(err, piv.ErrNotFound):
+		return explained{msg: fmt.Sprintf("the card holds no %s (%v)", objectName(object), object), err: err}
+	}
+	return err
 }
 
 func objectPutJSON(ctx context.Context, cmd *cli.Command) error {
@@ -401,7 +418,7 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 	var before any
 	var prompt pinPrompt
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
-		v, err := readGuarded(ctx, c, &prompt, func() (any, error) { return t.get(ctx, c) })
+		v, err := readGuarded(ctx, c, &prompt, t.fresh().Tag(), func() (any, error) { return t.get(ctx, c) })
 		switch {
 		case errors.Is(err, piv.ErrNotFound):
 			before = t.fresh()

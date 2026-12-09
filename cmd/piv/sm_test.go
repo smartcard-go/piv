@@ -33,15 +33,15 @@ func TestTheVirtualContactInterfaceFromTheCommandLine(t *testing.T) {
 	card.SetContactless(true)
 
 	answer(t, "123456")
-	if _, err := execute(t, "-r", "Reader 0", "pin", "verify"); err == nil {
+	if _, err := execute(t, "-r", "Reader 0", "access", "verify-pin"); err == nil {
 		t.Error("the PIN was verified contactless, in the clear")
 	}
 	answer(t, "87654321")
-	if out, err := execute(t, "-r", "Reader 0", "--pair", "pin", "status"); err == nil || !strings.Contains(err.Error(), "pairing code is wrong") {
+	if out, err := execute(t, "-r", "Reader 0", "--pair", "access", "status"); err == nil || !strings.Contains(err.Error(), "pairing code is wrong") {
 		t.Errorf("a wrong pairing code: %q, %v", out, err)
 	}
 	answer(t, "12345678", "123456")
-	if out, err := execute(t, "-r", "Reader 0", "--pair", "pin", "verify"); err != nil {
+	if out, err := execute(t, "-r", "Reader 0", "--pair", "access", "verify-pin"); err != nil {
 		t.Fatalf("the PIN over the VCI: %q, %v", out, err)
 	}
 	if !card.Verified(piv.ApplicationPIN) {
@@ -52,7 +52,7 @@ func TestTheVirtualContactInterfaceFromTheCommandLine(t *testing.T) {
 func TestSecureFlag(t *testing.T) {
 	card := readers(t)
 	card.SetUpSecureMessaging(piv.CipherSuite7, true)
-	out, err := execute(t, "-r", "Reader 0", "--secure", "--trace", "object", "show", "discovery")
+	out, err := execute(t, "-r", "Reader 0", "--secure", "--trace", "objects", "show", "discovery")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCardAuthenticateSM(t *testing.T) {
 	id := uuid.New()
 	card.SetCHUID(piv.CHUID{CardUUID: id, Expiry: time.Now().AddDate(1, 0, 0)})
 	root := card.SetUpSecureMessaging(piv.CipherSuite2, true)
-	out, err := execute(t, "card", "authenticate", "-r", "Reader 0", "--sm", "--roots", rootsFile(t, root))
+	out, err := execute(t, "check", "card", "-r", "Reader 0", "--sm", "--roots", rootsFile(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +85,11 @@ func TestCardAuthenticateSM(t *testing.T) {
 		}
 	}
 	other := pivtest.NewCard().SetUpSecureMessaging(piv.CipherSuite2, false)
-	if _, err := execute(t, "card", "authenticate", "-r", "Reader 0", "--sm", "--roots", rootsFile(t, other)); err == nil {
+	if _, err := execute(t, "check", "card", "-r", "Reader 0", "--sm", "--roots", rootsFile(t, other)); err == nil {
 		t.Error("SM-AUTH under another root")
 	}
 
-	out, err = execute(t, "-r", "Reader 0", "object", "show", "sm-signer")
+	out, err = execute(t, "-r", "Reader 0", "objects", "show", "sm-signer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,22 +103,22 @@ func TestOCCFromTheCommandLine(t *testing.T) {
 	minutiae := bytes.Repeat([]byte{0x12, 0x34, 0x56}, 20)
 	card.SetFinger(piv.PrimaryFingerOCC, minutiae, 5, 12, 60)
 
-	out, err := execute(t, "-r", "Reader 0", "occ", "status")
+	out, err := execute(t, "-r", "Reader 0", "access", "status")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "primary finger OCC (96) 5 tries left") || !says(out, "12 to 60 minutiae") {
+	if !says(out, "primary finger OCC 5 tries left") || !says(out, "12 to 60 minutiae") {
 		t.Errorf("status:\n%s", out)
 	}
 	wrong := file(t, "wrong.bin", bytes.Repeat([]byte{0x65, 0x43, 0x21}, 20))
-	if _, err := execute(t, "-r", "Reader 0", "occ", "verify", wrong); err == nil || !strings.Contains(err.Error(), "4 tries left") {
+	if _, err := execute(t, "-r", "Reader 0", "access", "verify-finger", wrong); err == nil || !strings.Contains(err.Error(), "4 tries left") {
 		t.Errorf("another finger: %v", err)
 	}
-	out, err = execute(t, "-r", "Reader 0", "occ", "verify", file(t, "finger.bin", minutiae))
+	out, err = execute(t, "-r", "Reader 0", "access", "verify-finger", file(t, "finger.bin", minutiae))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "primary finger OCC (96): verified") {
+	if !says(out, "primary finger OCC (96) verified") {
 		t.Errorf("verify: %q", out)
 	}
 }
@@ -160,11 +160,11 @@ func TestIssueCVC(t *testing.T) {
 	}
 	card.SetSecureMessagingCVC(cvc)
 	card.Set(piv.SecureMessagingSigner{Certificate: cert})
-	if _, err := execute(t, "-r", "Reader 0", "card", "authenticate", "--sm", "--roots", rootsFile(t, ca)); err == nil {
+	if _, err := execute(t, "-r", "Reader 0", "check", "card", "--sm", "--roots", rootsFile(t, ca)); err == nil {
 		t.Error("SM-AUTH with a signer that is not for content signing")
 	}
 	answer(t)
-	if _, err := execute(t, "-r", "Reader 0", "--secure", "object", "show", "discovery"); err != nil {
+	if _, err := execute(t, "-r", "Reader 0", "--secure", "objects", "show", "discovery"); err != nil {
 		t.Errorf("secure messaging with the generated key and its CVC: %v", err)
 	}
 }

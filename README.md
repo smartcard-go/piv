@@ -396,44 +396,47 @@ interface's access rules.
 go install github.com/smartcard-go/piv/cmd/piv@latest
 ```
 
-The commands are `piv NOUN VERB`, one noun for each part of the standard, and
-`piv --help` groups them by task. Every command's help has examples.
+The commands are `piv GROUP COMMAND`, a group for each thing on the card.
+`piv --help` lists the groups, `piv GROUP` the commands in one, and every
+command's help has examples.
 
 ```
-# Card: what it holds
-piv list                       # the readers, numbered, and the PIV application in each
-piv info [--roots CA.pem]      # PINs, CHUID, each slot's certificate; with --roots, the signatures
+piv readers                    # the readers, numbered, and whether each holds a PIV card
+piv info [--roots CA.pem]      # PINs and fingers, each slot's certificate, the CHUID; no PIN needed
 
-# Cardholder: PINs and biometrics
-piv pin status|verify|change|unblock|forget     # --global for the Global PIN
-piv puk change
-piv bio show|export face       # the biometrics, decoded; export writes the image, --png decoded
-piv bio verify --roots CA.pem  # their signatures, against the CHUID
-piv occ status|verify          # on-card comparison: the fingers, and a finger's minutiae
+# access: PINs, PUK, fingers and the administration key
+piv access status              # each PIN's and finger's tries left
+piv access verify-pin|change-pin|forget-pin    # --global for the Global PIN
+piv access change-puk|unblock-pin
+piv access verify-finger FILE  # on-card comparison: a finger's minutiae
+piv access check-admin-key [--one-way]
 
-# Keys and certificates
-piv key generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
-piv cert request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key
-piv cert show 9a               # issuer, validity, key, usages, policies, the pivFASC-N
-piv cert get|put|delete|selfsign 9a
-piv key public 9a              # the key's public key, from its certificate
-piv key sign 9c FILE --out SIG # SHA-256 by default (--hash, --pss); key verify checks it
-piv key decrypt 9d FILE        # PKCS #1 v1.5, or --oaep
-piv key agree 9d PEER          # the ECDH secret with PEER's public key, in hex
+# keys and certificates: SLOT is 9a, authentication, ...
+piv keys generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
+piv keys export 9a             # the key's public key, from its certificate
+piv keys sign 9c FILE --out SIG                  # SHA-256 by default (--hash, --pss); keys verify checks it
+piv keys decrypt 9d FILE       # PKCS #1 v1.5, or --oaep
+piv keys agree 9d PEER         # the ECDH secret with PEER's public key, in hex
+piv certificates show 9a       # issuer, validity, key, usages, policies, the pivFASC-N
+piv certificates export|import|delete|selfsign 9a
+piv certificates request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key
 
-# Objects: the card's data
-piv object list|show|edit|get|put printed-information   # edit opens $EDITOR
-piv object show security-object   # every element in words: data groups, hashes, signer
-piv object show cert-9e           # the 24 certificate objects too; cert show 9e is the same
+# objects and biometrics: the card's data
+piv objects list
+piv objects show|export|import|edit printed-information   # edit opens $EDITOR
+piv objects show security-object   # every element in words: data groups, hashes, signer
+piv biometrics show|export face    # decoded; export writes the image, --png decoded
 
-# Trust: verifying the card
-piv card authenticate --roots CA.pem    # PKI-AUTH; --card for PKI-CAK, --sm for SM-AUTH
-piv card verify --roots CA.pem          # the CHUID's signature, and the Security Object's hashes
+# check: is the card genuine?
+piv check card --roots CA.pem          # PKI-AUTH; --cak for PKI-CAK, --sm for SM-AUTH
+piv check signatures --roots CA.pem    # the CHUID's, the Security Object's hashes, the biometrics'
 
-# Writing: administering the card
-piv admin authenticate [--one-way]      # check the administration key
+# issue: what an issuer puts on a card
 piv issue cvc --generate cs2 --signer-cert S.pem --signer-key S.key --out card.cvc
 ```
+
+The groups take their singular names too: `piv cert`, `piv key`, `piv object`,
+`piv bio`.
 
 A card's CHUID, biometrics and Security Object are issued from a PKI:
 [piv-pki](https://github.com/smartcard-go/piv-pki) enrolls a card, its keys,
@@ -448,19 +451,19 @@ is what its length says, AES-192 then 3DES for 24 bytes, unless
 PIN where the card has both; otherwise it is the one the Discovery Object puts
 first.
 
-**Revocation.** `card authenticate` and `card verify` check the path they
+**Revocation.** `check card` and `check signatures` check the path they
 validate for revoked certificates with `--crl FILE`, a CRL for each CA, or
 `--fetch-crls`, from the distribution points the certificates name.
 
 **Secure messaging.** `--secure` sends every command under secure messaging,
-the card's CVC checked against the signer it holds; `piv card authenticate
+the card's CVC checked against the signer it holds; `piv check card
 --sm --roots` checks that signer too. `--pair` opens the virtual contact
 interface, asking for the pairing code or reading `PIV_PAIRING_CODE`: over a
-contactless reader, `piv --pair pin verify` then works as it does in contact.
+contactless reader, `piv --pair access verify-pin` then works as it does in contact.
 `--extended` sends long commands as extended APDUs, for a card and reader that
 take them.
 
-**Readers.** `--reader` takes a reader's name, the number `piv list` gives it,
+**Readers.** `--reader` takes a reader's name, the number `piv readers` gives it,
 or a part of its name no other reader's has. Without it, `piv` uses the first
 reader whose card has a PIV application.
 

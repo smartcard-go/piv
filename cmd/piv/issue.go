@@ -6,6 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -91,7 +92,7 @@ func readPrivateKey(path string) (crypto.Signer, error) {
 func issueCommand() *cli.Command {
 	return &cli.Command{
 		Name:     "issue",
-		Usage:    "write and sign what an issuer puts on a card: a secure messaging key's CVC",
+		Usage:    "make what an issuer puts on a card",
 		Commands: []*cli.Command{issueCVCCommand()},
 	}
 }
@@ -106,8 +107,8 @@ type publicKey interface {
 func issueCVCCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "cvc",
-		Usage: "write the CVC that vouches for the card's secure messaging key, signed by the content signer, SP 800-73-5 part 2 §4.1.5",
-		Description: "The key is --public-key's, or, with --generate, one the card makes in 04 for that cipher suite, which " +
+		Usage: "write the CVC that vouches for the card's secure messaging key",
+		Description: "SP 800-73-5 part 2 §4.1.5: the CVC is signed by the content signer. The key is --public-key's, or, with --generate, one the card makes in 04 for that cipher suite, which " +
 			"needs the administration key (PIV_ADMIN_KEY). The CVC names the card by the CHUID's Card UUID. It is " +
 			"written to --out or standard output: how it goes onto the card SP 800-73-5 leaves to the card's maker. " +
 			"The signer is ECDSA, P-256 for cipher suite 2 and P-384 for 7; or, with --intermediate, an intermediate " +
@@ -146,6 +147,9 @@ func issueCVC(ctx context.Context, cmd *cli.Command) error {
 	var raw []byte
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
 		chuid, err := c.CHUID(ctx)
+		if errors.Is(err, piv.ErrNotFound) {
+			return explained{msg: "the card holds no CHUID, whose Card UUID the CVC names", err: err}
+		}
 		if err != nil {
 			return fmt.Errorf("the CHUID, whose Card UUID the CVC names: %w", err)
 		}

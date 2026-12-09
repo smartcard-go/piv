@@ -86,7 +86,7 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"object", "show", "chuid"}, []string{
+		{[]string{"objects", "show", "chuid"}, []string{
 			"FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
 			"(OC): commercial enterprise",
 			"issuer signature CMS SignedData, version 3",
@@ -94,22 +94,22 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 			"pivSigner-DN (2.16.840.1.101.3.6.5) CN=content signer",
 			"extended key usage id-PIV-content-signing (2.16.840.1.101.3.6.7)",
 		}},
-		{[]string{"object", "show", "security-object"}, []string{
+		{[]string{"objects", "show", "security-object"}, []string{
 			"data group 1 container 3000, chuid (5FC102)",
 			"SHA-256",
 			"certificates none: the signer's is elsewhere, such as in the CHUID",
 		}},
-		{[]string{"object", "show", "discovery"}, []string{"access rules satisfied by the application PIN", "asked for first the application PIN"}},
-		{[]string{"object", "show", "key-history"}, []string{"retired slots 82 to 84 hold their certificates"}},
-		{[]string{"object", "show", "5fc102"}, []string{"card UUID"}},
-		{[]string{"object", "show", "cert-9a"}, []string{
+		{[]string{"objects", "show", "discovery"}, []string{"access rules satisfied by the application PIN", "asked for first the application PIN"}},
+		{[]string{"objects", "show", "key-history"}, []string{"retired slots 82 to 84 hold their certificates"}},
+		{[]string{"objects", "show", "5fc102"}, []string{"card UUID"}},
+		{[]string{"objects", "show", "cert-9a"}, []string{
 			"slot 9A (PIV authentication)",
 			"stored uncompressed",
 			"key usage digital signature",
 			"extended key usage client authentication",
 			"name: pivFASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
 		}},
-		{[]string{"cert", "show", "authentication"}, []string{"certificate CN=A. Person", "validity"}},
+		{[]string{"certificates", "show", "authentication"}, []string{"certificate CN=A. Person", "validity"}},
 		{[]string{"info"}, []string{"FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1"}},
 	} {
 		out, err := execute(t, tc.args...)
@@ -123,7 +123,7 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 			}
 		}
 	}
-	if _, err := execute(t, "object", "show", "cert-9c"); exitCode(err) != exitEmpty {
+	if _, err := execute(t, "objects", "show", "cert-9c"); exitCode(err) != exitEmpty {
 		t.Errorf("an empty slot: %v", err)
 	}
 }

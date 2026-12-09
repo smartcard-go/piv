@@ -15,23 +15,6 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-func adminCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "admin",
-		Usage: "the card's administrator, who holds the administration key",
-		Commands: []*cli.Command{{
-			Name:  "authenticate",
-			Usage: "check the administration key: authenticate to the card, and the card to you",
-			Description: "Mutual authentication, SP 800-73-5 part 2 Appendix A.2, unless --one-way asks for A.1, " +
-				"which does not authenticate the card. The key is read, in hex, from PIV_ADMIN_KEY or asked for.",
-			Flags: append([]cli.Flag{
-				&cli.BoolFlag{Name: "one-way", Usage: "authenticate to the card only, as Appendix A.1 has it"},
-			}, administrationFlags()...),
-			Action: adminAuthenticate,
-		}},
-	}
-}
-
 func adminAuthenticate(ctx context.Context, cmd *cli.Command) error {
 	key, err := administrationKey()
 	defer clear(key)

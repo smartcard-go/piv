@@ -70,7 +70,7 @@ func TestKeySignWithTheCertificatesKey(t *testing.T) {
 	card.SetCertificate(piv.SlotSignature, issued(t, priv.Public(), nil, nil))
 	answer(t, "123456")
 	data := file(t, "data", []byte("sign me"))
-	sig, err := execute(t, "key", "sign", "--reader", "Reader 0", "signature", data)
+	sig, err := execute(t, "keys", "sign", "--reader", "Reader 0", "signature", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestKeySignWithPSSAndAPublicKeyFile(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "sig")
 	data := file(t, "data", []byte("sign me"))
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
-	if _, err := execute(t, "key", "sign", "--reader", "Reader 0", "--hash", "sha512", "--pss", "--public", public, "--out", out, "9e", data); err != nil {
+	if _, err := execute(t, "keys", "sign", "--reader", "Reader 0", "--hash", "sha512", "--pss", "--public", public, "--out", out, "9e", data); err != nil {
 		t.Fatal(err)
 	}
 	sig, err := os.ReadFile(out)
@@ -104,7 +104,7 @@ func TestKeySignOfASlotWithoutAPublicKeySaysSo(t *testing.T) {
 	card := readers(t)
 	card.SetKey(piv.SlotSignature, ecKey(t))
 	data := file(t, "data", []byte("m"))
-	_, err := execute(t, "key", "sign", "--reader", "Reader 0", "signature", data)
+	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "signature", data)
 	if err == nil || !strings.Contains(err.Error(), "--public") {
 		t.Errorf("err = %v", err)
 	}
@@ -117,7 +117,7 @@ func TestKeySignWithAWrongPIN(t *testing.T) {
 	t.Setenv("PIV_PIN", "000000")
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
 	data := file(t, "data", []byte("m"))
-	_, err := execute(t, "key", "sign", "--reader", "Reader 0", "--public", public, "signature", data)
+	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "--public", public, "signature", data)
 	if err == nil || err.Error() != "wrong application PIN (80): 2 tries left" {
 		t.Errorf("err = %v", err)
 	}
@@ -133,7 +133,7 @@ func TestKeyDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execute(t, "key", "decrypt", "--reader", "Reader 0", "--oaep", "key-management", file(t, "ct", ct))
+	out, err := execute(t, "keys", "decrypt", "--reader", "Reader 0", "--oaep", "key-management", file(t, "ct", ct))
 	if err != nil || out != "plain" {
 		t.Errorf("decrypt = %q, %v", out, err)
 	}
@@ -149,7 +149,7 @@ func TestKeyAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execute(t, "key", "agree", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
+	out, err := execute(t, "keys", "agree", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
 		"retired-3", file(t, "peer.pem", publicPEM(t, peer.PublicKey())))
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestCardAuthenticate(t *testing.T) {
 	card.SetCertificate(piv.SlotCardAuthentication, issued(t, priv.Public(), ca, caKey))
 	answer(t) // PKI-CAK asks for no PIN
 	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
-	out, err := execute(t, "card", "authenticate", "--reader", "Reader 0", "--card", "--roots", roots)
+	out, err := execute(t, "check", "card", "--reader", "Reader 0", "--cak", "--roots", roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestCardAuthenticate(t *testing.T) {
 		t.Errorf("out = %q", out)
 	}
 	other, _ := authority(t)
-	if _, err := execute(t, "card", "authenticate", "--reader", "Reader 0", "--card", "--roots",
+	if _, err := execute(t, "check", "card", "--reader", "Reader 0", "--cak", "--roots",
 		file(t, "other.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Raw}))); err == nil {
 		t.Error("a card outside the roots was authenticated")
 	}
@@ -275,11 +275,11 @@ func TestCardVerify(t *testing.T) {
 	card.Set(so)
 	t.Setenv("PIV_PIN", "123456")
 	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
-	out, err := execute(t, "card", "verify", "--reader", "Reader 0", "--roots", roots)
+	out, err := execute(t, "check", "signatures", "--reader", "Reader 0", "--roots", roots)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"CHUID signed by CN=content signer", "hashes match: chuid"} {
+	for _, want := range []string{"CHUID signed by CN=content signer", "hashes match chuid"} {
 		if !says(out, want) {
 			t.Errorf("verify does not say %q:\n%s", want, out)
 		}

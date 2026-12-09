@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -17,72 +18,126 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-func cardCommand() *cli.Command {
+func checkCommand() *cli.Command {
 	return &cli.Command{
-		Name:  "card",
-		Usage: "authenticate the card, and check its issuer's signatures",
+		Name:  "check",
+		Usage: "check that the card is genuine",
+		Description: "Each check validates the certificates it meets against --roots, with --intermediates. " +
+			"--crl or --fetch-crls checks the path for revoked certificates too.",
 		Commands: []*cli.Command{{
-			Name:  "authenticate",
-			Usage: "authenticate the card with FIPS 201-3's PKI-AUTH (9A, with the PIN), PKI-CAK (9E, --card) or SM-AUTH (--sm)",
-			Description: "The slot's certificate is validated against --roots, then the card signs a random " +
-				"challenge that is checked with the certificate's public key. With --sm, the card establishes secure " +
-				"messaging keys with its secure messaging key, whose CVC is checked against the Secure Messaging " +
-				"Certificate Signer, which is validated against --roots. --crl or --fetch-crls checks the path for revoked certificates.",
+			Name:  "card",
+			Usage: "authenticate the card: have it prove it holds a key its issuer certified",
+			Description: "By default PKI-AUTH, FIPS 201-3 §6.2.3.1: the card signs a random challenge with the " +
+				"PIV authentication key, 9A, which needs the PIN. --cak is PKI-CAK, with the card authentication " +
+				"key, 9E, and --sm is SM-AUTH, with the secure messaging key, whose CVC is checked against the " +
+				"Secure Messaging Certificate Signer; neither needs the PIN.",
 			Flags: slices.Concat(trustFlags(), []cli.Flag{
-				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
-				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
+				&cli.BoolFlag{Name: "cak", Usage: "PKI-CAK: the card authentication key, 9E, which needs no PIN"},
+				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH: the secure messaging key, which needs no PIN; shows the card's CVC"},
 			}, revocationFlags()),
 			Action: cardAuthenticate,
 		}, {
-			Name:  "verify",
-			Usage: "check the issuer's signatures: the CHUID's, and the Security Object's over the objects it hashes",
-			Description: "The CHUID's content signing certificate is validated against --roots. The Security " +
-				"Object hashes objects the PIN guards, so the PIN is asked for, or read from PIV_PIN.",
+			Name:  "signatures",
+			Usage: "check the issuer's signatures: the CHUID's, the Security Object's, and each biometric's",
+			Description: "The Security Object's hashes are checked against the objects they hash, and each " +
+				"biometric record's signature against the CHUID's signer, SP 800-76-2 §9.3. Those objects are " +
+				"guarded by the PIN, which is asked for, or read from PIV_PIN.",
 			Flags:  append(trustFlags(), revocationFlags()...),
-			Action: cardVerify,
+			Action: checkSignatures,
 		}},
 	}
 }
 
-func cardVerify(ctx context.Context, cmd *cli.Command) error {
+// checkedJSON is an object whose signature check signatures checked.
+type checkedJSON struct {
+	signatureJSON
+
+	Object  string   `json:"object"`
+	Present bool     `json:"present"`
+	Hashes  []string `json:"hashes,omitempty"` // the objects the Security Object's hashes matched
+}
+
+func (c *checkedJSON) String() string {
+	switch {
+	case !c.Present:
+		return "none"
+	case c.Valid && len(c.Hashes) > 0:
+		return c.signatureJSON.String() + "; hashes match " + strings.Join(c.Hashes, ", ")
+	}
+	return c.signatureJSON.String()
+}
+
+func checkSignatures(ctx context.Context, cmd *cli.Command) error {
 	verify, err := verifyOptions(cmd)
 	if err != nil {
 		return err
 	}
 	var prompt pinPrompt
 	var chains [][]*x509.Certificate
+	var results []*checkedJSON
+	var failed error
+	check := func(object string, present bool, signer *x509.Certificate, err error) *checkedJSON {
+		r := &checkedJSON{Object: object, Present: present}
+		switch {
+		case err != nil:
+			r.Error, failed = err.Error(), errors.Join(failed, err)
+		case present:
+			r.Valid, r.Signer = true, signer.Subject.String()
+		}
+		results = append(results, r)
+		return r
+	}
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
 		chuid, err := c.CHUID(ctx)
+		if errors.Is(err, piv.ErrNotFound) {
+			return explained{msg: "the card holds no CHUID, whose signer signs the rest", err: err}
+		}
 		if err != nil {
 			return fmt.Errorf("the CHUID: %w", err)
 		}
 		signer, cs, err := chuid.VerifySignature(verify)
 		chains = cs
 		if err != nil {
-			return err
+			return err // the other signatures are the CHUID signer's
 		}
-		w := cmd.Root().Writer
-		_, _ = fmt.Fprintf(w, "CHUID            signed by %s\n", signer.Subject)
-		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, piv.ErrNotFound) {
-			_, err = fmt.Fprintln(w, "Security Object  none")
-			return err
-		}
+		check("CHUID", true, signer, nil)
 		if err := verifyPrimary(ctx, c, &prompt); err != nil {
 			return prompt.explain(err)
 		}
-		checked, err := c.VerifySecurityObject(ctx, verify)
-		if err != nil {
-			return err
+		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, piv.ErrNotFound) {
+			check("Security Object", false, nil, nil)
+		} else {
+			hashed, err := c.VerifySecurityObject(ctx, verify)
+			r := check("Security Object", true, signer, err)
+			for _, t := range hashed {
+				r.Hashes = append(r.Hashes, objectName(t))
+			}
 		}
-		names := make([]string, 0, len(checked))
-		for _, t := range checked {
-			names = append(names, objectName(t))
+		for _, m := range modalities {
+			raw, err := m.read(ctx, c)
+			switch {
+			case errors.Is(err, piv.ErrNotFound):
+				check(m.name, false, nil, nil)
+				continue
+			case err != nil:
+				return err
+			}
+			s, err := m.verify(raw, *chuid, verify)
+			check(m.name, true, s, err)
 		}
-		_, err = fmt.Fprintf(w, "Security Object  signed by the same key; hashes match: %s\n", strings.Join(names, ", "))
-		return err
+		return report(cmd, results, func(w io.Writer) error {
+			s := newSheet(w)
+			for _, r := range results {
+				s.row(r.Object, r.String())
+			}
+			return s.flush()
+		})
 	})
 	if err != nil {
 		return err
+	}
+	if failed != nil {
+		return failed
 	}
 	return checkRevocation(ctx, cmd, chains)
 }
@@ -94,14 +149,14 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 	}
 	verify.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
 	if cmd.Bool("sm") {
-		if cmd.Bool("card") {
-			return usage("--sm and --card are different mechanisms")
+		if cmd.Bool("cak") {
+			return usage("--sm and --cak are different mechanisms")
 		}
 		verify.KeyUsages = nil // the content signer's purpose is checked apart
 		return cardAuthenticateSM(ctx, cmd, verify)
 	}
 	slot, mechanism := piv.SlotAuthentication, "PKI-AUTH"
-	if cmd.Bool("card") {
+	if cmd.Bool("cak") {
 		slot, mechanism = piv.SlotCardAuthentication, "PKI-CAK"
 	}
 	r, err := pickReader(ctx, cmd)

@@ -86,7 +86,7 @@ func readers(t *testing.T) *pivtest.Card {
 
 func TestListShowsThePIVApplicationInEachReader(t *testing.T) {
 	readers(t)
-	out, err := execute(t, "list")
+	out, err := execute(t, "readers")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +109,12 @@ func TestInfoFindsTheReaderWithAPIVApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"reader Reader 0",
-		"version 1.0",
-		"PIN application PIN",
-		"CHUID card 3f2504e0-4f89-41d3-9a0c-0305e82c3301, expires 2030-01-01",
-		"9A (PIV authentication) CN=alice ECC P-256 expires 2027-01-01",
+		"PIV 1.0",
+		"Card UUID 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		"CHUID expires 2030-01-01; not signed",
+		"application PIN 3 tries left",
+		"9A PIV authentication ECC P-256 CN=alice expires 2027-01-01",
+		"9C digital signature no certificate",
 	} {
 		if !says(out, want) {
 			t.Errorf("info does not say %q:\n%s", want, out)
@@ -127,7 +128,7 @@ func TestInfoOfANewCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"CHUID none", "certificates none"} {
+	for _, want := range []string{"CHUID none", "9A PIV authentication no certificate"} {
 		if !says(out, want) {
 			t.Errorf("info does not say %q:\n%s", want, out)
 		}
@@ -138,7 +139,7 @@ func TestCertWritesThePEM(t *testing.T) {
 	card := readers(t)
 	cert := certificate(t, "alice")
 	card.SetCertificate(piv.SlotSignature, cert)
-	out, err := execute(t, "cert", "get", "signature")
+	out, err := execute(t, "certificates", "export", "signature")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +151,14 @@ func TestCertWritesThePEM(t *testing.T) {
 
 func TestCertOfAnEmptySlot(t *testing.T) {
 	readers(t)
-	if _, err := execute(t, "cert", "get", "9a"); err == nil || !strings.Contains(err.Error(), "holds no certificate") {
+	if _, err := execute(t, "certificates", "export", "9a"); err == nil || !strings.Contains(err.Error(), "holds no certificate") {
 		t.Errorf("cert 9a = %v, want a slot holding no certificate", err)
 	}
 }
 
 func TestCertRefusesWhatIsNotASlot(t *testing.T) {
 	readers(t)
-	if _, err := execute(t, "cert", "get", "pin"); err == nil {
+	if _, err := execute(t, "certificates", "export", "pin"); err == nil {
 		t.Error("cert pin was accepted")
 	}
 }
@@ -172,7 +173,7 @@ func TestNoReaderWithAPIVApplication(t *testing.T) {
 
 func TestNoReaders(t *testing.T) {
 	pcsctest.Use(t)
-	out, err := execute(t, "list")
+	out, err := execute(t, "readers")
 	if err != nil || out != "no readers attached\n" {
 		t.Errorf("list = %q, %v", out, err)
 	}
@@ -214,6 +215,29 @@ func TestNameWithoutCode(t *testing.T) {
 	} {
 		if got := nameWithoutCode(tc.v); got != tc.want {
 			t.Errorf("nameWithoutCode(%v) = %q, want %q", tc.v, got, tc.want)
+		}
+	}
+}
+
+// TestAMissingObjectIsSaidPlainly is an object, biometric or certificate the
+// card does not hold: said in the command's words, by the name it was asked
+// for by, with the exit code of an empty object.
+func TestAMissingObjectIsSaidPlainly(t *testing.T) {
+	readers(t)
+	t.Setenv("PIV_PIN", "123456")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"objects", "export", "pairing-code"}, "the card holds no pairing-code (5FC123)"},
+		{[]string{"objects", "show", "5fc109"}, "the card holds no printed-information (5FC109)"},
+		{[]string{"biometrics", "show", "face"}, "the card holds no facial-image (5FC108)"},
+		{[]string{"certificates", "export", "9d"}, "slot 9D (key management) holds no certificate"},
+		{[]string{"keys", "export", "9d"}, "slot 9D (key management) holds no certificate, which is where its key's public key is kept"},
+	} {
+		_, err := execute(t, append([]string{"-r", "Reader 0"}, tc.args...)...)
+		if err == nil || reason(err) != tc.want || exitCode(err) != exitEmpty {
+			t.Errorf("%v: %v, want %q", tc.args, err, tc.want)
 		}
 	}
 }

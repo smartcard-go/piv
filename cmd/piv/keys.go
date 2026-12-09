@@ -57,13 +57,15 @@ func hashFlag() cli.Flag {
 	}
 }
 
-const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authentication, " +
-	"signature, key-management, card-authentication, or retired-1 to retired-20. " +
-	"A PIN the key needs is asked for without echo, or read from PIV_PIN."
+const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authentication (9A), " +
+	"signature (9C), key-management (9D), card-authentication (9E), or retired-1 to retired-20 (82 to 95)."
 
 // slotArg is the slot the SLOT argument names.
 func slotArg(cmd *cli.Command) (piv.Slot, error) {
 	var s piv.Slot
+	if cmd.StringArg("slot") == "" {
+		return 0, usage("give a SLOT, such as 9a or authentication; see %s --help", cmd.FullName())
+	}
 	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
 		return 0, explained{msg: reason(err), err: errUsage}
 	}
@@ -72,28 +74,31 @@ func slotArg(cmd *cli.Command) (piv.Slot, error) {
 
 func keyCommand() *cli.Command {
 	return &cli.Command{
-		Name:  "key",
-		Usage: "the key in a slot: generate, public, sign, verify, decrypt and agree",
+		Name:    "keys",
+		Aliases: []string{"key"},
+		Usage:   "generate the private key in a slot, and use it",
+		Description: slotHelp + " A PIN the key needs is asked for without echo, or read from PIV_PIN. " +
+			"Generating a key needs the administration key, read in hex from PIV_ADMIN_KEY or asked for.",
 		Commands: []*cli.Command{
 			keyGenerateCommand(),
 			keyPublicCommand(),
-			keyVerifyCommand(),
 			{
 				Name:      "sign",
-				Usage:     "sign FILE, or standard input, with the key in SLOT: 9A, 9C or 9E",
+				Usage:     "sign FILE, or standard input, with the key in SLOT",
 				ArgsUsage: "SLOT [FILE]",
-				Description: slotHelp + " The data is hashed with --hash, then signed: ECDSA as ASN.1 " +
+				Description: "The data is hashed with --hash, then signed: ECDSA as ASN.1 " +
 					"DER, RSA as PKCS #1 v1.5 or, with --pss, PSS with a salt the hash's size.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(signingSlots, files),
 				Flags:         []cli.Flag{hashFlag(), &cli.BoolFlag{Name: "pss", Usage: "sign with RSA PSS"}, publicFlag(), outFlag()},
 				Action:        keySign,
 			},
+			keyVerifyCommand(),
 			{
 				Name:      "decrypt",
-				Usage:     "decrypt FILE, or standard input, with the RSA key in SLOT: 9D or 82 to 95",
+				Usage:     "decrypt FILE, or standard input, with the RSA key in SLOT",
 				ArgsUsage: "SLOT [FILE]",
-				Description: slotHelp + " The ciphertext is PKCS #1 v1.5 or, with --oaep, OAEP with " +
+				Description: "The ciphertext is PKCS #1 v1.5 or, with --oaep, OAEP with " +
 					"--hash for both the label and MGF1.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(establishingSlots, files),
@@ -102,9 +107,9 @@ func keyCommand() *cli.Command {
 			},
 			{
 				Name:      "agree",
-				Usage:     "the ECDH shared secret of the ECC key in SLOT, 9D or 82 to 95, and PEER's public key",
+				Usage:     "agree a shared secret with PEER's public key, using the ECC key in SLOT",
 				ArgsUsage: "SLOT PEER",
-				Description: slotHelp + " PEER is a PEM public key or certificate. The shared secret, " +
+				Description: "PEER is a PEM public key or certificate. The shared secret, " +
 					"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "peer"}},
 				ShellComplete: completeArgs(establishingSlots, files),
@@ -116,6 +121,9 @@ func keyCommand() *cli.Command {
 }
 
 func keySign(ctx context.Context, cmd *cli.Command) error {
+	if _, err := slotArg(cmd); err != nil {
+		return err
+	}
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
 		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
@@ -138,6 +146,9 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 }
 
 func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
+	if _, err := slotArg(cmd); err != nil {
+		return err
+	}
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
 		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
@@ -156,6 +167,12 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 }
 
 func keyAgree(ctx context.Context, cmd *cli.Command) error {
+	if _, err := slotArg(cmd); err != nil {
+		return err
+	}
+	if cmd.StringArg("peer") == "" {
+		return usage("give PEER, the other party's public key or certificate as PEM; see %s --help", cmd.FullName())
+	}
 	peer, err := readECDHPublicKey(cmd.StringArg("peer"))
 	if err != nil {
 		return err
@@ -234,6 +251,9 @@ func keyOf(ctx context.Context, c *piv.Card, slot piv.Slot, public crypto.Public
 		return c.KeyFor(slot, public)
 	}
 	key, err := c.Key(ctx, slot)
+	if errors.Is(err, piv.ErrNotFound) {
+		return nil, explained{msg: fmt.Sprintf("slot %v holds no certificate to take the key's public key from: give it with --public", slot), err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the public key of %v, from its certificate: %w; give it with --public", slot, err)
 	}
@@ -265,10 +285,10 @@ func readPublicKey(path string) (crypto.PublicKey, error) {
 
 func keyPublicCommand() *cli.Command {
 	return &cli.Command{
-		Name:          "public",
-		Usage:         "write the public key of the key in SLOT, from its certificate, as PEM",
+		Name:          "export",
+		Usage:         "write the public key in SLOT as PEM, from the slot's certificate",
 		ArgsUsage:     "SLOT",
-		Description:   slotHelp + " SP 800-73 has no command that reads a key's public key; its certificate holds it.",
+		Description:   "SP 800-73 has no command that reads a key's public key; the slot's certificate holds it.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(slots),
 		Flags:         []cli.Flag{outFlag()},
@@ -283,7 +303,10 @@ func keyPublic(ctx context.Context, cmd *cli.Command) error {
 	}
 	var der []byte
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
-		key, err := keyOf(ctx, c, slot, nil)
+		key, err := c.Key(ctx, slot)
+		if errors.Is(err, piv.ErrNotFound) {
+			return explained{msg: fmt.Sprintf("slot %v holds no certificate, which is where its key's public key is kept", slot), err: err}
+		}
 		if err != nil {
 			return err
 		}
@@ -299,9 +322,9 @@ func keyPublic(ctx context.Context, cmd *cli.Command) error {
 func keyVerifyCommand() *cli.Command {
 	return &cli.Command{
 		Name:          "verify",
-		Usage:         "check SIGNATURE, of FILE, against the public key of SLOT's certificate, or --public's",
+		Usage:         "check that SIGNATURE, of FILE, was made by the key in SLOT",
 		ArgsUsage:     "SLOT FILE SIGNATURE",
-		Description:   slotHelp + " --hash and --pss are as key sign took them. No PIN is needed.",
+		Description:   "The public key is the slot's certificate's, or --public's. --hash and --pss are as keys sign took them. No PIN is needed.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}, &cli.StringArg{Name: "signature"}},
 		ShellComplete: completeArgs(signingSlots, files, files),
 		Flags:         []cli.Flag{hashFlag(), &cli.BoolFlag{Name: "pss", Usage: "a signature of RSA PSS"}, publicFlag()},
@@ -369,10 +392,10 @@ func verifySignature(public crypto.PublicKey, h crypto.Hash, digest, sig []byte,
 func keyGenerateCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "generate",
-		Usage:     "generate a key pair in SLOT, 9A, 9C, 9D or 9E, and write its public key as PEM",
+		Usage:     "generate a new key pair in SLOT, and write its public key as PEM",
 		ArgsUsage: "SLOT",
-		Description: "The key replaces the slot's; its certificate is left as it was. The card's " +
-			"administration key is read, in hex, from PIV_ADMIN_KEY or asked for without echo.",
+		Description: "The key replaces the slot's; its certificate is left as it was, unless --selfsign " +
+			"puts one for the new key there.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(generationSlots),
 		Flags: append([]cli.Flag{

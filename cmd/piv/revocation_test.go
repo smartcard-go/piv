@@ -53,7 +53,7 @@ func TestRevocation(t *testing.T) {
 	card()
 	roots := rootsFile(t, ca)
 	authenticate := func(extra ...string) (string, error) {
-		return execute(t, append([]string{"card", "authenticate", "-r", "Reader 0", "--card", "--roots", roots}, extra...)...)
+		return execute(t, append([]string{"check", "card", "-r", "Reader 0", "--cak", "--roots", roots}, extra...)...)
 	}
 
 	out, err := authenticate("--crl", file(t, "good.crl", crl()))

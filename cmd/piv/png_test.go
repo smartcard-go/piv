@@ -40,7 +40,7 @@ func TestBioExportPNG(t *testing.T) {
 	t.Setenv("PIV_PIN", "123456")
 
 	path := t.TempDir() + "/face.png"
-	if _, err := execute(t, "bio", "export", "--png", "--out", path, "face"); err != nil {
+	if _, err := execute(t, "biometrics", "export", "--png", "--out", path, "face"); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(path)
@@ -62,7 +62,7 @@ func TestBioExportPNG(t *testing.T) {
 			}
 		}
 	}
-	if _, err := execute(t, "bio", "export", "--png", "fingerprints"); err == nil {
+	if _, err := execute(t, "biometrics", "export", "--png", "fingerprints"); err == nil {
 		t.Error("the minutiae exported as PNG")
 	}
 }

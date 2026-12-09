@@ -53,12 +53,22 @@ func outputBinary(cmd *cli.Command, b []byte) error {
 }
 
 // input is the FILE argument's content, or standard input's where there is
-// none or it is -.
+// none or it is -: but not a terminal's, where no one would know piv waits.
 func input(cmd *cli.Command) ([]byte, error) {
-	if path := cmd.StringArg("file"); path != "" && path != "-" {
+	path := cmd.StringArg("file")
+	if path != "" && path != "-" {
 		return os.ReadFile(path)
 	}
+	if path == "" && isTerminalReader(cmd.Root().Reader) {
+		return nil, usage("give a FILE, - for standard input, or pipe it in; see %s --help", cmd.FullName())
+	}
 	return io.ReadAll(cmd.Root().Reader)
+}
+
+// isTerminalReader reports whether r is a terminal.
+func isTerminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // forceFlag() lets a command replace what it would otherwise ask about.
@@ -81,7 +91,7 @@ func confirm(cmd *cli.Command, question string) error {
 // askConfirm asks question on the terminal, and reports a yes. It is a
 // variable so that the tests can answer.
 var askConfirm = func(cmd *cli.Command, question string) bool {
-	if f, ok := cmd.Root().Reader.(*os.File); !ok || !term.IsTerminal(int(f.Fd())) {
+	if !isTerminalReader(cmd.Root().Reader) {
 		return false
 	}
 	_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s [y/N] ", question)

@@ -106,7 +106,7 @@ func pickReader(ctx context.Context, cmd *cli.Command) (pcsc.Reader, error) {
 	}
 	if i, err := strconv.Atoi(name); err == nil {
 		if i < 0 || i >= len(readers) {
-			return "", usage("no reader %d: piv list numbers them 0 to %d", i, len(readers)-1)
+			return "", usage("no reader %d: piv readers numbers them 0 to %d", i, len(readers)-1)
 		}
 		return readers[i], nil
 	}

@@ -24,12 +24,28 @@ import (
 
 func certCommand() *cli.Command {
 	return &cli.Command{
-		Name:        "cert",
-		Usage:       "the certificate in a slot: show, get, put, delete, request and selfsign",
-		Description: slotHelp,
+		Name:    "certificates",
+		Aliases: []string{"certs", "cert"},
+		Usage:   "the certificate in each slot",
+		Description: slotHelp + " Importing, deleting and self-signing write to the card, which needs the " +
+			"administration key, read in hex from PIV_ADMIN_KEY or asked for.",
 		Commands: []*cli.Command{
 			{
-				Name:          "get",
+				Name:          "show",
+				Usage:         "show the certificate in SLOT: subject, issuer, validity, key, usages, policies, names",
+				ArgsUsage:     "SLOT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+				ShellComplete: completeArgs(slots),
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					s, err := slotArg(cmd)
+					if err != nil {
+						return err
+					}
+					return showCertificateObject(ctx, cmd, s)
+				},
+			},
+			{
+				Name:          "export",
 				Usage:         "write the certificate in SLOT as PEM",
 				ArgsUsage:     "SLOT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
@@ -37,7 +53,7 @@ func certCommand() *cli.Command {
 				Action:        cert,
 			},
 			{
-				Name:          "put",
+				Name:          "import",
 				Usage:         "put the PEM or DER certificate in FILE in SLOT",
 				ArgsUsage:     "SLOT FILE",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
@@ -50,26 +66,12 @@ func certCommand() *cli.Command {
 			},
 			{
 				Name:          "delete",
-				Usage:         "empty SLOT's certificate object",
+				Usage:         "delete the certificate in SLOT",
 				ArgsUsage:     "SLOT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 				ShellComplete: completeArgs(slots),
 				Flags:         append([]cli.Flag{forceFlag()}, administrationFlags()...),
 				Action:        certDelete,
-			},
-			{
-				Name:          "show",
-				Usage:         "break SLOT's certificate down: subject, issuer, validity, key, usages, policies, names",
-				ArgsUsage:     "SLOT",
-				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
-				ShellComplete: completeArgs(slots),
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					s, err := slotArg(cmd)
-					if err != nil {
-						return err
-					}
-					return showCertificateObject(ctx, cmd, s)
-				},
 			},
 			certRequestCommand(),
 			certSelfSignCommand(),
@@ -148,10 +150,10 @@ func certDelete(ctx context.Context, cmd *cli.Command) error {
 func certRequestCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "request",
-		Usage:     "write a certificate signing request for the key in SLOT, signed by it: 9A, 9C or 9E",
+		Usage:     "write a certificate signing request for the key in SLOT, signed by it",
 		ArgsUsage: "SLOT",
-		Description: slotHelp + " The key's public key is its certificate's, or --public's, such as " +
-			"piv key generate wrote.",
+		Description: "The key's public key is its certificate's, or --public's, such as " +
+			"piv keys generate wrote.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags:         []cli.Flag{subjectFlag(), publicFlag(), outFlag()},
@@ -191,11 +193,10 @@ func certRequest(ctx context.Context, cmd *cli.Command) error {
 
 func certSelfSignCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "selfsign",
-		Usage:     "make a certificate for the key in SLOT, signed by it, and put it in SLOT: 9A, 9C or 9E",
-		ArgsUsage: "SLOT",
-		Description: slotHelp + " The key's public key is --public's, or its present certificate's. Putting " +
-			"the certificate wants the administration key, read, in hex, from PIV_ADMIN_KEY or asked for.",
+		Name:          "selfsign",
+		Usage:         "make a certificate for the key in SLOT, signed by it, and put it in SLOT",
+		ArgsUsage:     "SLOT",
+		Description:   "The key's public key is --public's, or its present certificate's.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags: append([]cli.Flag{

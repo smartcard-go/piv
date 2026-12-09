@@ -27,7 +27,7 @@ func TestJSONOutput(t *testing.T) {
 	card.SetCertificate(piv.SlotAuthentication, certificate(t, "alice"))
 	card.SetCHUID(piv.CHUID{Expiry: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)})
 
-	out, err := execute(t, "--json", "list")
+	out, err := execute(t, "--json", "readers")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,16 +49,16 @@ func TestJSONOutput(t *testing.T) {
 		t.Errorf("info --json:\n%s", out)
 	}
 
-	out, err = execute(t, "--json", "pin", "status")
+	out, err = execute(t, "--json", "access", "status")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pins []pinJSON
-	if err := json.Unmarshal([]byte(out), &pins); err != nil || pins[0].Reference != "80" || !pins[0].Primary {
-		t.Errorf("pin status --json:\n%s", out)
+	var a accessJSON
+	if err := json.Unmarshal([]byte(out), &a); err != nil || a.PINs[0].Reference != "80" || !a.PINs[0].Primary || a.Fingers == nil {
+		t.Errorf("access status --json:\n%s", out)
 	}
 
-	out, err = execute(t, "--json", "cert", "get", "9a")
+	out, err = execute(t, "--json", "certificates", "export", "9a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +71,12 @@ func TestJSONOutput(t *testing.T) {
 func TestPickingAReader(t *testing.T) {
 	readers(t)
 	for _, r := range []string{"2", "reader 0", "READER"} {
-		if _, err := execute(t, "--reader", r, "pin", "status"); err != nil {
+		if _, err := execute(t, "--reader", r, "access", "status"); err != nil {
 			t.Errorf("--reader %q: %v", r, err)
 		}
 	}
 	for _, r := range []string{"e", "9", "nowhere"} { // in all three; out of range; in none
-		if _, err := execute(t, "--reader", r, "pin", "status"); exitCode(err) != exitUsage {
+		if _, err := execute(t, "--reader", r, "access", "status"); exitCode(err) != exitUsage {
 			t.Errorf("--reader %q: %v, exit %d", r, err, exitCode(err))
 		}
 	}
@@ -90,12 +90,12 @@ func TestExitCodes(t *testing.T) {
 		args []string
 		want int
 	}{
-		{[]string{"pin", "verify"}, exitWrongSecret},
-		{[]string{"pin", "verify"}, exitBlocked},
-		{[]string{"--reader", "0", "pin", "status"}, exitNoCard},
-		{[]string{"--reader", "1", "pin", "status"}, exitNoCard},
-		{[]string{"cert", "get", "9c"}, exitEmpty},
-		{[]string{"cert", "get", "nonsense"}, exitUsage},
+		{[]string{"access", "verify-pin"}, exitWrongSecret},
+		{[]string{"access", "verify-pin"}, exitBlocked},
+		{[]string{"--reader", "0", "access", "status"}, exitNoCard},
+		{[]string{"--reader", "1", "access", "status"}, exitNoCard},
+		{[]string{"certificates", "export", "9c"}, exitEmpty},
+		{[]string{"certificates", "export", "nonsense"}, exitUsage},
 		{[]string{"--no-such-flag", "list"}, exitUsage},
 	} {
 		_, err := execute(t, tc.args...)
@@ -104,7 +104,7 @@ func TestExitCodes(t *testing.T) {
 		}
 	}
 	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
-	if _, err := execute(t, "key", "generate", "9d"); exitCode(err) != exitWrongSecret {
+	if _, err := execute(t, "keys", "generate", "9d"); exitCode(err) != exitWrongSecret {
 		t.Errorf("a wrong administration key: %v, exit %d", err, exitCode(err))
 	}
 }
@@ -113,7 +113,7 @@ func TestExitCodes(t *testing.T) {
 func TestTraceLeavesOutSecrets(t *testing.T) {
 	readers(t)
 	t.Setenv("PIV_PIN", "123456")
-	out, err := execute(t, "--trace", "pin", "verify")
+	out, err := execute(t, "--trace", "access", "verify-pin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestBinaryOutputDoesNotGoToATerminal(t *testing.T) {
 	t.Cleanup(func() { isTerminal = terminal })
 	isTerminal = func(io.Writer) bool { return true }
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
-	_, err := execute(t, "key", "sign", "--public", public, "9e", file(t, "data", []byte("x")))
+	_, err := execute(t, "keys", "sign", "--public", public, "9e", file(t, "data", []byte("x")))
 	if exitCode(err) != exitUsage || !strings.Contains(err.Error(), "--out") {
 		t.Errorf("sign to a terminal: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestReplacingAKeyInUseAsks(t *testing.T) {
 	t.Cleanup(func() { askConfirm = ask })
 
 	askConfirm = func(*cli.Command, string) bool { return false }
-	if _, err := execute(t, "key", "generate", "9c"); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, err := execute(t, "keys", "generate", "9c"); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Errorf("no answer: %v", err)
 	}
 	if card.Key(piv.SlotSignature) != nil {
@@ -156,11 +156,11 @@ func TestReplacingAKeyInUseAsks(t *testing.T) {
 	}
 	asked := ""
 	askConfirm = func(_ *cli.Command, q string) bool { asked = q; return true }
-	if _, err := execute(t, "key", "generate", "9c"); err != nil || !strings.Contains(asked, "CN=in use") {
+	if _, err := execute(t, "keys", "generate", "9c"); err != nil || !strings.Contains(asked, "CN=in use") {
 		t.Errorf("a yes: %v, asked %q", err, asked)
 	}
 	askConfirm = func(*cli.Command, string) bool { t.Error("asked despite --force"); return false }
-	if _, err := execute(t, "key", "generate", "--force", "9c"); err != nil {
+	if _, err := execute(t, "keys", "generate", "--force", "9c"); err != nil {
 		t.Errorf("--force: %v", err)
 	}
 }
@@ -173,7 +173,7 @@ func TestCertRequestAndSelfSign(t *testing.T) {
 	managementKey(t)
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
 
-	out, err := execute(t, "cert", "request", "--public", public, "--subject", `CN=A\, Person,O=Agency,C=US`, "9c")
+	out, err := execute(t, "certificates", "request", "--public", public, "--subject", `CN=A\, Person,O=Agency,C=US`, "9c")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestCertRequestAndSelfSign(t *testing.T) {
 		t.Errorf("the request: %v, %s", err, csr.Subject)
 	}
 
-	if out, err := execute(t, "cert", "selfsign", "--public", public, "--subject", "CN=me", "--days", "30", "9c"); err != nil || !strings.Contains(out, "CN=me") {
+	if out, err := execute(t, "certificates", "selfsign", "--public", public, "--subject", "CN=me", "--days", "30", "9c"); err != nil || !strings.Contains(out, "CN=me") {
 		t.Fatalf("selfsign = %q, %v", out, err)
 	}
 	c, err := piv.Select(t.Context(), card)
@@ -208,7 +208,7 @@ func TestCertRequestAndSelfSign(t *testing.T) {
 	}
 	// 9D's key does not sign, SP 800-73-5 §3.2.4.
 	card.SetKey(piv.SlotKeyManagement, priv)
-	if _, err := execute(t, "cert", "request", "--public", public, "--subject", "CN=x", "9d"); err == nil {
+	if _, err := execute(t, "certificates", "request", "--public", public, "--subject", "CN=x", "9d"); err == nil {
 		t.Error("9D signed a request")
 	}
 }
@@ -280,19 +280,19 @@ func TestBio(t *testing.T) {
 	card.Set(piv.FacialImage{Record: raw})
 	t.Setenv("PIV_PIN", "123456")
 
-	out, err := execute(t, "bio", "show", "face")
+	out, err := execute(t, "biometrics", "show", "face")
 	if err != nil || !says(out, "record face: INCITS 385 facial images (001B:0501), signed") || !says(out, "face 1: JPEG 2000, 420×560") {
 		t.Errorf("show = %q, %v", out, err)
 	}
 	path := t.TempDir() + "/face.jp2"
-	if _, err := execute(t, "bio", "export", "--out", path, "face"); err != nil {
+	if _, err := execute(t, "biometrics", "export", "--out", path, "face"); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "jp2 bytes" {
 		t.Errorf("export wrote %q, %v", b, err)
 	}
 	roots := file(t, "roots.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}))
-	out, err = execute(t, "bio", "verify", "--roots", roots)
+	out, err = execute(t, "check", "signatures", "--roots", roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,12 +307,12 @@ func TestBio(t *testing.T) {
 // not an argument taken for a help topic.
 func TestHelpAfterArguments(t *testing.T) {
 	for _, args := range [][]string{
-		{"bio", "export", "face", "--help"},
-		{"key", "sign", "9c", "file", "--help"},
-		{"bio", "export", "--help"},
+		{"biometrics", "export", "face", "--help"},
+		{"keys", "sign", "9c", "file", "--help"},
+		{"biometrics", "export", "--help"},
 	} {
 		out, err := execute(t, args...)
-		if err != nil || !strings.Contains(out, "USAGE") || !strings.Contains(out, args[0]+" "+args[1]) {
+		if err != nil || !strings.Contains(out, "Usage:") || !strings.Contains(out, args[0]+" "+args[1]) {
 			t.Errorf("%v: %v\n%s", args, err, out)
 		}
 	}

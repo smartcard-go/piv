@@ -4,15 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg" // a facial image in JPEG, for --png
 	"image/png"
-	"io"
 	"strings"
-	"text/tabwriter"
 
+	"github.com/smartcard-go/iso7816/tlv"
 	_ "github.com/smartcard-go/jpeg2000" // a facial or iris image in JPEG 2000, for --png
 	"github.com/urfave/cli/v3"
 
@@ -23,13 +21,15 @@ import (
 // modality is a biometric object, as bio names it.
 type modality struct {
 	name   string
+	object tlv.Tag
 	read   func(context.Context, *piv.Card) ([]byte, error)
 	verify func(record []byte, chuid piv.CHUID, opts x509.VerifyOptions) (*x509.Certificate, error)
 }
 
 var modalities = []modality{
 	{
-		name: "fingerprints",
+		name:   "fingerprints",
+		object: piv.ObjectFingerprints,
 		read: func(ctx context.Context, c *piv.Card) ([]byte, error) {
 			f, err := c.Get[piv.Fingerprints](ctx)
 			if err != nil {
@@ -42,7 +42,8 @@ var modalities = []modality{
 		},
 	},
 	{
-		name: "face",
+		name:   "face",
+		object: piv.ObjectFacialImage,
 		read: func(ctx context.Context, c *piv.Card) ([]byte, error) {
 			f, err := c.Get[piv.FacialImage](ctx)
 			if err != nil {
@@ -55,7 +56,8 @@ var modalities = []modality{
 		},
 	},
 	{
-		name: "iris",
+		name:   "iris",
+		object: piv.ObjectIrisImages,
 		read: func(ctx context.Context, c *piv.Card) ([]byte, error) {
 			i, err := c.Get[piv.IrisImages](ctx)
 			if err != nil {
@@ -75,14 +77,18 @@ func modalityArg(cmd *cli.Command) (modality, error) {
 			return m, nil
 		}
 	}
+	if cmd.StringArg("modality") == "" {
+		return modality{}, usage("give the biometric: fingerprints, face or iris")
+	}
 	return modality{}, usage("%q is not a biometric: fingerprints, face or iris", cmd.StringArg("modality"))
 }
 
 func bioCommand() *cli.Command {
 	pinNote := " The card releases the biometrics only after the PIN, which is asked for, or read from PIV_PIN."
 	return &cli.Command{
-		Name:  "bio",
-		Usage: "the cardholder's biometrics, as SP 800-76-2 records them: show, export and verify",
+		Name:    "biometrics",
+		Aliases: []string{"bio"},
+		Usage:   "the cardholder's fingerprints, face and iris images",
 		Commands: []*cli.Command{
 			{
 				Name:          "show",
@@ -109,13 +115,6 @@ func bioCommand() *cli.Command {
 				},
 				Action: bioExport,
 			},
-			{
-				Name:        "verify",
-				Usage:       "check each biometric record's signature against the CHUID, as SP 800-76-2 §9.3 has it",
-				Description: "The CHUID's content signing certificate is validated against --roots." + pinNote,
-				Flags:       trustFlags(),
-				Action:      bioVerify,
-			},
 		},
 	}
 }
@@ -123,7 +122,7 @@ func bioCommand() *cli.Command {
 // readBiometricRaw reads m's record, verifying the PIN the card guards it
 // with.
 func readBiometricRaw(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) ([]byte, error) {
-	raw, err := readGuarded(ctx, c, prompt, func() ([]byte, error) { return m.read(ctx, c) })
+	raw, err := readGuarded(ctx, c, prompt, m.object, func() ([]byte, error) { return m.read(ctx, c) })
 	if err != nil {
 		return nil, prompt.explain(err)
 	}
@@ -230,63 +229,4 @@ func exportOf(r *biometric.Record, index int) ([]byte, error) {
 		return nil, usage("--index %d: the record holds %d images", index, len(images))
 	}
 	return images[index], nil
-}
-
-type bioVerifyJSON struct {
-	signatureJSON
-
-	Modality string `json:"modality"`
-	Present  bool   `json:"present"`
-}
-
-func bioVerify(ctx context.Context, cmd *cli.Command) error {
-	opts, err := verifyOptions(cmd)
-	if err != nil {
-		return err
-	}
-	var prompt pinPrompt
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		chuid, err := c.CHUID(ctx)
-		if err != nil {
-			return fmt.Errorf("the CHUID: %w", err)
-		}
-		if err := verifyPrimary(ctx, c, &prompt); err != nil {
-			return prompt.explain(err)
-		}
-		var results []bioVerifyJSON
-		var failed error
-		for _, m := range modalities {
-			res := bioVerifyJSON{Modality: m.name}
-			raw, err := m.read(ctx, c)
-			switch {
-			case errors.Is(err, piv.ErrNotFound):
-				results = append(results, res)
-				continue
-			case err != nil:
-				return err
-			}
-			res.Present = true
-			signer, err := m.verify(raw, *chuid, opts)
-			if err != nil {
-				res.Error, failed = err.Error(), errors.Join(failed, err)
-			} else {
-				res.Valid, res.Signer = true, signer.Subject.String()
-			}
-			results = append(results, res)
-		}
-		if err := report(cmd, results, func(w io.Writer) error {
-			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-			for _, r := range results {
-				what := "none"
-				if r.Present {
-					what = r.String()
-				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\n", r.Modality, what)
-			}
-			return tw.Flush()
-		}); err != nil {
-			return err
-		}
-		return failed
-	})
 }
