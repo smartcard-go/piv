@@ -37,7 +37,7 @@ func warnCleartext(what string) {
 		return
 	}
 	cleartext.warned = true
-	_, _ = fmt.Fprintf(cleartext.w, "warning: %s is sent over NFC unencrypted (--secure or --pair, where the card has them)\n", what)
+	_, _ = fmt.Fprintf(cleartext.w, "warning: %s is sent over NFC unencrypted\n", what)
 }
 
 // cleartextWarner warns before it sends a secret in the clear: the last
