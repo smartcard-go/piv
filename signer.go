@@ -20,19 +20,22 @@ type Signer struct{ r *remote }
 
 // Decrypter is the key in a key management slot, 9D or a retired one, for as
 // long as a program likes, as [Signer] is for a signing slot: a
-// [crypto.Decrypter] for an RSA key, and [Decrypter.ECDH] for an ECC one.
+// [crypto.Decrypter] for an RSA key, [Decrypter.ECDH] for an ECC one, and a
+// [crypto.Decapsulator] for a key encapsulation mechanism's.
 type Decrypter struct{ r *remote }
 
 var (
 	_ crypto.MessageSigner = (*Signer)(nil)
 	_ crypto.Decrypter     = (*Decrypter)(nil)
+	_ crypto.Decapsulator  = (*Decrypter)(nil)
 )
 
 // NewSigner is the key in slot s of the card t reaches, a signing slot. Its
 // public key is the slot's certificate's, read in one transaction now, or
 // [WithPublicKey]'s, and then t is not used until the key is. The options
-// are [WithPIN], [WithPublicKey], [WithChannel], and [WithSecureChannel] or
-// [WithSecureMessaging] to speak to the card through a secure channel.
+// are [WithPIN], [WithPublicKey], [WithChannel], [WithSecureChannel] or
+// [WithSecureMessaging] to speak to the card through a secure channel, and
+// [WithKeyAlgorithms] for a key of an algorithm from outside the package.
 //
 // ctx bounds the Signer's life, not only its making: once it is done, an
 // operation under way gives up, whether waiting for the card, for a PIN or
@@ -48,8 +51,10 @@ func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...
 	if err != nil {
 		return nil, err
 	}
-	if r.algorithm.sign == nil {
-		return nil, errorf("%v keys do not sign", r.algorithm.id)
+	switch r.algorithm.(type) {
+	case KeySigner, KeyMessageSigner:
+	default:
+		return nil, errorf("%v keys do not sign", r.algorithm.ID())
 	}
 	return &Signer{r}, nil
 }
@@ -64,8 +69,10 @@ func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, o 
 	if err != nil {
 		return nil, err
 	}
-	if r.algorithm.decrypt == nil && r.algorithm.agree == nil {
-		return nil, errorf("%v keys neither decrypt nor agree", r.algorithm.id)
+	switch r.algorithm.(type) {
+	case KeyDecrypter, KeyAgreer, KeyDecapsulator:
+	default:
+		return nil, errorf("%v keys neither decrypt, agree nor decapsulate", r.algorithm.ID())
 	}
 	return &Decrypter{r}, nil
 }
@@ -133,6 +140,27 @@ func (d *Decrypter) ECDH(ctx context.Context, peer *ecdh.PublicKey) ([]byte, err
 	})
 }
 
+// Decapsulate is the shared key ciphertext encapsulates to the key, as
+// [Key.Decapsulate] has it, in a transaction of its own, bounded by the
+// context the Decrypter was made with.
+func (d *Decrypter) Decapsulate(ciphertext []byte) ([]byte, error) {
+	return d.DecapsulateContext(context.Background(), ciphertext)
+}
+
+// DecapsulateContext is Decapsulate, bounded by ctx as well.
+func (d *Decrypter) DecapsulateContext(ctx context.Context, ciphertext []byte) ([]byte, error) {
+	return d.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
+		return k.Decapsulate(ctx, ciphertext, d.r.pin...)
+	})
+}
+
+// Encapsulator is the key's public key, where it is a key encapsulation
+// mechanism's, such as an *mlkem.EncapsulationKey768; nil where not.
+func (d *Decrypter) Encapsulator() crypto.Encapsulator {
+	e, _ := d.r.public.(crypto.Encapsulator)
+	return e
+}
+
 // remote is a key in a slot of a card reached through a Transport, used one
 // transaction at a time.
 type remote struct {
@@ -142,7 +170,7 @@ type remote struct {
 
 	slot      Slot
 	public    crypto.PublicKey
-	algorithm *keyAlgorithm
+	algorithm KeyAlgorithm
 	pin       []Option
 
 	// The PIN Card.PrimaryPIN found, kept from one transaction to the next
@@ -169,7 +197,7 @@ func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []O
 			return nil, err
 		}
 	}
-	a, err := keyAlgorithmOf(r.public)
+	a, err := keyAlgorithmOf(r.public, opts.algorithms)
 	if err != nil {
 		return nil, err
 	}

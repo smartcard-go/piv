@@ -319,6 +319,52 @@ Discovery Object and the BIT Group Template come in. `PutObject` writes one.
 value, err := card.Object(ctx, piv.ObjectKeyHistory) // C1 01 02 …: Get[piv.KeyHistory] reads it for you
 ```
 
+### Beyond the standard
+
+The package is SP 800-73 and nothing else, but what a card's maker adds is
+built on it from outside, without a change here:
+
+- **Commands of the maker's**, such as a serial number or an attestation:
+  `card.Channel()` sends them in the same transaction, the PIN or the
+  administrator already verified.
+- **Data objects of the maker's**: a type with `Tag`, `MarshalBinary` and
+  `UnmarshalBinary` is read and written with `card.Get` and `card.Put`.
+- **A secure channel of the maker's**, such as GlobalPlatform's SCP03 or
+  SCP11: `piv.WithSecureChannel`.
+- **Elements of the maker's in GENERATE ASYMMETRIC KEY PAIR**, such as a
+  PIN or touch policy: `piv.WithGenerationElements`.
+- **Key algorithms SP 800-78 does not list**, such as a maker's, or a
+  post-quantum one before NIST gives PIV any: a `piv.KeyAlgorithm`, given
+  with `piv.WithKeyAlgorithms`. It says which public keys are its and how
+  the card gives one, and what its keys do, built on `Key.Challenge` and
+  `Key.Exponentiate`, GENERAL AUTHENTICATE as SP 800-73-5 part 2 Appendix A
+  uses it:
+
+```go
+type mldsa65 struct{} // under an identifier of the card maker's
+
+func (mldsa65) ID() piv.Algorithm                 { return 0xF5 }
+func (mldsa65) Owns(pub crypto.PublicKey) bool    { … } // an *mldsa.PublicKey of ML-DSA-65
+func (mldsa65) ParsePublicKey(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
+	return mldsa.NewPublicKey(mldsa.MLDSA65(), t.Point)
+}
+func (mldsa65) SignMessage(ctx context.Context, k *piv.Key, msg []byte, _ crypto.SignerOpts, o []piv.Option) ([]byte, error) {
+	sig, err := k.Challenge(ctx, msg, o...) // the card signs; check it before returning it
+	…
+}
+
+s, err := piv.NewSigner(ctx, t, piv.SlotSignature, piv.WithKeyAlgorithms(mldsa65{}))
+sig, err := crypto.SignMessage(s, rand.Reader, msg, crypto.Hash(0))
+```
+
+What a key does is the interfaces its algorithm has: `KeySigner`,
+`KeyMessageSigner` (ML-DSA), `KeyDecrypter`, `KeyAgreer`, or
+`KeyDecapsulator` (ML-KEM, which `Key.Decapsulate` and a `Decrypter`, a
+`crypto.Decapsulator`, use). SP 800-78-5's own algorithms always come first:
+one from outside adds an algorithm, and never replaces one of the standard's.
+Algorithms are given where they are used, not registered for the program,
+since two makers may give one identifier different meanings.
+
 ### Test without a card
 
 Package `pivtest` is a PIV card in memory:

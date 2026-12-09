@@ -11,60 +11,112 @@ import (
 	"math/big"
 
 	"github.com/smartcard-go/piv/internal/pkcs1"
-	"github.com/smartcard-go/piv/internal/wire"
 )
 
-// keyAlgorithm is how the package uses a key of one asymmetric algorithm
-// through the card: how its public key is told and read, and what the card
-// does with the private key. Each algorithm is one entry of keyAlgorithms,
-// and another is another entry: [Card.KeyFor], [Card.GenerateKey],
-// [Card.Authenticate] and [Key]'s operations look it up rather than know it.
-type keyAlgorithm struct {
-	id Algorithm
+// KeyAlgorithm is how keys of one asymmetric algorithm are used through the
+// card: which public keys are its, and how the card's answer to GENERATE
+// ASYMMETRIC KEY PAIR gives one. The package has those of SP 800-78-5 table
+// 9. Another, such as a card maker's, or a post-quantum one before SP 800-78
+// lists any, comes from outside the package, given with [WithKeyAlgorithms];
+// SP 800-78-5's always come first, so one from outside adds an algorithm but
+// never replaces one of the standard's.
+//
+// What a key of the algorithm does, it does by implementing [KeySigner],
+// [KeyMessageSigner], [KeyDecrypter], [KeyAgreer] or [KeyDecapsulator], each
+// built on [Key.Challenge] or [Key.Exponentiate], GENERAL AUTHENTICATE as SP
+// 800-73-5 part 2 Appendix A uses it. Each should check the card's answer
+// before returning it, as the package's own algorithms do.
+type KeyAlgorithm interface {
+	// ID is the algorithm's identifier, as GENERAL AUTHENTICATE's P1 and
+	// GENERATE ASYMMETRIC KEY PAIR's mechanism (80) name it.
+	ID() Algorithm
 
-	// of reports whether public is a key of this algorithm.
-	of func(public crypto.PublicKey) bool
+	// Owns reports whether public is a key of the algorithm.
+	Owns(public crypto.PublicKey) bool
 
-	// parse reads a public key of this algorithm from the template GENERATE
-	// ASYMMETRIC KEY PAIR answers with, part 2 table 12.
-	parse func(t wire.PublicKeyTemplate) (crypto.PublicKey, error)
-
-	// challenge is the hash whose size a challenge to the key takes, for
-	// PKI-AUTH and PKI-CAK; zero for an algorithm that does not sign.
-	challenge crypto.Hash
-
-	// sign, decrypt and agree have the card use the private key, part 2
-	// Appendix A.4 and A.5, and check what it answers; nil where the
-	// algorithm does not do that. Their errors are wrapped by Key's.
-	sign    func(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error)
-	decrypt func(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error)
-	agree   func(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error)
+	// ParsePublicKey is the public key in t, as the card answered GENERATE
+	// ASYMMETRIC KEY PAIR for the algorithm.
+	ParsePublicKey(t PublicKeyTemplate) (crypto.PublicKey, error)
 }
 
-// keyAlgorithms are the asymmetric algorithms of SP 800-78-5 table 9.
-var keyAlgorithms = []*keyAlgorithm{
-	rsaAlgorithm(RSA1024, 1024),
-	rsaAlgorithm(RSA2048, 2048),
-	rsaAlgorithm(RSA3072, 3072),
-	eccAlgorithm(ECCP256, elliptic.P256(), crypto.SHA256),
-	eccAlgorithm(ECCP384, elliptic.P384(), crypto.SHA384),
+// PublicKeyTemplate is a public key as GENERATE ASYMMETRIC KEY PAIR answers
+// with it, in 7F49, SP 800-73-5 part 2 table 12: the elements the standard
+// names, and the whole template, for elements of a card maker's.
+type PublicKeyTemplate struct {
+	Modulus  []byte // 81: an RSA key's
+	Exponent []byte // 82: an RSA key's public exponent
+	Point    []byte // 86: an ECC key's point, 04 ‖ X ‖ Y, or another key's encoding
+	Raw      []byte // 7F49's value, every element
 }
 
-// keyAlgorithmFor is the algorithm id names, if it is an asymmetric one.
-func keyAlgorithmFor(id Algorithm) (*keyAlgorithm, bool) {
-	for _, a := range keyAlgorithms {
-		if a.id == id {
-			return a, true
+// KeySigner is an algorithm whose keys sign a digest, as [Key.Sign] has
+// them: SP 800-78-5's RSA and ECC.
+type KeySigner interface {
+	Sign(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error)
+}
+
+// KeyMessageSigner is an algorithm whose keys sign a message itself, rather
+// than its digest, as [Key.SignMessage] has them, such as ML-DSA. One that
+// is no [KeySigner] signs nothing else.
+type KeyMessageSigner interface {
+	SignMessage(ctx context.Context, k *Key, message []byte, opts crypto.SignerOpts, o []Option) ([]byte, error)
+}
+
+// KeyDecrypter is an algorithm whose keys decrypt, as [Key.Decrypt] has
+// them: SP 800-78-5's RSA.
+type KeyDecrypter interface {
+	Decrypt(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error)
+}
+
+// KeyAgreer is an algorithm whose keys agree a secret with ECDH, as
+// [Key.ECDH] has them: SP 800-78-5's ECC.
+type KeyAgreer interface {
+	ECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error)
+}
+
+// KeyDecapsulator is an algorithm of a key encapsulation mechanism, whose
+// keys decapsulate, as [Key.Decapsulate] has them, such as ML-KEM. SP
+// 800-78-5 lists none.
+type KeyDecapsulator interface {
+	Decapsulate(ctx context.Context, k *Key, ciphertext []byte, o []Option) ([]byte, error)
+}
+
+// challengeHasher is an algorithm whose keys sign a challenge of a hash of
+// its own: ECC on P-384's, SHA-384.
+type challengeHasher interface {
+	challengeHash() crypto.Hash
+}
+
+// standardAlgorithms are the asymmetric algorithms of SP 800-78-5 table 9.
+var standardAlgorithms = []KeyAlgorithm{
+	rsaAlgorithm{RSA1024, 1024},
+	rsaAlgorithm{RSA2048, 2048},
+	rsaAlgorithm{RSA3072, 3072},
+	eccAlgorithm{ECCP256, elliptic.P256(), crypto.SHA256},
+	eccAlgorithm{ECCP384, elliptic.P384(), crypto.SHA384},
+}
+
+// keyAlgorithmFor is the algorithm id names: the standard's, or else one of
+// extra.
+func keyAlgorithmFor(id Algorithm, extra []KeyAlgorithm) (KeyAlgorithm, bool) {
+	for _, list := range [][]KeyAlgorithm{standardAlgorithms, extra} {
+		for _, a := range list {
+			if a.ID() == id {
+				return a, true
+			}
 		}
 	}
 	return nil, false
 }
 
-// keyAlgorithmOf is the algorithm public is a key of.
-func keyAlgorithmOf(public crypto.PublicKey) (*keyAlgorithm, error) {
-	for _, a := range keyAlgorithms {
-		if a.of(public) {
-			return a, nil
+// keyAlgorithmOf is the algorithm public is a key of: the standard's, or
+// else one of extra.
+func keyAlgorithmOf(public crypto.PublicKey, extra []KeyAlgorithm) (KeyAlgorithm, error) {
+	for _, list := range [][]KeyAlgorithm{standardAlgorithms, extra} {
+		for _, a := range list {
+			if a.Owns(public) {
+				return a, nil
+			}
 		}
 	}
 	switch pub := public.(type) {
@@ -80,58 +132,52 @@ func keyAlgorithmOf(public crypto.PublicKey) (*keyAlgorithm, error) {
 	return nil, errorf("%w: %T", ErrUnsupportedKey, public)
 }
 
-// instead says what a key of the algorithm does where it does not do what
-// was asked, for an error.
-func (a *keyAlgorithm) instead() string {
-	switch {
-	case a.agree != nil:
+// instead says what a key of algorithm a does where it does not do what was
+// asked, for an error.
+func instead(a KeyAlgorithm) string {
+	switch a.(type) {
+	case KeyAgreer:
 		return "; agree a secret with ECDH"
-	case a.decrypt != nil:
+	case KeyDecrypter:
 		return "; decrypt with it"
+	case KeyDecapsulator:
+		return "; decapsulate with it"
 	}
 	return ""
-}
-
-// The algorithms' keys are used through GENERAL AUTHENTICATE, the request
-// in a template of part 2 table 7.
-func (k *Key) challenge(ctx context.Context, o []Option, request wire.KeyTemplate) ([]byte, error) {
-	return k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.response(ctx, k.algorithm.id, byte(k.slot), request)
-	})
 }
 
 // RSA, part 2 Appendix A.4 and A.5.1: the card applies the private key
 // alone, and the padding is made and taken off here.
 
-func rsaAlgorithm(id Algorithm, bits int) *keyAlgorithm {
-	return &keyAlgorithm{
-		id: id,
-		of: func(public crypto.PublicKey) bool {
-			pub, ok := public.(*rsa.PublicKey)
-			return ok && pub != nil && pub.N != nil && pub.N.BitLen() == bits
-		},
-		parse: func(t wire.PublicKeyTemplate) (crypto.PublicKey, error) {
-			if len(t.Modulus) == 0 || len(t.Exponent) == 0 {
-				return nil, errors.New("an RSA key without its modulus (81) and exponent (82)")
-			}
-			e := new(big.Int).SetBytes(t.Exponent)
-			if !e.IsInt64() || e.Int64() >= 1<<31 || e.Int64() < 3 {
-				return nil, errorf("a public exponent of %v", e)
-			}
-			pub := &rsa.PublicKey{N: new(big.Int).SetBytes(t.Modulus), E: int(e.Int64())}
-			if pub.N.BitLen() != bits {
-				return nil, errorf("an RSA key of %d bits for %v", pub.N.BitLen(), id)
-			}
-			return pub, nil
-		},
-		challenge: crypto.SHA256,
-		sign:      signRSA,
-		decrypt:   decryptRSA,
-	}
+type rsaAlgorithm struct {
+	id   Algorithm
+	bits int
 }
 
-func signRSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
-	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // of told it so
+func (a rsaAlgorithm) ID() Algorithm { return a.id }
+
+func (a rsaAlgorithm) Owns(public crypto.PublicKey) bool {
+	pub, ok := public.(*rsa.PublicKey)
+	return ok && pub != nil && pub.N != nil && pub.N.BitLen() == a.bits
+}
+
+func (a rsaAlgorithm) ParsePublicKey(t PublicKeyTemplate) (crypto.PublicKey, error) {
+	if len(t.Modulus) == 0 || len(t.Exponent) == 0 {
+		return nil, errors.New("an RSA key without its modulus (81) and exponent (82)")
+	}
+	e := new(big.Int).SetBytes(t.Exponent)
+	if !e.IsInt64() || e.Int64() >= 1<<31 || e.Int64() < 3 {
+		return nil, errorf("a public exponent of %v", e)
+	}
+	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(t.Modulus), E: int(e.Int64())}
+	if pub.N.BitLen() != a.bits {
+		return nil, errorf("an RSA key of %d bits for %v", pub.N.BitLen(), a.id)
+	}
+	return pub, nil
+}
+
+func (rsaAlgorithm) Sign(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
+	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // Owns told it so
 	var (
 		em  []byte
 		err error
@@ -149,7 +195,7 @@ func signRSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts,
 		return nil, err
 	}
 	em = leftPad(em, pub.Size()) // EMSA-PSS's is a byte shorter where the modulus is 8n+1 bits
-	sig, err := k.challenge(ctx, o, wire.KeyTemplate{Challenge: em})
+	sig, err := k.Challenge(ctx, em, o...)
 	if err != nil {
 		return nil, err
 	}
@@ -191,12 +237,12 @@ func leftPad(b []byte, size int) []byte {
 	return append(make([]byte, size-len(b), size), b...)
 }
 
-func decryptRSA(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error) {
-	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // of told it so
+func (rsaAlgorithm) Decrypt(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error) {
+	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // Owns told it so
 	if len(ciphertext) != pub.Size() {
 		return nil, rsa.ErrDecryption
 	}
-	em, err := k.challenge(ctx, o, wire.KeyTemplate{Challenge: ciphertext})
+	em, err := k.Challenge(ctx, ciphertext, o...)
 	defer clear(em)
 	if err != nil {
 		return nil, err
@@ -230,29 +276,31 @@ func decryptRSA(ctx context.Context, k *Key, ciphertext []byte, opts crypto.Decr
 // ECC, part 2 Appendix A.4 and A.5.2: the card signs a digest with ECDSA,
 // and computes the ECC CDH primitive.
 
-func eccAlgorithm(id Algorithm, curve elliptic.Curve, challenge crypto.Hash) *keyAlgorithm {
-	return &keyAlgorithm{
-		id: id,
-		of: func(public crypto.PublicKey) bool {
-			pub, ok := public.(*ecdsa.PublicKey)
-			return ok && pub != nil && pub.Curve == curve
-		},
-		parse: func(t wire.PublicKeyTemplate) (crypto.PublicKey, error) {
-			return ecdsa.ParseUncompressedPublicKey(curve, t.Point)
-		},
-		challenge: challenge,
-		sign:      signECDSA,
-		agree:     agreeECDH,
-	}
+type eccAlgorithm struct {
+	id        Algorithm
+	curve     elliptic.Curve
+	challenge crypto.Hash
 }
 
-func signECDSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
-	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // of told it so
+func (a eccAlgorithm) ID() Algorithm { return a.id }
+
+func (a eccAlgorithm) Owns(public crypto.PublicKey) bool {
+	pub, ok := public.(*ecdsa.PublicKey)
+	return ok && pub != nil && pub.Curve == a.curve
+}
+
+func (a eccAlgorithm) ParsePublicKey(t PublicKeyTemplate) (crypto.PublicKey, error) {
+	return ecdsa.ParseUncompressedPublicKey(a.curve, t.Point)
+}
+
+func (a eccAlgorithm) challengeHash() crypto.Hash { return a.challenge }
+
+func (eccAlgorithm) Sign(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
+	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // Owns told it so
 	if _, ok := opts.(*rsa.PSSOptions); ok {
 		return nil, errors.New("PSS is RSA's, and the key is ECC")
 	}
-	input := fitDigest(digest, (pub.Curve.Params().BitSize+7)/8)
-	sig, err := k.challenge(ctx, o, wire.KeyTemplate{Challenge: input})
+	sig, err := k.Challenge(ctx, fitDigest(digest, (pub.Curve.Params().BitSize+7)/8), o...)
 	if err != nil {
 		return nil, err
 	}
@@ -272,8 +320,8 @@ func fitDigest(digest []byte, size int) []byte {
 	return append(make([]byte, size-len(digest), size), digest...)
 }
 
-func agreeECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error) {
-	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // of told it so
+func (eccAlgorithm) ECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error) {
+	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // Owns told it so
 	own, err := pub.ECDH()
 	if err != nil {
 		return nil, err
@@ -281,7 +329,7 @@ func agreeECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([
 	if own.Curve() != peer.Curve() {
 		return nil, errors.New("the peer's key is on another curve")
 	}
-	z, err := k.challenge(ctx, o, wire.KeyTemplate{Exponentiation: peer.Bytes()})
+	z, err := k.Exponentiate(ctx, peer.Bytes(), o...)
 	if err != nil {
 		return nil, err
 	}

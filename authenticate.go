@@ -61,6 +61,9 @@ type options struct {
 	// secure sets up a secure channel over the card, the PIV application
 	// selected, and returns the Card that speaks through it.
 	secure func(ctx context.Context, c *Card, channel []ChannelOption) (*Card, error)
+
+	algorithms []KeyAlgorithm // from outside the package
+	generation []byte         // elements GenerateKey adds to its template
 }
 
 func optionsOf(o []Option) options {
@@ -83,6 +86,23 @@ func WithPublicKey(public crypto.PublicKey) Option {
 // takes in each transaction, such as [WithExtendedLength].
 func WithChannel(opts ...ChannelOption) Option {
 	return func(o *options) { o.channel = append(o.channel, opts...) }
+}
+
+// WithKeyAlgorithms gives algorithms from outside the package, beside SP
+// 800-78-5's, which come first: a card maker's, or a post-quantum one before
+// SP 800-78 lists any. [Do], [NewSigner] and [NewDecrypter] give them to
+// each Card, and [Card.Key], [Card.KeyFor] and [Card.GenerateKey] take them
+// for one key. See [KeyAlgorithm].
+func WithKeyAlgorithms(algorithms ...KeyAlgorithm) Option {
+	return func(o *options) { o.algorithms = append(o.algorithms, algorithms...) }
+}
+
+// WithGenerationElements has [Card.GenerateKey] add elements, BER-TLV
+// encoded, to its control reference template (AC), after the algorithm: a
+// card maker's, such as a policy for the new key, which SP 800-73-5 does not
+// define and the package does not look into.
+func WithGenerationElements(elements []byte) Option {
+	return func(o *options) { o.generation = append(o.generation, elements...) }
 }
 
 // WithSecureChannel has [Do], [NewSigner] and [NewDecrypter] speak to the

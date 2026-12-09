@@ -21,6 +21,8 @@ type Card struct {
 
 	primary Reference // the PIN PrimaryPIN found, once found
 	known   bool      // whether primary is
+
+	algorithms []KeyAlgorithm // from outside the package, given to Do or NewSigner
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
