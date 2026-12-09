@@ -20,7 +20,7 @@ const (
 	ApplicationPIN Reference = 0x80
 
 	// PUK is the PIN Unblocking Key, which resets the application PIN with
-	// [Card.ResetRetryCounter].
+	// [Card.UnblockPIN].
 	PUK Reference = 0x81
 
 	// PrimaryFingerOCC and SecondaryFingerOCC are on-card biometric

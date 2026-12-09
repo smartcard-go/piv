@@ -237,7 +237,7 @@ func issue(t *testing.T, card *pivtest.Card, signer *x509.Certificate, key crypt
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	values := map[tlv.Tag][]byte{}

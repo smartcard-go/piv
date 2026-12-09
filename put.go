@@ -15,7 +15,7 @@ import (
 // PutObject replaces a data object's value with PUT DATA, as SP 800-73-5 part
 // 2 §3.3.1 has it: the Discovery Object and the BIT Group Template in their
 // own tags, every other in 53. An empty value leaves the object empty, which
-// [Card.Read] reports as [ErrEmpty].
+// [Card.Object] reports as [ErrEmpty].
 //
 // The card wants the administrator authenticated, with
 // [Card.AuthenticateAdministrator]; without, PUT DATA fails with

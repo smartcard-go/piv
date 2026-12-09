@@ -125,7 +125,7 @@ func TestPutObject(t *testing.T) {
 	if err := c.PutObject(t.Context(), piv.ObjectPrintedInformation, value); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.Object(t.Context(), piv.ObjectPrintedInformation)

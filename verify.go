@@ -10,8 +10,8 @@ import (
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
-// Verify presents a PIN, or the pairing code, to the card, as SP 800-73-5
-// part 2 §3.2.1 has it. value is the PIN's digits, which Verify pads; it is
+// VerifyPIN presents a PIN, or the pairing code, to the card with VERIFY, as
+// SP 800-73-5 part 2 §3.2.1 has it. value is the PIN's digits, which VerifyPIN pads; it is
 // the caller's to clear, and the padded copy is cleared once sent.
 //
 // The pairing code is verified under secure messaging, on a
@@ -26,7 +26,7 @@ import (
 // [ErrBlocked]; and a reference the card does not have,
 // such as a Global PIN where the Discovery Object names none, with
 // [ErrReferenceDataNotFound].
-func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
+func (c *Card) VerifyPIN(ctx context.Context, ref Reference, value []byte) error {
 	if ref == PUK {
 		return errorf("%w: VERIFY does not take the PUK", ErrWrongReference)
 	}
@@ -63,17 +63,17 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 	if err == nil {
 		return VerificationStatus{Verified: true, Retries: -1}, nil
 	}
-	if s, ok := RefusalOf(err); ok {
+	if s, ok := VerificationStatusOf(err); ok {
 		return s, nil
 	}
 	return VerificationStatus{}, errorf("status of %v: %w", ref, err)
 }
 
-// RefusalOf is what err says of a reference the card refused, from
-// [Card.Verify], [Card.VerifyFinger], or an operation given a PIN with
+// VerificationStatusOf is what err says of a reference the card refused, from
+// [Card.VerifyPIN], [Card.VerifyFinger], or an operation given a PIN with
 // [WithPIN]: the tries left where the value was wrong, or that the reference
 // is blocked. ok is false where err is not such a refusal.
-func RefusalOf(err error) (s VerificationStatus, ok bool) {
+func VerificationStatusOf(err error) (s VerificationStatus, ok bool) {
 	if errors.Is(err, iso7816.ErrAuthenticationBlocked) {
 		return VerificationStatus{Blocked: true}, true
 	}
@@ -95,11 +95,26 @@ func (c *Card) ResetSecurityStatus(ctx context.Context, ref Reference) error {
 	return nil
 }
 
-// ChangeReferenceData replaces a PIN or the PUK, given its current value, as
-// SP 800-73-5 part 2 §3.2.2 has it. A wrong current value fails as [Card.Verify]
-// does, and costs a try; a new value the card does not accept, as
-// [ErrIncorrectData], and costs none.
-func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, next []byte) error {
+// ChangePIN replaces the PIN ref, [ApplicationPIN] or [GlobalPIN], given its
+// current value, with CHANGE REFERENCE DATA, as SP 800-73-5 part 2 §3.2.2
+// has it. A wrong current PIN fails as [Card.VerifyPIN] does, and costs a
+// try; a new PIN the card does not accept, with [ErrIncorrectData], and
+// costs none. Both are the caller's to clear.
+func (c *Card) ChangePIN(ctx context.Context, ref Reference, current, next []byte) error {
+	if ref != ApplicationPIN && ref != GlobalPIN {
+		return errorf("%w: %v is not a PIN; ChangePUK changes the PUK", ErrWrongReference, ref)
+	}
+	return c.changeReferenceData(ctx, ref, current, next)
+}
+
+// ChangePUK replaces the PUK, given its current value, as [Card.ChangePIN]
+// replaces a PIN. A PUK is 8 bytes of any value.
+func (c *Card) ChangePUK(ctx context.Context, current, next []byte) error {
+	return c.changeReferenceData(ctx, PUK, current, next)
+}
+
+// changeReferenceData sends CHANGE REFERENCE DATA for ref.
+func (c *Card) changeReferenceData(ctx context.Context, ref Reference, current, next []byte) error {
 	data, err := appendReferenceData(make([]byte, 0, 2*maxPIN), ref, current)
 	if err == nil {
 		data, err = appendReferenceData(data, ref, next)
@@ -114,11 +129,11 @@ func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, 
 	return nil
 }
 
-// ResetRetryCounter unblocks the application PIN with the PUK and sets it to
-// newPIN, as SP 800-73-5 part 2 §3.2.3 has it. A wrong PUK fails with an error
+// UnblockPIN unblocks the application PIN with the PUK and sets it to
+// newPIN, with RESET RETRY COUNTER, as SP 800-73-5 part 2 §3.2.3 has it. A wrong PUK fails with an error
 // matching [ErrVerificationFailed] and costs one of the PUK's tries.
 // The PIN's security status is unchanged: verify the new PIN to use it.
-func (c *Card) ResetRetryCounter(ctx context.Context, puk, newPIN []byte) error {
+func (c *Card) UnblockPIN(ctx context.Context, puk, newPIN []byte) error {
 	data, err := appendReferenceData(make([]byte, 0, lengthPUK+maxPIN), PUK, puk)
 	if err == nil {
 		data, err = appendReferenceData(data, ApplicationPIN, newPIN)

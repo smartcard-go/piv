@@ -66,7 +66,7 @@ func secure(ctx context.Context, cmd *cli.Command, c *piv.Card) (*piv.Card, erro
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Verify(ctx, piv.PairingCodeReference, code); err != nil {
+		if err := s.VerifyPIN(ctx, piv.PairingCodeReference, code); err != nil {
 			msg := "the pairing code: " + explain(err)
 			if errors.Is(err, iso7816.ErrAuthenticationFailed) {
 				msg = "the pairing code is wrong: the virtual contact interface stays closed"
@@ -278,7 +278,7 @@ func occVerify(ctx context.Context, cmd *cli.Command) error {
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		if err := c.VerifyFinger(ctx, ref, minutiae); err != nil {
-			if r, _ := piv.RefusalOf(err); errors.Is(err, iso7816.ErrVerificationFailed) {
+			if r, _ := piv.VerificationStatusOf(err); errors.Is(err, iso7816.ErrVerificationFailed) {
 				return explained{msg: fmt.Sprintf("the finger does not match: %d tries left", r.Retries), err: err}
 			}
 			return err

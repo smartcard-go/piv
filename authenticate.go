@@ -86,7 +86,7 @@ func (c *Card) withPIN(ctx context.Context, o []KeyOption, op func() ([]byte, er
 	if err != nil {
 		return nil, errorf("the %v: %w", ref, err)
 	}
-	if err := c.Verify(ctx, ref, pin); err != nil {
+	if err := c.VerifyPIN(ctx, ref, pin); err != nil {
 		return nil, err
 	}
 	return op()

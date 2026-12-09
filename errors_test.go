@@ -26,9 +26,10 @@ func TestRefusalsAreMatchable(t *testing.T) {
 		err  error
 		want error
 	}{
-		{"VERIFY of the PUK", c.Verify(ctx, piv.PUK, []byte("12345678")), piv.ErrWrongReference},
+		{"VERIFY of the PUK", c.VerifyPIN(ctx, piv.PUK, []byte("12345678")), piv.ErrWrongReference},
 		{"a PIN to VerifyFinger", c.VerifyFinger(ctx, piv.ApplicationPIN, []byte{1, 2, 3}), piv.ErrWrongReference},
-		{"a short PIN", c.Verify(ctx, piv.ApplicationPIN, []byte("123")), piv.ErrReferenceData},
+		{"a short PIN", c.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123")), piv.ErrReferenceData},
+		{"the PUK to ChangePIN", c.ChangePIN(ctx, piv.PUK, []byte("12345678"), []byte("87654321")), piv.ErrWrongReference},
 		{"a slot that is none", second(c.KeyFor(0x01, nil)), piv.ErrNotForSlot},
 		{"a certificate of a slot that is none", second(c.Certificate(ctx, 0x01)), piv.ErrNotForSlot},
 		{"putting a certificate in a slot that is none", c.DeleteCertificate(ctx, 0x01), piv.ErrNotForSlot},
@@ -82,7 +83,7 @@ func TestErrorsSayPIVOnce(t *testing.T) {
 		{"an empty object", second(c.Get[piv.KeyHistory](ctx))},
 		{"a wrong PIN to sign", second(key.Sign(ctx, digest[:], crypto.SHA256, pin("654321")))},
 		{"a malformed PIN to sign", second(key.Sign(ctx, digest[:], crypto.SHA256, pin("1")))},
-		{"a malformed PIN", c.Verify(ctx, piv.ApplicationPIN, []byte("1"))},
+		{"a malformed PIN", c.VerifyPIN(ctx, piv.ApplicationPIN, []byte("1"))},
 		{"an element too long to put", c.Put(ctx, &piv.PrintedInformation{Name: strings.Repeat("x", 200), Expiry: time.Now()})},
 		{"a finger with no BIT", c.VerifyFinger(ctx, piv.PrimaryFingerOCC, []byte{1, 2, 3})},
 		{"an unsigned CHUID", second2(unsigned.VerifySignature(x509.VerifyOptions{}))},
@@ -113,7 +114,7 @@ func TestTheCardsRefusalsByThisPackagesNames(t *testing.T) {
 	if _, err := c.Certificate(t.Context(), piv.SlotAuthentication); !errors.Is(err, piv.ErrNotFound) {
 		t.Errorf("an empty slot: %v", err)
 	}
-	err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("654321"))
+	err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("654321"))
 	s, ok := errors.AsType[piv.Status](err)
 	if n, wrong := s.RetriesLeft(); !ok || !wrong || n != 2 || !errors.Is(err, piv.ErrVerificationFailed) {
 		t.Errorf("a wrong PIN: %v", err)

@@ -83,7 +83,7 @@ func exitCode(err error) int {
 // blocked reports whether err is a blocked PIN or PUK, or a wrong one that
 // used the last try.
 func blocked(err error) bool {
-	r, _ := piv.RefusalOf(err)
+	r, _ := piv.VerificationStatusOf(err)
 	return r.Blocked
 }
 

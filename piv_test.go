@@ -204,23 +204,18 @@ func TestDiscovery(t *testing.T) {
 	}
 }
 
-func TestReadParsesAnyObject(t *testing.T) {
+func TestObjectReadsAnyObject(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetObject(piv.ObjectKeyHistory, tlv.Append(nil, 0xC1, []byte{0x02}))
+	card.SetObject(0x5FFF10, []byte{0x01, 0x01, 0x2A}) // a tag of the card maker's
 	c := selected(t, card)
-	onCard, err := c.Read(t.Context(), piv.ObjectKeyHistory, func(value []byte) (int, error) {
-		n, ok := tlv.Find(value, 0xC1)
-		if !ok {
-			return 0, errors.New("no C1")
-		}
-		return int(n[0]), nil
-	})
-	if err != nil || onCard != 2 {
-		t.Errorf("Read = %d, %v", onCard, err)
-	}
 	raw, err := c.Object(t.Context(), piv.ObjectKeyHistory)
 	if err != nil || !slices.Equal(raw, []byte{0xC1, 0x01, 0x02}) {
 		t.Errorf("Object = % X, %v", raw, err)
+	}
+	raw, err = c.Object(t.Context(), 0x5FFF10)
+	if err != nil || !slices.Equal(raw, []byte{0x01, 0x01, 0x2A}) {
+		t.Errorf("Object of a maker's tag = % X, %v", raw, err)
 	}
 }
 

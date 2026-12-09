@@ -92,7 +92,7 @@ func KeyEstablishmentSlots() iter.Seq[Slot] {
 }
 
 // CertificateObject is the data object that holds the slot's certificate, for
-// [Card.Read] or [Card.Object].
+// [Card.Object].
 func (s Slot) CertificateObject() (Tag, bool) {
 	switch s {
 	case SlotAuthentication:

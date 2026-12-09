@@ -26,7 +26,7 @@ func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, erro
 	if !ok {
 		return nil, errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
-	return c.Read(ctx, object, parseCertificate)
+	return c.readAs(ctx, object, parseCertificate)
 }
 
 // SlotCertificate is a slot and the certificate in it.

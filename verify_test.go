@@ -21,7 +21,7 @@ import (
 func TestVerifyTheApplicationPIN(t *testing.T) {
 	card := pivtest.NewCard()
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if !card.Verified(piv.ApplicationPIN) {
@@ -44,7 +44,7 @@ func TestAPINIsPaddedWithFF(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := []byte("123456")
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, pin); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, pin); err != nil {
 		t.Fatal(err)
 	}
 	if string(pin) != "123456" {
@@ -58,19 +58,19 @@ func TestAPINIsPaddedWithFF(t *testing.T) {
 func TestAWrongPINCostsATryAndSaysHowManyRemain(t *testing.T) {
 	card := pivtest.NewCard()
 	c := selected(t, card)
-	err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("654321"))
+	err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("654321"))
 	s, ok := errors.AsType[iso7816.Status](err)
 	if n, failed := s.RetriesLeft(); !ok || !failed || n != 2 || !errors.Is(err, iso7816.ErrVerificationFailed) {
 		t.Fatalf("Verify = %v, want a failed verification with 2 tries left", err)
 	}
-	if r, ok := piv.RefusalOf(err); !ok || r.Retries != 2 || r.Blocked {
-		t.Errorf("RefusalOf = %+v, %v", r, ok)
+	if r, ok := piv.VerificationStatusOf(err); !ok || r.Retries != 2 || r.Blocked {
+		t.Errorf("VerificationStatusOf = %+v, %v", r, ok)
 	}
 	st, err := c.VerificationStatus(t.Context(), piv.ApplicationPIN)
 	if err != nil || st.Verified || st.Retries != 2 || st.Blocked {
 		t.Errorf("VerificationStatus = %+v, %v", st, err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil || card.Retries(piv.ApplicationPIN) != 3 {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil || card.Retries(piv.ApplicationPIN) != 3 {
 		t.Errorf("the right PIN did not reset the counter: %v, %d left", err, card.Retries(piv.ApplicationPIN))
 	}
 }
@@ -79,19 +79,19 @@ func TestABlockedPIN(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetPIN("123456", 1)
 	c := selected(t, card)
-	err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("000000"))
-	if r, ok := piv.RefusalOf(err); !ok || !r.Blocked || r.Retries != 0 {
-		t.Errorf("RefusalOf the last try = %+v, %v", r, ok)
+	err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("000000"))
+	if r, ok := piv.VerificationStatusOf(err); !ok || !r.Blocked || r.Retries != 0 {
+		t.Errorf("VerificationStatusOf the last try = %+v, %v", r, ok)
 	}
-	err = c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456"))
+	err = c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456"))
 	if !errors.Is(err, iso7816.ErrAuthenticationBlocked) {
 		t.Errorf("Verify of a blocked PIN = %v, want ErrAuthenticationBlocked", err)
 	}
-	if r, ok := piv.RefusalOf(err); !ok || !r.Blocked {
-		t.Errorf("RefusalOf a blocked PIN = %+v, %v", r, ok)
+	if r, ok := piv.VerificationStatusOf(err); !ok || !r.Blocked {
+		t.Errorf("VerificationStatusOf a blocked PIN = %+v, %v", r, ok)
 	}
-	if _, ok := piv.RefusalOf(iso7816.ErrFileNotFound); ok {
-		t.Error("RefusalOf an error that is no refusal is ok")
+	if _, ok := piv.VerificationStatusOf(iso7816.ErrFileNotFound); ok {
+		t.Error("VerificationStatusOf an error that is no refusal is ok")
 	}
 	st, err := c.VerificationStatus(t.Context(), piv.ApplicationPIN)
 	if err != nil || !st.Blocked || st.Retries != 0 {
@@ -111,14 +111,14 @@ func TestMalformedReferenceDataIsNotSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, pin := range map[string]string{"five digits": "12345", "nine digits": "123456789", "a letter": "12345a", "empty": ""} {
-		if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte(pin)); !errors.Is(err, piv.ErrReferenceData) {
+		if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte(pin)); !errors.Is(err, piv.ErrReferenceData) {
 			t.Errorf("%s: Verify = %v, want ErrReferenceData", name, err)
 		}
 	}
-	if err := c.ResetRetryCounter(t.Context(), []byte("1234567"), []byte("123456")); !errors.Is(err, piv.ErrReferenceData) {
+	if err := c.UnblockPIN(t.Context(), []byte("1234567"), []byte("123456")); !errors.Is(err, piv.ErrReferenceData) {
 		t.Errorf("a PUK of 7 bytes: %v", err)
 	}
-	if err := c.Verify(t.Context(), piv.PUK, []byte("12345678")); err == nil {
+	if err := c.VerifyPIN(t.Context(), piv.PUK, []byte("12345678")); err == nil {
 		t.Error("VERIFY was sent the PUK")
 	}
 	if err := card.Done(); err != nil {
@@ -129,7 +129,7 @@ func TestMalformedReferenceDataIsNotSent(t *testing.T) {
 func TestResetSecurityStatus(t *testing.T) {
 	card := pivtest.NewCard()
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.ResetSecurityStatus(t.Context(), piv.ApplicationPIN); err != nil {
@@ -143,36 +143,36 @@ func TestResetSecurityStatus(t *testing.T) {
 func TestChangeThePINAndThePUK(t *testing.T) {
 	card := pivtest.NewCard()
 	c := selected(t, card)
-	if err := c.ChangeReferenceData(t.Context(), piv.ApplicationPIN, []byte("123456"), []byte("24681357")); err != nil {
+	if err := c.ChangePIN(t.Context(), piv.ApplicationPIN, []byte("123456"), []byte("24681357")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("24681357")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("24681357")); err != nil {
 		t.Errorf("the new PIN does not verify: %v", err)
 	}
-	if err := c.ChangeReferenceData(t.Context(), piv.PUK, []byte("12345678"), []byte{0x00, 0xFF, 0x10, 0x80, 0x7F, 0x01, 0xFE, 0x02}); err != nil {
+	if err := c.ChangePUK(t.Context(), []byte("12345678"), []byte{0x00, 0xFF, 0x10, 0x80, 0x7F, 0x01, 0xFE, 0x02}); err != nil {
 		t.Errorf("a PUK of any 8 bytes was refused: %v", err)
 	}
-	err := c.ChangeReferenceData(t.Context(), piv.ApplicationPIN, []byte("000000"), []byte("111111"))
+	err := c.ChangePIN(t.Context(), piv.ApplicationPIN, []byte("000000"), []byte("111111"))
 	if !errors.Is(err, iso7816.ErrVerificationFailed) || card.Retries(piv.ApplicationPIN) != 2 {
 		t.Errorf("a wrong current PIN: %v, %d left", err, card.Retries(piv.ApplicationPIN))
 	}
 }
 
-func TestResetRetryCounterUnblocksThePIN(t *testing.T) {
+func TestUnblockPIN(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetPIN("123456", 1)
 	c := selected(t, card)
-	_ = c.Verify(t.Context(), piv.ApplicationPIN, []byte("000000"))
-	if err := c.ResetRetryCounter(t.Context(), []byte("12345678"), []byte("987654")); err != nil {
+	_ = c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("000000"))
+	if err := c.UnblockPIN(t.Context(), []byte("12345678"), []byte("987654")); err != nil {
 		t.Fatal(err)
 	}
 	if card.Verified(piv.ApplicationPIN) {
 		t.Error("RESET RETRY COUNTER set the PIN's security status, which it leaves alone")
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("987654")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("987654")); err != nil {
 		t.Errorf("the new PIN does not verify: %v", err)
 	}
-	err := c.ResetRetryCounter(t.Context(), []byte("87654321"), []byte("123456"))
+	err := c.UnblockPIN(t.Context(), []byte("87654321"), []byte("123456"))
 	if !errors.Is(err, iso7816.ErrVerificationFailed) || card.Retries(piv.PUK) != 2 {
 		t.Errorf("a wrong PUK: %v, %d left", err, card.Retries(piv.PUK))
 	}
@@ -180,7 +180,7 @@ func TestResetRetryCounterUnblocksThePIN(t *testing.T) {
 
 func TestTheGlobalPINIsOnlyThereWhereDiscoverySaysSo(t *testing.T) {
 	c := selected(t, pivtest.NewCard())
-	if err := c.Verify(t.Context(), piv.GlobalPIN, []byte("123456")); !errors.Is(err, iso7816.ErrReferenceDataNotFound) {
+	if err := c.VerifyPIN(t.Context(), piv.GlobalPIN, []byte("123456")); !errors.Is(err, iso7816.ErrReferenceDataNotFound) {
 		t.Errorf("Verify of a Global PIN the card has not = %v, want 6A88", err)
 	}
 	if ref, err := c.PrimaryPIN(t.Context()); err != nil || ref != piv.ApplicationPIN {
@@ -193,7 +193,7 @@ func TestTheGlobalPINIsOnlyThereWhereDiscoverySaysSo(t *testing.T) {
 	if ref, err := c.PrimaryPIN(t.Context()); err != nil || ref != piv.GlobalPIN {
 		t.Errorf("PrimaryPIN = %v, %v; want the Global PIN", ref, err)
 	}
-	if err := c.Verify(t.Context(), piv.GlobalPIN, []byte("112233")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.GlobalPIN, []byte("112233")); err != nil {
 		t.Errorf("Verify of the Global PIN = %v", err)
 	}
 }
@@ -206,7 +206,7 @@ func TestAGuardedObjectNeedsThePIN(t *testing.T) {
 	if _, err := c.Object(t.Context(), piv.ObjectPrintedInformation); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Fatalf("Object = %v, want ErrSecurityNotSatisfied", err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Object(t.Context(), piv.ObjectPrintedInformation); err != nil {
@@ -219,7 +219,7 @@ func TestAGuardedObjectNeedsThePIN(t *testing.T) {
 func TestSelectingAnUnknownAIDLeavesTheStatus(t *testing.T) {
 	card := pivtest.NewCard()
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Channel().Send(t.Context(), iso7816.Select([]byte{0xA0, 0x00, 0x00, 0x09, 0x99})); !errors.Is(err, iso7816.ErrFileNotFound) {

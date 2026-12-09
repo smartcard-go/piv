@@ -68,7 +68,7 @@ func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Referenc
 // explainPIN says what a failed PIN means, in words, keeping the cause.
 func explainPIN(ref piv.Reference, err error) error {
 	say := func(format string, args ...any) error { return explained{msg: fmt.Sprintf(format, args...), err: err} }
-	switch r, _ := piv.RefusalOf(err); {
+	switch r, _ := piv.VerificationStatusOf(err); {
 	case errors.Is(err, iso7816.ErrVerificationFailed):
 		if r.Blocked && ref == piv.ApplicationPIN {
 			return say("wrong %v, which is now blocked: set a new one with piv pin unblock", ref)
@@ -100,7 +100,7 @@ func pinVerify(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 		defer clear(pin)
-		if err := c.Verify(ctx, ref, pin); err != nil {
+		if err := c.VerifyPIN(ctx, ref, pin); err != nil {
 			return explainPIN(ref, err)
 		}
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v verified\n", ref)
@@ -135,7 +135,11 @@ func change(ctx context.Context, cmd *cli.Command, c *piv.Card, ref piv.Referenc
 		return err
 	}
 	defer clear(next)
-	if err := c.ChangeReferenceData(ctx, ref, current, next); err != nil {
+	replace := func() error { return c.ChangePIN(ctx, ref, current, next) }
+	if ref == piv.PUK {
+		replace = func() error { return c.ChangePUK(ctx, current, next) }
+	}
+	if err := replace(); err != nil {
 		return explainPIN(ref, err)
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, "%v changed\n", ref)
@@ -154,7 +158,7 @@ func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 		defer clear(pin)
-		if err := c.ResetRetryCounter(ctx, puk, pin); err != nil {
+		if err := c.UnblockPIN(ctx, puk, pin); err != nil {
 			return explainPIN(piv.PUK, err)
 		}
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", piv.ApplicationPIN)

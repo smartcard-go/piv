@@ -27,7 +27,7 @@ func roundTrip[T any, P interface {
 	if err := c.Put(t.Context(), v); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.Get[T, P](t.Context())
@@ -199,7 +199,7 @@ func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
 	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(tlv.Append(nil, 0x01, []byte("A. Person")), 0x04, []byte("2030JAN01")))
 	card.SetObject(piv.ObjectKeyHistory, tlv.Append(nil, 0xC1, []byte{2}))
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	p, err := c.Get[piv.PrintedInformation](t.Context())

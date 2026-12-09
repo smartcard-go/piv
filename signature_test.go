@@ -264,7 +264,7 @@ func TestTheSecurityObjectVouchesForTheObjects(t *testing.T) {
 	is := newIssuer(t)
 	card, _ := issuedCard(t, is)
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	checked, err := c.VerifySecurityObject(t.Context(), is.verify)
@@ -282,7 +282,7 @@ func TestASplicedObjectIsCaught(t *testing.T) {
 	card, _ := issuedCard(t, is)
 	card.Set(piv.PrintedInformation{Name: "Someone Else", Expiry: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)})
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.VerifySecurityObject(t.Context(), is.verify); !errors.Is(err, piv.ErrSignature) {
@@ -299,7 +299,7 @@ func TestASecurityObjectSignedByAnotherKey(t *testing.T) {
 	}
 	card.Set(so)
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.VerifySecurityObject(t.Context(), is.verify); !errors.Is(err, piv.ErrSignature) {
@@ -322,7 +322,7 @@ func TestAHashOfTheWrappedObjectIsTaken(t *testing.T) {
 	}
 	card.Set(so)
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.VerifySecurityObject(t.Context(), is.verify); err != nil {
@@ -363,7 +363,7 @@ func TestASecurityObjectUnderThe1327Arc(t *testing.T) {
 	so.SignedData = der
 	card.Set(so)
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.VerifySecurityObject(t.Context(), is.verify); err != nil {

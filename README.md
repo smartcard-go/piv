@@ -82,20 +82,19 @@ pin := []byte("123456")
 defer clear(pin)
 
 ref, err := card.PrimaryPIN(ctx) // the Global PIN, where Discovery puts it first
-err = card.Verify(ctx, ref, pin)
-if s, ok := errors.AsType[piv.Status](err); ok {
-	if n, wrong := s.RetriesLeft(); wrong {
-		fmt.Println(n, "tries left") // 0 is blocked: piv.ErrBlocked
-	}
+err = card.VerifyPIN(ctx, ref, pin)
+if st, ok := piv.VerificationStatusOf(err); ok {
+	fmt.Println(st.Retries, "tries left, blocked:", st.Blocked) // or errors.Is(err, piv.ErrBlocked)
 }
 
-st, err := card.VerificationStatus(ctx, piv.ApplicationPIN)  // verified, or the tries left
-err = card.ChangeReferenceData(ctx, piv.ApplicationPIN, pin, newPIN)
-err = card.ResetRetryCounter(ctx, puk, newPIN)               // unblock with the PUK
-err = card.ResetSecurityStatus(ctx, piv.ApplicationPIN)      // forget the PIN
+st, err := card.VerificationStatus(ctx, piv.ApplicationPIN) // verified, or the tries left
+err = card.ChangePIN(ctx, piv.ApplicationPIN, pin, newPIN)
+err = card.ChangePUK(ctx, puk, newPUK)
+err = card.UnblockPIN(ctx, puk, newPIN)                     // with the PUK
+err = card.ResetSecurityStatus(ctx, piv.ApplicationPIN)     // forget the PIN
 ```
 
-A PIN is 6 to 8 digits, which `Verify` pads with `FF`; a PUK is any 8 bytes.
+A PIN is 6 to 8 digits, which `VerifyPIN` pads with `FF`; a PUK is any 8 bytes.
 What breaks SP 800-73-5 §2.4.3 is `piv.ErrReferenceData`, and never reaches
 the card. The padded copy is cleared once sent; the caller's value is theirs
 to clear.
@@ -186,7 +185,7 @@ card. Both are checked with [`cms`](https://github.com/smartcard-go/cms):
 chuid, err := card.CHUID(ctx)
 signer, chains, err := chuid.VerifySignature(x509.VerifyOptions{Roots: pivRoots})
 
-err = card.Verify(ctx, piv.ApplicationPIN, pin)                  // some hashed objects need it
+err = card.VerifyPIN(ctx, piv.ApplicationPIN, pin)               // some hashed objects need it
 checked, err := card.VerifySecurityObject(ctx, x509.VerifyOptions{Roots: pivRoots})
 ```
 
@@ -245,8 +244,8 @@ s, err := card.SecureMessaging(ctx, piv.SecureMessagingOptions{
 })
 id := s.CardUUID()                                            // SM-AUTH: the CVC's subject
 
-err = s.Verify(ctx, piv.PairingCodeReference, []byte("12345678")) // opens the VCI, contactless
-err = s.Verify(ctx, piv.ApplicationPIN, pin)                     // then the PIN, over it
+err = s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("12345678")) // opens the VCI, contactless
+err = s.VerifyPIN(ctx, piv.ApplicationPIN, pin)                     // then the PIN, over it
 err = s.VerifyFinger(ctx, piv.PrimaryFingerOCC, minutiae)        // or on-card comparison
 ```
 
@@ -259,17 +258,12 @@ capture device's work.
 
 ### Any data object
 
-`Read` is a generic method: it reads one of SP 800-73-5's data objects with
-GET DATA and returns what your parse function makes of its value.
+`Object` reads any data object with GET DATA, a card maker's included, and
+returns its value: the contents of its 53 wrapper, or of the 7E or 7F61 the
+Discovery Object and the BIT Group Template come in. `PutObject` writes one.
 
 ```go
-history, err := card.Read(ctx, piv.ObjectKeyHistory, func(value []byte) (int, error) {
-	n, ok := tlv.Find(value, 0xC1) // keys on the card with off-card certificates
-	if !ok {
-		return 0, errors.New("no count")
-	}
-	return int(n[0]), nil
-})
+value, err := card.Object(ctx, piv.ObjectKeyHistory) // C1 01 02 …: Get[piv.KeyHistory] reads it for you
 ```
 
 ### Test without a card

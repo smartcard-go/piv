@@ -167,7 +167,7 @@ func verifyPrimary(ctx context.Context, c *piv.Card, prompt *pinPrompt) error {
 		return err
 	}
 	defer clear(pin)
-	return c.Verify(ctx, ref, pin)
+	return c.VerifyPIN(ctx, ref, pin)
 }
 
 func objectPutJSON(ctx context.Context, cmd *cli.Command) error {

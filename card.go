@@ -45,7 +45,7 @@ func (c *Card) Application() Application { return c.app }
 // does not send itself, such as a vendor's.
 func (c *Card) Channel() *iso7816.Channel { return c.ch }
 
-// The data objects of SP 800-73-5 part 1, table 3, for [Card.Read]. The
+// The data objects of SP 800-73-5 part 1, table 3, for [Card.Object]. The
 // certificate of each key slot is [Slot.CertificateObject]. The card releases
 // those marked PIN only after the PIN is verified.
 const (
@@ -77,12 +77,9 @@ func wrapper(object Tag) Tag {
 // It matches [ErrNotFound], as a missing one does.
 var ErrEmpty error = errEmpty{}
 
-// Read reads a data object with GET DATA and returns what parse makes of its
-// value: the contents of its 53 wrapper, or of the 7E or 7F61 that the
-// Discovery Object and the BIT Group Template come in. A
-// missing object fails with [ErrNotFound], and one the card guards
-// with [ErrSecurityNotSatisfied]. The value aliases the card's answer.
-func (c *Card) Read[T any](ctx context.Context, object Tag, parse func(value []byte) (T, error)) (T, error) {
+// readAs reads a data object with GET DATA and returns what parse makes of
+// its value, as [Card.Object] returns it.
+func (c *Card) readAs[T any](ctx context.Context, object Tag, parse func(value []byte) (T, error)) (T, error) {
 	var zero T
 	value, err := c.read(ctx, object)
 	if err != nil {
@@ -95,7 +92,12 @@ func (c *Card) Read[T any](ctx context.Context, object Tag, parse func(value []b
 	return v, nil
 }
 
-// Object reads a data object's value as bytes: Read with no parsing.
+// Object reads a data object with GET DATA, one of SP 800-73-5's or a card
+// maker's, and returns its value: the contents of its 53 wrapper, or of the
+// 7E or 7F61 that the Discovery Object and the BIT Group Template come in.
+// [Card.Get] reads one of SP 800-73-5's into its type. A missing object
+// fails with [ErrNotFound], an empty one with [ErrEmpty], and one the card
+// guards with [ErrSecurityNotSatisfied].
 func (c *Card) Object(ctx context.Context, object Tag) ([]byte, error) {
 	return c.read(ctx, object)
 }

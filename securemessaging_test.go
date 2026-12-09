@@ -69,13 +69,13 @@ func TestSecureMessaging(t *testing.T) {
 			if !got.Equal(cert) {
 				t.Error("the certificate read under secure messaging is not the card's")
 			}
-			if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+			if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 				t.Fatal(err)
 			}
 			if !card.Verified(piv.ApplicationPIN) {
 				t.Error("the PIN verified under secure messaging is not verified")
 			}
-			if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("654321")); !errors.Is(err, iso7816.ErrVerificationFailed) {
+			if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("654321")); !errors.Is(err, iso7816.ErrVerificationFailed) {
 				t.Errorf("a wrong PIN: %v", err)
 			}
 			if s.Err() != nil || !card.SecureMessaging() {
@@ -214,27 +214,27 @@ func TestTheVirtualContactInterface(t *testing.T) {
 	if _, err := c.Get[piv.Discovery](ctx); err != nil {
 		t.Fatalf("the Discovery Object, always contactless: %v", err)
 	}
-	if err := c.Verify(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := c.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the PIN contactless, in the clear: %v", err)
 	}
-	if err := c.Verify(ctx, piv.PairingCodeReference, []byte("12345678")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := c.VerifyPIN(ctx, piv.PairingCodeReference, []byte("12345678")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the pairing code in the clear: %v", err)
 	}
 
 	s := secured(t, card, root)
-	if err := s.Verify(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := s.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the PIN under secure messaging, not paired: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("87654321")); !errors.Is(err, iso7816.ErrAuthenticationFailed) {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("87654321")); !errors.Is(err, iso7816.ErrAuthenticationFailed) {
 		t.Errorf("a wrong pairing code: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("1234567")); !errors.Is(err, piv.ErrReferenceData) {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("1234567")); !errors.Is(err, piv.ErrReferenceData) {
 		t.Errorf("a pairing code of 7 digits: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("12345678")); err != nil {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("12345678")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Verify(ctx, piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := s.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatalf("the PIN over the VCI: %v", err)
 	}
 	p, err := s.Get[piv.PrintedInformation](ctx)
@@ -262,7 +262,7 @@ func TestTheVCIWithoutAPairingCode(t *testing.T) {
 	if !d.VCI || !d.VCIWithoutPairingCode {
 		t.Errorf("the Discovery Object: %+v", d)
 	}
-	if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Errorf("the PIN under secure messaging, no pairing code needed: %v", err)
 	}
 }
@@ -307,7 +307,7 @@ func TestOnCardComparison(t *testing.T) {
 	if err := secured(t, card, root).VerifyFinger(ctx, piv.PrimaryFingerOCC, minutiae); err != nil {
 		t.Errorf("a finger contactless, under secure messaging: %v", err)
 	}
-	if err := c.Verify(ctx, piv.PrimaryFingerOCC, minutiae); err == nil {
+	if err := c.VerifyPIN(ctx, piv.PrimaryFingerOCC, minutiae); err == nil {
 		t.Error("Verify took a finger")
 	}
 }
@@ -316,7 +316,7 @@ func TestContactlessRefusesManagement(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetContactless(true)
 	c := selected(t, card)
-	if err := c.ResetRetryCounter(t.Context(), []byte("12345678"), []byte("123456")); !errors.Is(err, iso7816.ErrFunctionNotSupported) {
+	if err := c.UnblockPIN(t.Context(), []byte("12345678"), []byte("123456")); !errors.Is(err, iso7816.ErrFunctionNotSupported) {
 		t.Errorf("RESET RETRY COUNTER contactless: %v", err)
 	}
 	if err := c.AuthenticateAdministrator(t.Context(), piv.AES128, pivtest.DefaultAdministrationKey); err == nil {
