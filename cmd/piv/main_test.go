@@ -118,7 +118,7 @@ func TestInfoFindsTheReaderWithAPIVApplication(t *testing.T) {
 		"Card UUID 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		"CHUID expires 2030-01-01; not signed",
 		"application PIN 3 tries left",
-		"SLOT PURPOSE KEY EXPIRES SUBJECT",
+		"SLOT PURPOSE KEY EXPIRES SUBJECT ---- ------------------- --------- ---------- --------------",
 		"9A PIV authentication ECC P-256 " + certificateExpiry().Format(time.DateOnly) + " CN=alice",
 		"9C digital signature - - no certificate",
 	} {
