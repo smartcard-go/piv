@@ -114,8 +114,8 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 
 // matchesRaw reports whether c's fields are those its Raw value holds.
 func (c CHUID) matchesRaw() error { //nolint:gocritic // a value receiver, as a DataObject has
-	r, err := parseCHUID(c.Raw)
-	switch {
+	var r CHUID
+	switch err := r.UnmarshalBinary(c.Raw); {
 	case err != nil:
 		return errorf("the CHUID's raw value: %w", err)
 	case !bytes.Equal(c.FASCN, r.FASCN), c.CardUUID != r.CardUUID, c.CardholderUUID != r.CardholderUUID,

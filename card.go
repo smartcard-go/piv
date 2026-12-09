@@ -84,21 +84,6 @@ func wrapper(object Tag) Tag {
 // It matches [ErrNotFound], as a missing one does.
 var ErrEmpty error = emptyError{}
 
-// readAs reads a data object with GET DATA and returns what parse makes of
-// its value, as [Card.Object] returns it.
-func (c *Card) readAs[T any](ctx context.Context, object Tag, parse func(value []byte) (T, error)) (T, error) {
-	var zero T
-	value, err := c.read(ctx, object)
-	if err != nil {
-		return zero, err
-	}
-	v, err := parse(value)
-	if err != nil {
-		return zero, errorf("object %v: %w", object, err)
-	}
-	return v, nil
-}
-
 // Object reads a data object with GET DATA, one of SP 800-73-5's or a card
 // maker's, and returns its value: the contents of its 53 wrapper, or of the
 // 7E or 7F61 that the Discovery Object and the BIT Group Template come in.
@@ -106,10 +91,6 @@ func (c *Card) readAs[T any](ctx context.Context, object Tag, parse func(value [
 // fails with [ErrNotFound], an empty one with [ErrEmpty], and one the card
 // guards with [ErrSecurityNotSatisfied].
 func (c *Card) Object(ctx context.Context, object Tag) ([]byte, error) {
-	return c.read(ctx, object)
-}
-
-func (c *Card) read(ctx context.Context, object Tag) ([]byte, error) {
 	data, err := tlv.Marshal(wire.GetData{Tag: tagBytes(object)})
 	if err != nil {
 		return nil, err

@@ -36,10 +36,10 @@ func TestAnObjectWithoutACertificateIsEmpty(t *testing.T) {
 }
 
 func TestACHUIDNeedsAGUID(t *testing.T) {
-	if _, err := parseCHUID(tlv.Append(nil, 0x35, []byte("20300101"))); err == nil {
+	if err := new(CHUID).UnmarshalBinary(tlv.Append(nil, 0x35, []byte("20300101"))); err == nil {
 		t.Error("a CHUID without a GUID was accepted")
 	}
-	if _, err := parseCHUID(tlv.Append(nil, 0x34, []byte{1, 2, 3})); err == nil {
+	if err := new(CHUID).UnmarshalBinary(tlv.Append(nil, 0x34, []byte{1, 2, 3})); err == nil {
 		t.Error("a GUID of three bytes was accepted")
 	}
 }
@@ -57,10 +57,10 @@ func FuzzParseCertificate(f *testing.F) {
 
 func FuzzParseCHUID(f *testing.F) {
 	f.Add(tlv.Append(tlv.Append(nil, 0x34, make([]byte, 16)), 0x35, []byte("20300101")))
-	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseCHUID(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _ = new(CHUID).UnmarshalBinary(b) })
 }
 
 func FuzzParseDiscovery(f *testing.F) {
 	f.Add(tlv.Append(nil, 0x5F2F, []byte{0x40, 0x00}))
-	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseDiscovery(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _ = new(Discovery).UnmarshalBinary(b) })
 }

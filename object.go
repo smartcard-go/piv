@@ -39,7 +39,7 @@ type DataObjectPtr[T any] interface {
 func (c *Card) Get[T any, P DataObjectPtr[T]](ctx context.Context) (*T, error) {
 	var v T
 	tag := P(&v).Tag()
-	value, err := c.read(ctx, tag)
+	value, err := c.Object(ctx, tag)
 	if err != nil {
 		return nil, err
 	}

@@ -84,21 +84,11 @@ func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value re
 // that is not YYYYMMDD, is read as far as it goes, and [Conformance] says
 // how.
 func (c *CHUID) UnmarshalBinary(value []byte) error {
-	ch, err := parseCHUID(value)
-	if err != nil {
-		return err
-	}
-	*c = *ch
-	c.Raw = bytes.Clone(value)
-	return nil
-}
-
-func parseCHUID(value []byte) (*CHUID, error) {
 	var w wire.CHUID
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, errorf("%w", err)
+		return errorf("%w", err)
 	}
-	c := CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
+	*c = CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature), Raw: bytes.Clone(value)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
 	}
@@ -114,5 +104,5 @@ func parseCHUID(value []byte) (*CHUID, error) {
 		c.Expiry = t
 	}
 	c.require("the issuer asymmetric signature (3E)", w.Signature)
-	return &c, nil
+	return nil
 }

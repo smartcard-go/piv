@@ -65,25 +65,15 @@ func (d Discovery) MarshalBinary() ([]byte, error) {
 	return tlv.Marshal(w)
 }
 
-// UnmarshalBinary reads the AID and the PIN usage policy.
+// UnmarshalBinary reads the AID and the PIN usage policy of SP 800-73-5 part
+// 1 §3.3.2.
 func (d *Discovery) UnmarshalBinary(value []byte) error {
-	v, err := parseDiscovery(value)
-	if err != nil {
-		return err
-	}
-	*d = *v
-	return nil
-}
-
-// parseDiscovery reads the AID and the PIN usage policy of SP 800-73-5 part 1
-// §3.3.2.
-func parseDiscovery(value []byte) (*Discovery, error) {
 	var w wire.Discovery
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, errorf("%w", err)
+		return errorf("%w", err)
 	}
 	which, first := w.PINPolicy[0], w.PINPolicy[1]
-	return &Discovery{
+	*d = Discovery{
 		AID:                   clone(w.AID),
 		ApplicationPIN:        which&wire.PolicyApplicationPIN != 0,
 		GlobalPIN:             which&wire.PolicyGlobalPIN != 0,
@@ -91,5 +81,6 @@ func parseDiscovery(value []byte) (*Discovery, error) {
 		VCI:                   which&wire.PolicyVCI != 0,
 		VCIWithoutPairingCode: which&wire.PolicyNoPairingCode != 0,
 		GlobalPINPrimary:      first == wire.PolicyGlobalPINFirst,
-	}, nil
+	}
+	return nil
 }
