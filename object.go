@@ -82,54 +82,45 @@ func (*NonconformantError) Is(target error) bool { return target == ErrNonconfor
 // object that is as part 1 has it, and for one made rather than read. What
 // v's fields have become since it was read does not change it.
 func Conformance(v DataObject) error {
-	if c, ok := v.(conformer); ok {
-		return c.conformance()
+	c, ok := v.(conformer)
+	if !ok || c.nonconformance() == nil {
+		return nil
 	}
-	return nil
+	err := c.nonconformance()
+	err.Object = v.Tag()
+	return err
 }
 
 // conformer is an object that says how it departs from part 1, as it was
 // read.
 type conformer interface {
-	conformance() error
+	nonconformance() *NonconformantError
 }
 
-// conformed is what an object, as it was read, departs from part 1 in, for
-// Conformance. An object type that checks its elements embeds it.
-type conformed struct{ nonconformant *NonconformantError }
-
-func (c conformed) conformance() error {
-	if c.nonconformant == nil {
-		return nil
-	}
-	return c.nonconformant
-}
-
-// conformance collects how an object departs from part 1.
-type conformance struct {
-	object   Tag
-	problems []string
-}
+// conformance is how an object, as it was read, departs from part 1, for
+// Conformance: an object type that checks its elements embeds it, and its
+// UnmarshalBinary notes what it finds. It is zero for an object as part 1
+// has it.
+type conformance struct{ err *NonconformantError } //nolint:recvcheck // nonconformance's value receiver is on purpose
 
 // require notes element as missing where it is.
 func (c *conformance) require(name string, element []byte) {
 	if element == nil {
-		c.problems = append(c.problems, name+" is missing")
+		c.notef("%s is missing", name)
 	}
 }
 
+// notef notes how the object departs from part 1.
 func (c *conformance) notef(format string, args ...any) {
-	c.problems = append(c.problems, fmt.Sprintf(format, args...))
+	if c.err == nil {
+		c.err = &NonconformantError{}
+	}
+	c.err.Problems = append(c.err.Problems, fmt.Sprintf(format, args...))
 }
 
-// result is what Conformance reports of the object: how it departs, or
-// nothing.
-func (c *conformance) result() conformed {
-	if len(c.problems) == 0 {
-		return conformed{}
-	}
-	return conformed{&NonconformantError{Object: c.object, Problems: c.problems}}
-}
+// nonconformance has a value receiver, so that an object's value reports as
+// its pointer does.
+func (c conformance) nonconformance() *NonconformantError { return c.err }
 
 // ErrLength is a data element of a length SP 800-73-5 part 1 does not let it
 // have: longer than its most, or not one of the sizes it is fixed at.

@@ -14,7 +14,7 @@ import (
 // CHUID is the card holder unique identifier: what names the card and when it
 // expires. Its issuer's signature is not checked here.
 type CHUID struct {
-	conformed // how it departs from part 1, as it was read
+	conformance // how it departs from part 1, as it was read
 
 	// FASCN is the Federal Agency Smart Credential Number, as the card stores
 	// it: 25 bytes of BCD with parity.
@@ -102,19 +102,17 @@ func parseCHUID(value []byte) (*CHUID, error) {
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
 	}
-	check := conformance{object: ObjectCHUID}
-	check.require("the FASC-N (30)", w.FASCN)
+	c.require("the FASC-N (30)", w.FASCN)
 	if w.FASCN != nil && len(w.FASCN) != fascnLength {
-		check.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), fascnLength)
+		c.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), fascnLength)
 	}
 	if w.Expiry == "" {
-		check.notef("the expiration date (35) is missing")
+		c.notef("the expiration date (35) is missing")
 	} else if t, err := time.Parse(wire.ExpiryLayout, w.Expiry); err != nil {
-		check.notef("the expiration date (35) %q is not YYYYMMDD", w.Expiry)
+		c.notef("the expiration date (35) %q is not YYYYMMDD", w.Expiry)
 	} else {
 		c.Expiry = t
 	}
-	check.require("the issuer asymmetric signature (3E)", w.Signature)
-	c.conformed = check.result()
+	c.require("the issuer asymmetric signature (3E)", w.Signature)
 	return &c, nil
 }

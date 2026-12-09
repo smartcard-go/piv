@@ -30,7 +30,7 @@ const DataModelPIV = 0x10
 // table 9. Its elements are as the card holds them; those of fixed size may
 // be of no value, which is the zero value here.
 type CapabilityContainer struct {
-	conformed // how it departs from part 1, as it was read
+	conformance // how it departs from part 1, as it was read
 
 	CardIdentifier         []byte // F0: 21 bytes, or none
 	ContainerVersion       []byte // F1: 1 byte, or none
@@ -96,14 +96,12 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 		PKCS15:                 clone(w.PKCS15),
 		AccessControlRuleTable: clone(w.AccessControlRuleTable),
 	}
-	check := conformance{object: ObjectCapability}
-	check.require("the registered data model number (F5)", w.DataModel)
+	c.require("the registered data model number (F5)", w.DataModel)
 	if len(w.DataModel) == 1 {
 		c.DataModel = w.DataModel[0]
 	} else if w.DataModel != nil {
-		check.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
+		c.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
 	}
-	c.conformed = check.result()
 	return nil
 }
 
@@ -119,7 +117,7 @@ func clone(b []byte) []byte {
 // PrintedInformation is what is printed on the card, SP 800-73-5 part 1 table
 // 15. The card releases it only after the PIN is verified.
 type PrintedInformation struct {
-	conformed // how it departs from part 1, as it was read
+	conformance // how it departs from part 1, as it was read
 
 	Name                     string    // 01: up to 125 bytes
 	EmployeeAffiliation      string    // 02: up to 20
@@ -190,20 +188,18 @@ func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 		OrganizationAffiliation1: string(w.OrganizationAffiliation1),
 		OrganizationAffiliation2: string(w.OrganizationAffiliation2),
 	}
-	check := conformance{object: ObjectPrintedInformation}
-	check.require("the name (01)", w.Name)
-	check.require("the employee affiliation (02)", w.EmployeeAffiliation)
-	check.require("the expiration date (04)", w.Expiry)
-	check.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
-	check.require("the issuer identification (06)", w.IssuerIdentification)
+	p.require("the name (01)", w.Name)
+	p.require("the employee affiliation (02)", w.EmployeeAffiliation)
+	p.require("the expiration date (04)", w.Expiry)
+	p.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
+	p.require("the issuer identification (06)", w.IssuerIdentification)
 	if w.Expiry != nil {
 		expiry, err := parsePrintedDate(string(w.Expiry))
 		if err != nil {
-			check.notef("%v", err)
+			p.notef("%v", err)
 		}
 		p.Expiry = expiry
 	}
-	p.conformed = check.result()
 	return nil
 }
 
@@ -224,7 +220,7 @@ func parsePrintedDate(s string) (time.Time, error) {
 // retired key management keys the card holds, with their certificates on the
 // card or elsewhere.
 type KeyHistory struct {
-	conformed // how it departs from part 1, as it was read
+	conformance // how it departs from part 1, as it was read
 
 	OnCardCerts    int    // C1: keys whose certificates are on the card
 	OffCardCerts   int    // C2: keys whose certificates are not
@@ -265,7 +261,6 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 		return errorf("%w", err)
 	}
 	*k = KeyHistory{OffCardCertURL: w.OffCardCertURL}
-	check := conformance{object: ObjectKeyHistory}
 	for _, f := range []struct {
 		name    string
 		element []byte
@@ -276,14 +271,13 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	} {
 		switch {
 		case f.element == nil:
-			check.require(f.name, nil)
+			k.require(f.name, nil)
 		case len(f.element) != 1:
-			check.notef("%s is %d bytes, not 1", f.name, len(f.element))
+			k.notef("%s is %d bytes, not 1", f.name, len(f.element))
 		default:
 			*f.into = int(f.element[0])
 		}
 	}
-	k.conformed = check.result()
 	return nil
 }
 
