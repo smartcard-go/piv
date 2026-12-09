@@ -2,6 +2,7 @@ package piv
 
 import (
 	"errors"
+	"math/bits"
 	"strings"
 )
 
@@ -69,7 +70,7 @@ func ParseFASCN(b []byte) (FASCN, error) {
 	var lrc byte
 	for i := range chars {
 		c := fascnCharacter(b, i)
-		if bitsSet(c)%2 != 1 {
+		if bits.OnesCount8(c)%2 != 1 {
 			return FASCN{}, errorf("%w: character %d has even parity", ErrFASCN, i+1)
 		}
 		chars[i] = c & 0x0F
@@ -104,7 +105,15 @@ func ParseFASCN(b []byte) (FASCN, error) {
 }
 
 func separatorName(sep byte) string {
-	return map[byte]string{fascnStartSentinel: "start sentinel", fascnFieldSeparator: "field separator", fascnEndSentinel: "end sentinel"}[sep]
+	switch sep {
+	case fascnStartSentinel:
+		return "start sentinel"
+	case fascnFieldSeparator:
+		return "field separator"
+	case fascnEndSentinel:
+		return "end sentinel"
+	}
+	return ""
 }
 
 // fascnCharacter is the i-th 5-bit character of b, its bits in the order
@@ -119,14 +128,6 @@ func fascnCharacter(b []byte, i int) byte {
 		}
 	}
 	return c
-}
-
-func bitsSet(c byte) int {
-	n := 0
-	for ; c != 0; c &= c - 1 {
-		n++
-	}
-	return n
 }
 
 // MarshalBinary writes the FASC-N's 25 bytes, its fields' digits framed by
@@ -154,7 +155,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 	chars = append(chars, lrc)
 	b := make([]byte, fascnLength)
 	for i, c := range chars {
-		if bitsSet(c)%2 == 0 {
+		if bits.OnesCount8(c)%2 == 0 {
 			c |= 0x10 // odd parity
 		}
 		for k := range 5 {

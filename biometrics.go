@@ -109,8 +109,8 @@ func attributeIs(s *cms.SignerInfo, t asn1.ObjectIdentifier, want []byte) error 
 // signing key, the certificate is left out, as FIPS 201-3 §4.2.3.2 has it;
 // otherwise cert goes in.
 func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) error { //nolint:gocritic // a CHUID, as its methods take it
-	if len(chuid.FASCN) != lengthFASCN {
-		return errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), lengthFASCN)
+	if len(chuid.FASCN) != fascnLength {
+		return errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), fascnLength)
 	}
 	copy(r.Header.FASCN[:], chuid.FASCN)
 	if r.Header.SecurityOptions == 0 {

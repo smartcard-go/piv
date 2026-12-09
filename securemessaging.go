@@ -78,8 +78,6 @@ type SecureSession struct {
 	// and Chains its paths to Verify's roots: none where SignerTrusted.
 	Signer *x509.Certificate
 	Chains [][]*x509.Certificate
-
-	session *sm.Session
 }
 
 // CardUUID is the card's Card UUID as its CVC names it, the identifier
@@ -88,7 +86,12 @@ func (s *SecureSession) CardUUID() uuid.UUID { return uuid.UUID(s.CVC.SubjectID)
 
 // Err is why the session ended, an error matching [ErrSessionEnded], or nil
 // while it lasts.
-func (s *SecureSession) Err() error { return s.session.Err() }
+func (s *SecureSession) Err() error {
+	if err := s.session.Err(); err != nil {
+		return errorf("%w", err)
+	}
+	return nil
+}
 
 // suite is the cipher suite to establish keys with.
 func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
@@ -176,10 +179,11 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	if subtle.ConstantTimeCompare(want, cryptogram) != 1 {
 		return nil, errorf("%w: the card's key confirmation cryptogram is wrong", ErrSecureMessaging)
 	}
-	if s.session, err = sm.NewSession(c.raw, keys); err != nil {
+	session, err := sm.NewSession(c.raw, keys)
+	if err != nil {
 		return nil, err
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: s.session}
+	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session}
 	return s, nil
 }
 

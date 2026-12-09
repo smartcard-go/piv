@@ -9,7 +9,6 @@ import (
 	"io"
 	"iter"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv/internal/wire"
@@ -43,7 +42,7 @@ func (c *Card) Certificates(ctx context.Context) iter.Seq2[SlotCertificate, erro
 		for s := range Slots() {
 			cert, err := c.Certificate(ctx, s)
 			switch {
-			case errors.Is(err, iso7816.ErrFileNotFound):
+			case errors.Is(err, ErrNotFound):
 				continue
 			case err != nil:
 				yield(SlotCertificate{Slot: s}, err)

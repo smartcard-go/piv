@@ -318,8 +318,9 @@ func IntermediateSubjectID(pub *ecdh.PublicKey) []byte {
 	return h[:rootSubjectLength]
 }
 
-// IssuerID is the issuer identification number a CVC that cert's key signs
-// carries: the leftmost 8 bytes of its subjectKeyIdentifier.
+// IssuerID is the issuer identification number a CVC carries where the key
+// of the certificate whose subjectKeyIdentifier is subjectKeyID signed it:
+// the identifier's leftmost 8 bytes.
 func IssuerID(subjectKeyID []byte) ([8]byte, error) {
 	if len(subjectKeyID) < cvcIssuerLength {
 		return [8]byte{}, errorf("%w: a subjectKeyIdentifier of %d bytes, not 8 or more", ErrCVC, len(subjectKeyID))

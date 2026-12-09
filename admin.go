@@ -20,11 +20,18 @@ var ErrAdministratorNotAuthenticated = errors.New("the card's answer to the chal
 // administrationCipher is the block cipher of the PIV Card Application
 // Administration Key: 3DES or AES, SP 800-78-5 table 8.
 func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
-	want := map[Algorithm]int{TripleDES: 24, AES128: 16, AES192: 24, AES256: 32}
-	n, ok := want[alg]
-	switch {
-	case !ok:
+	var n int
+	switch alg {
+	case TripleDES, AES192:
+		n = 24
+	case AES128:
+		n = 16
+	case AES256:
+		n = 32
+	default:
 		return nil, errorf("%w: %v is not an administration key's algorithm", ErrUnsupportedKey, alg)
+	}
+	switch {
 	case len(key) != n:
 		return nil, errorf("%w: an %v key of %d bytes, not %d", ErrUnsupportedKey, alg, len(key), n)
 	case alg == TripleDES:

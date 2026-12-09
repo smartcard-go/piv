@@ -1,7 +1,9 @@
 package piv
 
 import (
+	"bytes"
 	"context"
+	"slices"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -41,7 +43,11 @@ func Select(ctx context.Context, t Transmitter, opts ...ChannelOption) (*Card, e
 }
 
 // Application is what the PIV application reported when it was selected.
-func (c *Card) Application() Application { return c.app }
+func (c *Card) Application() Application {
+	app := c.app
+	app.AID, app.Algorithms = bytes.Clone(app.AID), slices.Clone(app.Algorithms)
+	return app
+}
 
 // Channel is the channel the card is spoken to over, for commands this package
 // does not send itself, such as a vendor's.

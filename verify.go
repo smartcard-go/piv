@@ -74,12 +74,15 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 // [WithPIN]: the tries left where the value was wrong, or that the reference
 // is blocked. ok is false where err is not such a refusal.
 func VerificationStatusOf(err error) (s VerificationStatus, ok bool) {
-	if errors.Is(err, iso7816.ErrAuthenticationBlocked) {
+	if errors.Is(err, ErrBlocked) {
 		return VerificationStatus{Blocked: true}, true
 	}
-	status, isStatus := errors.AsType[iso7816.Status](err)
+	status, ok := errors.AsType[Status](err)
+	if !ok {
+		return VerificationStatus{}, false
+	}
 	n, failed := status.RetriesLeft()
-	if !isStatus || !failed {
+	if !failed {
 		return VerificationStatus{}, false
 	}
 	return VerificationStatus{Retries: n, Blocked: n == 0}, true
@@ -212,5 +215,5 @@ func (c *Card) fingerBIT(ctx context.Context, ref Reference) (*biometric.BIT, er
 			return bit, nil
 		}
 	}
-	return nil, errorf("verify %v: the BIT Group Template has no BIT for it: %w", ref, iso7816.ErrReferenceDataNotFound)
+	return nil, errorf("verify %v: the BIT Group Template has no BIT for it: %w", ref, ErrReferenceDataNotFound)
 }

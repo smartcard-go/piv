@@ -9,7 +9,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
-	"encoding/asn1"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -25,31 +24,24 @@ import (
 
 // Suite is a cipher suite of part 2 table 18.
 type Suite struct {
-	ID          byte // GENERAL AUTHENTICATE's P1: 27 or 2E
-	Name        string
-	Curve       ecdh.Curve
-	CurveOID    asn1.ObjectIdentifier // the CVC's algorithm OID, table 19
-	SignOID     asn1.ObjectIdentifier // the CVC's signature: ECDSA with Hash
-	Hash        crypto.Hash           // the KDF's, and the CVC signature's
-	KeyLength   int                   // of each session key: AES-128 or AES-256
-	Nonce       int                   // NICC's length
-	tag         byte                  // OtherInfo's suite byte, §4.1.6: 09 or 0D
-	nonceLength byte                  // Nonce, as OtherInfo gives its length
+	ID        byte // GENERAL AUTHENTICATE's P1: 27 or 2E
+	Name      string
+	Curve     ecdh.Curve
+	Hash      crypto.Hash // the KDF's, and the CVC signature's
+	KeyLength int         // of each session key: AES-128 or AES-256
+	Nonce     int         // NICC's length
+	tag       byte        // OtherInfo's suite byte, §4.1.6: 09 or 0D
 }
 
 // The two cipher suites.
 var (
 	CS2 = &Suite{
 		ID: 0x27, Name: "cipher suite 2", Curve: ecdh.P256(),
-		CurveOID: asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7},
-		SignOID:  asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2},
-		Hash:     crypto.SHA256, KeyLength: 16, Nonce: 16, tag: 0x09, nonceLength: 16,
+		Hash: crypto.SHA256, KeyLength: 16, Nonce: 16, tag: 0x09,
 	}
 	CS7 = &Suite{
 		ID: 0x2E, Name: "cipher suite 7", Curve: ecdh.P384(),
-		CurveOID: asn1.ObjectIdentifier{1, 3, 132, 0, 34},
-		SignOID:  asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 3},
-		Hash:     crypto.SHA384, KeyLength: 32, Nonce: 24, tag: 0x0D, nonceLength: 24,
+		Hash: crypto.SHA384, KeyLength: 32, Nonce: 24, tag: 0x0D,
 	}
 )
 
@@ -101,7 +93,7 @@ func DeriveKeys(s *Suite, z []byte, x *Exchange) Keys {
 		[]byte{0x01, x.ClientCB},
 		[]byte{0x10}, x.Ephemeral[:16], // T16(QeH)
 		[]byte{0x08}, x.CardID[:],
-		[]byte{s.nonceLength}, x.Nonce[:s.Nonce],
+		[]byte{byte(s.Nonce)}, x.Nonce[:s.Nonce], //nolint:gosec // 16 or 24, a suite's
 		[]byte{0x01, x.CardCB},
 	)
 

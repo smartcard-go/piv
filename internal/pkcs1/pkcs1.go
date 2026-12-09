@@ -60,8 +60,8 @@ var hashOIDs = map[crypto.Hash]asn1.ObjectIdentifier{
 	crypto.SHA3_512:   {2, 16, 840, 1, 101, 3, 4, 2, 10},
 }
 
-// Signs reports whether h is a hash this package signs with.
-func Signs(h crypto.Hash) bool {
+// signs reports whether h is a hash this package signs with.
+func signs(h crypto.Hash) bool {
 	_, ok := hashOIDs[h]
 	return ok && h.Available()
 }
@@ -108,7 +108,7 @@ func EncodeSignature(h crypto.Hash, digest []byte, k int) ([]byte, error) {
 // EncodePSS is EMSA-PSS-ENCODE, RFC 8017 §9.1.1, of digest, a hash by h, into
 // emBits bits, with MGF1 over h and a random salt of saltLen bytes.
 func EncodePSS(h crypto.Hash, digest []byte, emBits, saltLen int) ([]byte, error) {
-	if !Signs(h) {
+	if !signs(h) {
 		return nil, fmt.Errorf("PSS with %v, which this package does not sign with", h)
 	}
 	hLen := h.Size()

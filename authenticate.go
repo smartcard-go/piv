@@ -53,7 +53,7 @@ func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wi
 func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
 	opts := optionsOf(o)
 	out, err := op()
-	if opts.pin == nil || !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if opts.pin == nil || !errors.Is(err, ErrSecurityNotSatisfied) {
 		return out, err
 	}
 	ref, err := c.PrimaryPIN(ctx)

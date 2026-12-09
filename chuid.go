@@ -57,10 +57,10 @@ func (CHUID) Tag() Tag { return ObjectCHUID }
 func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject
 	fascn := c.FASCN
 	if len(fascn) == 0 {
-		fascn = make([]byte, lengthFASCN)
+		fascn = make([]byte, fascnLength)
 	}
-	if len(fascn) != lengthFASCN {
-		return nil, errorf("%w: a FASC-N of %d bytes, not %d", ErrLength, len(fascn), lengthFASCN)
+	if len(fascn) != fascnLength {
+		return nil, errorf("%w: a FASC-N of %d bytes, not %d", ErrLength, len(fascn), fascnLength)
 	}
 	if c.Expiry.IsZero() {
 		return nil, errorf("a CHUID without its expiration date")
@@ -77,9 +77,6 @@ func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value re
 	}
 	return tlv.Marshal(w)
 }
-
-// lengthFASCN is the FASC-N's, table 10.
-const lengthFASCN = 25
 
 // UnmarshalBinary reads the CHUID's data elements, passing over any it does
 // not use, such as the buffer length, organization and DUNS that SP 800-73-5
@@ -107,8 +104,8 @@ func parseCHUID(value []byte) (*CHUID, error) {
 	}
 	check := conformance{object: ObjectCHUID}
 	check.require("the FASC-N (30)", w.FASCN)
-	if w.FASCN != nil && len(w.FASCN) != lengthFASCN {
-		check.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), lengthFASCN)
+	if w.FASCN != nil && len(w.FASCN) != fascnLength {
+		check.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), fascnLength)
 	}
 	if w.Expiry == "" {
 		check.notef("the expiration date (35) is missing")
