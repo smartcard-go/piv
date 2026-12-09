@@ -128,8 +128,18 @@ func list(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	rows := readerStatuses(ctx, cmd, readers)
+	return report(cmd, rows, func(w io.Writer) error { return writeReaders(w, rows) })
+}
+
+// readerStatuses are readers, numbered, each with its card's PIV
+// application's version, or why it has none.
+func readerStatuses(ctx context.Context, cmd *cli.Command, readers []pcsc.Reader) []readerJSON {
 	rows := make([]readerJSON, 0, len(readers))
 	for i, r := range readers {
+		if cmd.Root().Bool("trace") {
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "# looking for a PIV application in %s\n", r)
+		}
 		app, err := withCard(ctx, cmd, r, func(c *piv.Card) (piv.Application, error) { return c.Application(), nil })
 		row := readerJSON{Index: i, Reader: string(r), PIV: app.Version.String()}
 		if err != nil {
@@ -137,18 +147,21 @@ func list(ctx context.Context, cmd *cli.Command) error {
 		}
 		rows = append(rows, row)
 	}
-	return report(cmd, rows, func(w io.Writer) error {
-		s := newSheet(w)
-		s.header("#", "reader", "card")
-		for _, r := range rows {
-			what := "PIV card" // the version is every PIV card's, 1.0: --json and info have it
-			if r.PIV == "" {
-				what = r.Status
-			}
-			s.row(strconv.Itoa(r.Index), r.Reader, what)
+	return rows
+}
+
+// writeReaders writes rows as piv readers lists them.
+func writeReaders(w io.Writer, rows []readerJSON) error {
+	s := newSheet(w)
+	s.header("#", "reader", "card")
+	for _, r := range rows {
+		what := "PIV card" // the version is every PIV card's, 1.0: --json and info have it
+		if r.PIV == "" {
+			what = r.Status
 		}
-		return s.flush()
-	})
+		s.row(strconv.Itoa(r.Index), r.Reader, what)
+	}
+	return s.flush()
 }
 
 // pinStatuses are the card's PINs, the one asked for first leading.

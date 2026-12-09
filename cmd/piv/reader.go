@@ -140,29 +140,24 @@ func explain(err error) string {
 }
 
 // onlyPIVReader is the one reader of readers whose card has a PIV
-// application, or a usage error listing each, where more than one has.
+// application, or a usage error listing the readers, as piv readers does,
+// where more than one has.
 func onlyPIVReader(ctx context.Context, cmd *cli.Command, readers []pcsc.Reader) (pcsc.Reader, error) {
-	var list strings.Builder // a line for each, numbered as piv readers numbers it
-	found := 0
-	s := newSheet(&list)
-	var only pcsc.Reader
-	for i, r := range readers {
-		if cmd.Root().Bool("trace") {
-			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "# looking for a PIV application in %s\n", r)
-		}
-		if _, err := withCard(ctx, cmd, r, func(*piv.Card) (struct{}, error) { return struct{}{}, nil }); err == nil {
-			s.row("  "+strconv.Itoa(i), string(r))
-			found++
-			only = r
+	rows := readerStatuses(ctx, cmd, readers)
+	var withPIV []readerJSON
+	for _, r := range rows {
+		if r.PIV != "" {
+			withPIV = append(withPIV, r)
 		}
 	}
-	switch found {
+	switch len(withPIV) {
 	case 0:
 		return "", explained{msg: "no reader holds a card with a PIV application", err: errNoCard}
 	case 1:
-		return only, nil
+		return pcsc.Reader(withPIV[0].Reader), nil
 	}
-	_ = s.flush()
-	return "", usage("%d readers hold a PIV card; choose one with --reader, by its number or name:\n%s",
-		found, strings.TrimSuffix(list.String(), "\n"))
+	var list strings.Builder
+	_ = writeReaders(&list, rows)
+	return "", usage("%d readers hold a PIV card; choose one with --reader, by its number or name:\n  %s",
+		len(withPIV), strings.ReplaceAll(strings.TrimSuffix(list.String(), "\n"), "\n", "\n  "))
 }
