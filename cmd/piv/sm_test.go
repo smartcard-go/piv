@@ -9,6 +9,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/smartcard-go/pcsc/pcsctest"
+
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/pivtest"
 )
@@ -120,4 +122,67 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// yubiKeyNFC is a YubiKey's ATR on a contactless reader, as the reader makes
+// it: 3B 8D 80 01, then the historical bytes, "YubiKey" among them.
+const yubiKeyNFC = "\x3B\x8D\x80\x01\x80\x73\xC0\x21\xC0\x57\x59\x75\x62\x69\x4B\x65\x79\xF9"
+
+// TestAPINOverNFCWarns is a PIN sent to a contactless card in the clear: a
+// warning, once, before it goes; none where nothing secret goes, or where
+// secure messaging protects it, or where the card is not contactless.
+func TestAPINOverNFCWarns(t *testing.T) {
+	const warning = "warning: the PIN goes to the card over NFC unencrypted"
+	svc := pcsctest.Use(t)
+	card := pivtest.NewCard()
+	card.SetUpSecureMessaging(piv.CipherSuite2, false)
+	svc.AddReader("NFC", &pcsctest.Card{ATR: yubiKeyNFC, Respond: card.Respond})
+	t.Setenv("PIV_PIN", "123456")
+
+	out, err := execute(t, "-r", "NFC", "access", "verify-pin")
+	if err != nil || strings.Count(out, warning) != 1 {
+		t.Errorf("verify-pin over NFC: %v\n%s", err, out)
+	}
+	if out, err := execute(t, "-r", "NFC", "info"); err != nil || strings.Contains(out, "warning") {
+		t.Errorf("info over NFC, which sends nothing secret: %v\n%s", err, out)
+	}
+	if out, err := execute(t, "-r", "NFC", "--secure", "access", "verify-pin"); err != nil || strings.Contains(out, "warning") {
+		t.Errorf("verify-pin under secure messaging: %v\n%s", err, out)
+	}
+
+	readers(t) // a contact card
+	if out, err := execute(t, "-r", "Reader 0", "access", "verify-pin"); err != nil || strings.Contains(out, "warning") {
+		t.Errorf("verify-pin in contact: %v\n%s", err, out)
+	}
+}
+
+// TestTheNFCWarningComesBeforeThePrompt is a PIN asked for over NFC: the
+// warning is given before the prompt, while the PIN can still be kept back.
+func TestTheNFCWarningComesBeforeThePrompt(t *testing.T) {
+	svc := pcsctest.Use(t)
+	svc.AddReader("NFC", &pcsctest.Card{ATR: yubiKeyNFC, Respond: pivtest.NewCard().Respond})
+	ask := askSecret
+	t.Cleanup(func() { askSecret = ask })
+	warnedFirst := false
+	askSecret = func(string) ([]byte, error) {
+		warnedFirst = cleartext.warned
+		return []byte("123456"), nil
+	}
+	out, err := execute(t, "-r", "NFC", "access", "verify-pin")
+	if err != nil || !warnedFirst || strings.Count(out, "warning:") != 1 {
+		t.Errorf("warned before the prompt: %v; %v\n%s", warnedFirst, err, out)
+	}
+}
+
+func TestContactlessATR(t *testing.T) {
+	for atr, want := range map[string]bool{
+		yubiKeyNFC: true,
+		"\x3B\x8F\x80\x01\x54\x4B\x00\x50\x49\x56\x04\x02\x38\x38\x38\x38\x38\x38\x38\x38\x60":         true,  // a Token2 card on an ACR1252
+		"\x3B\xFD\x13\x00\x00\x81\x31\xFE\x15\x80\x73\xC0\x21\xC0\x57\x59\x75\x62\x69\x4B\x65\x79\x40": false, // a YubiKey over USB
+		"\x3B\x8D": false,
+	} {
+		if got := contactless([]byte(atr)); got != want {
+			t.Errorf("% X: contactless = %v, want %v", atr, got, want)
+		}
+	}
 }

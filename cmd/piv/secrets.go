@@ -46,6 +46,9 @@ func secret(env, prompt string) ([]byte, error) {
 	if v, ok := os.LookupEnv(env); ok {
 		return []byte(v), nil
 	}
+	warnCleartext(map[string]string{
+		"PIV_PIN": "the PIN", "PIV_NEW_PIN": "the PIN", "PIV_PUK": "the PUK", "PIV_NEW_PUK": "the PUK",
+	}[env]) // before it is typed, so that it need not be
 	b, err := askSecret(prompt)
 	switch {
 	case errors.Is(err, errNoTerminal):

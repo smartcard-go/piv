@@ -458,6 +458,8 @@ the card's CVC checked against the signer it holds; `piv check card
 --sm --roots` checks that signer too. `--pair` opens the virtual contact
 interface, asking for the pairing code or reading `PIV_PAIRING_CODE`: over a
 contactless reader, `piv --pair access verify-pin` then works as it does in contact.
+Over NFC without either, `piv` warns before a PIN or the PUK
+goes to the card in the clear, where a nearby receiver could capture it.
 `--extended` sends long commands as extended APDUs, for a card and reader that
 take them.
 

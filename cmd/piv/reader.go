@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -22,7 +23,11 @@ func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn fu
 	if err != nil {
 		return zero, explained{msg: fmt.Sprintf("%s: %s", r, explain(err)), err: err}
 	}
+	cleartext.w, cleartext.warned = nil, false // this connection's, once it is found contactless
 	t := transport{conn: conn}
+	if !cmd.Root().Bool("secure") && !cmd.Root().Bool("pair") {
+		t.warn = cmd.Root().ErrWriter
+	}
 	if cmd.Root().Bool("trace") {
 		w := cmd.Root().ErrWriter
 		t.wrap = func(tx piv.Transmitter) piv.Transmitter { return &tracer{t: tx, w: w} }
@@ -48,10 +53,12 @@ func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn fu
 
 // transport is a reader's card as a piv.Transport: each Transact a
 // transaction of conn's, its transmitter wrapped, to trace it, where wrap is
-// set.
+// set, and, where the card is contactless, to warn on warn before a secret
+// goes to it in the clear; warn is nil where secure messaging protects it.
 type transport struct {
 	conn *pcsc.Conn
 	wrap func(piv.Transmitter) piv.Transmitter
+	warn io.Writer
 }
 
 func (t transport) Transact(ctx context.Context, fn func(piv.Transmitter) error) error {
@@ -59,6 +66,12 @@ func (t transport) Transact(ctx context.Context, fn func(piv.Transmitter) error)
 		var tr piv.Transmitter = tx
 		if t.wrap != nil {
 			tr = t.wrap(tr)
+		}
+		if t.warn != nil {
+			if st, err := tx.Status(); err == nil && contactless(st.ATR.Bytes()) {
+				cleartext.w = t.warn
+				tr = cleartextWarner{t: tr}
+			}
 		}
 		return struct{}{}, fn(tr)
 	})
