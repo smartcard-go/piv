@@ -74,7 +74,7 @@ func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key
 	want := make([]byte, block.BlockSize())
 	block.Encrypt(want, challenge)
 	if subtle.ConstantTimeCompare(response, want) != 1 {
-		return ErrAdministratorNotAuthenticated
+		return errorf("authenticate the administrator: %w", ErrAdministratorNotAuthenticated)
 	}
 	return nil
 }

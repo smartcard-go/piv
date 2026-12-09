@@ -1,6 +1,7 @@
 package piv_test
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -9,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -119,4 +121,68 @@ func TestTheCardsRefusalsByThisPackagesNames(t *testing.T) {
 	if n, wrong := s.RetriesLeft(); !ok || !wrong || n != 2 || !errors.Is(err, piv.ErrVerificationFailed) {
 		t.Errorf("a wrong PIN: %v", err)
 	}
+}
+
+// unmarshaler is a data object, read from its value.
+type unmarshaler interface {
+	UnmarshalBinary(value []byte) error
+}
+
+// wrongAdministrator is a card whose answer to the administrator's challenge
+// is not the challenge encrypted, as a card that does not know the key would
+// answer.
+type wrongAdministrator struct{ *pivtest.Card }
+
+func (w wrongAdministrator) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+	answer, err := w.Card.Transmit(ctx, command)
+	// The second GENERAL AUTHENTICATE of 9B carries the challenge (81); its
+	// answer's last byte before the status word is the response's.
+	if err == nil && len(command) > 4 && command[1] == piv.INSGeneralAuthenticate && command[3] == byte(piv.SlotAdministration) &&
+		bytes.Contains(command, []byte{0x81, 0x10}) && len(answer) > 2 {
+		answer[len(answer)-3] ^= 0xFF
+	}
+	return answer, err
+}
+
+// What every exported way in returns says "piv:" once, first, and still
+// matches its sentinel: the objects' decoders given what no card should
+// send, and the sentinels the package returns of its own.
+func TestEveryErrorSaysPIV(t *testing.T) {
+	ctx := t.Context()
+	check := func(name string, err, want error) {
+		t.Helper()
+		switch {
+		case err == nil:
+			t.Errorf("%s: no error", name)
+		case !strings.HasPrefix(err.Error(), "piv: ") || strings.Count(err.Error(), "piv:") != 1:
+			t.Errorf("%s: %q says piv: other than once, first", name, err)
+		case want != nil && !errors.Is(err, want):
+			t.Errorf("%s: %v, want %v", name, err, want)
+		}
+	}
+	garbage := []byte{0xFF, 0xFF, 0xFF}
+	for _, v := range []unmarshaler{
+		&piv.CapabilityContainer{}, &piv.CHUID{}, &piv.Discovery{}, &piv.PrintedInformation{}, &piv.KeyHistory{},
+		&piv.SecurityObject{}, &piv.BiometricGroup{}, &piv.SecureMessagingSigner{}, &piv.PairingCode{},
+		&piv.Fingerprints{}, &piv.FacialImage{}, &piv.IrisImages{},
+	} {
+		if err := v.UnmarshalBinary(garbage); err != nil { // some read garbage leniently, and Conformance says so
+			check(fmt.Sprintf("%T.UnmarshalBinary", v), err, nil)
+		}
+	}
+	check("ParseStoredCertificate of nothing", second(piv.ParseStoredCertificate(nil)), piv.ErrEmpty)
+	check("ParseCVC", second(piv.ParseCVC(garbage)), piv.ErrCVC)
+	check("ParseFASCN", second(piv.ParseFASCN(garbage)), piv.ErrFASCN)
+	check("ParsePublicKey", second(piv.ParsePublicKey(piv.ECCP256, garbage)), nil)
+
+	ok := transmitFunc(func(context.Context, []byte) ([]byte, error) { return []byte{0x90, 0x00}, nil })
+	check("a SELECT without a template", second(piv.Select(ctx, ok)), piv.ErrNoApplicationTemplate)
+
+	card := pivtest.NewCard()
+	c, err := piv.Select(ctx, wrongAdministrator{card})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("a card that does not prove the administration key",
+		c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey), piv.ErrAdministratorNotAuthenticated)
 }

@@ -52,7 +52,7 @@ func (s SecurityObject) MarshalBinary() ([]byte, error) {
 func (s *SecurityObject) UnmarshalBinary(value []byte) error {
 	var w wire.SecurityObject
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	if len(w.Mapping)%3 != 0 {
 		return errorf("a mapping of %d bytes, not three for each object", len(w.Mapping))

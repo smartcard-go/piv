@@ -86,7 +86,7 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 	var w wire.CapabilityContainer
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*c = CapabilityContainer{
 		CardIdentifier:         clone(w.CardIdentifier),
@@ -180,7 +180,7 @@ func optionalText(s string) []byte {
 func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 	var w wire.PrintedInformation
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*p = PrintedInformation{
 		Name:                     string(w.Name),
@@ -262,7 +262,7 @@ func (k KeyHistory) MarshalBinary() ([]byte, error) {
 func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	var w wire.KeyHistory
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*k = KeyHistory{OffCardCertURL: w.OffCardCertURL}
 	check := conformance{object: ObjectKeyHistory}
@@ -310,7 +310,7 @@ func (g BiometricGroup) MarshalBinary() ([]byte, error) {
 func (g *BiometricGroup) UnmarshalBinary(value []byte) error {
 	var w wire.BiometricGroup
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*g = BiometricGroup{Fingers: w.Fingers}
 	for _, b := range w.BITs {
@@ -345,11 +345,11 @@ func (s SecureMessagingSigner) MarshalBinary() ([]byte, error) {
 func (s *SecureMessagingSigner) UnmarshalBinary(value []byte) error {
 	var w wire.SecureMessagingSigner
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	cert, err := certificateOf(w.Certificate, w.CertInfo&wire.CertInfoCompressed != 0)
 	if err != nil {
-		return err
+		return errorf("the certificate: %w", err)
 	}
 	*s = SecureMessagingSigner{Certificate: cert, IntermediateCVC: clone(w.IntermediateCVC)}
 	return nil
@@ -377,7 +377,7 @@ func (p PairingCode) MarshalBinary() ([]byte, error) {
 func (p *PairingCode) UnmarshalBinary(value []byte) error {
 	var w wire.PairingCode
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	if !pairingCode(w.Code) {
 		return errorf("a pairing code of %q, not eight ASCII digits", w.Code)
@@ -452,7 +452,7 @@ func marshalBiometric(record []byte) ([]byte, error) {
 func unmarshalBiometric(value []byte) ([]byte, error) {
 	var w wire.Biometric
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return nil, errorf("%w", err)
 	}
 	return clone(w.Record), nil
 }

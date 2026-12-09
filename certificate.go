@@ -72,12 +72,12 @@ type StoredCertificate struct {
 func ParseStoredCertificate(value []byte) (*StoredCertificate, error) {
 	var w wire.Certificate
 	if err := tlv.Unmarshal(value, &w); errors.Is(err, tlv.ErrMissing) {
-		return nil, ErrEmpty
+		return nil, errorf("a certificate object: %w", ErrEmpty)
 	} else if err != nil {
 		return nil, errorf("a certificate object: %w", err)
 	}
 	if len(w.Certificate) == 0 {
-		return nil, ErrEmpty
+		return nil, errorf("a certificate object: %w", ErrEmpty)
 	}
 	return &StoredCertificate{
 		Data:       clone(w.Certificate),
@@ -110,7 +110,7 @@ func parseCertificate(value []byte) (*x509.Certificate, error) {
 // 800-73-5 part 1 Appendix A.
 func certificateOf(der []byte, compressed bool) (*x509.Certificate, error) {
 	if len(der) == 0 {
-		return nil, ErrEmpty
+		return nil, errorf("%w", ErrEmpty)
 	}
 	if compressed {
 		var err error

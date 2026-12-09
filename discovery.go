@@ -80,7 +80,7 @@ func (d *Discovery) UnmarshalBinary(value []byte) error {
 func parseDiscovery(value []byte) (*Discovery, error) {
 	var w wire.Discovery
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return nil, errorf("%w", err)
 	}
 	which, first := w.PINPolicy[0], w.PINPolicy[1]
 	return &Discovery{

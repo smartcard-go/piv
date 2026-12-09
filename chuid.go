@@ -99,7 +99,7 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 func parseCHUID(value []byte) (*CHUID, error) {
 	var w wire.CHUID
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return nil, errorf("%w", err)
 	}
 	c := CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
