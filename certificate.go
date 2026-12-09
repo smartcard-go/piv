@@ -25,7 +25,7 @@ const maxCertificate = 1 << 20
 func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, error) {
 	object, ok := s.CertificateObject()
 	if !ok {
-		return nil, fmt.Errorf("piv: slot %v holds no certificate", s)
+		return nil, fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	return c.Read(ctx, object, parseCertificate)
 }

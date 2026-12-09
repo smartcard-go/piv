@@ -125,13 +125,14 @@ func (c *conformance) result() conformed {
 	return conformed{&NonconformantError{Object: c.object, Problems: c.problems}}
 }
 
-// ErrTooLong is a data element longer than SP 800-73-5 part 1 lets it be.
-var ErrTooLong = errors.New("piv: a data element longer than SP 800-73-5 allows")
+// ErrLength is a data element of a length SP 800-73-5 part 1 does not let it
+// have: longer than its most, or not one of the sizes it is fixed at.
+var ErrLength = errors.New("piv: a data element of a length SP 800-73-5 does not allow")
 
 // limit checks that a data element is no longer than its limit.
 func limit(name string, value []byte, most int) error {
 	if len(value) > most {
-		return fmt.Errorf("%w: %s of %d bytes, at most %d", ErrTooLong, name, len(value), most)
+		return fmt.Errorf("%w: %s of %d bytes, at most %d", ErrLength, name, len(value), most)
 	}
 	return nil
 }

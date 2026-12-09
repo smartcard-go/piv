@@ -62,7 +62,7 @@ func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value re
 		fascn = make([]byte, lengthFASCN)
 	}
 	if len(fascn) != lengthFASCN {
-		return nil, fmt.Errorf("piv: a FASC-N of %d bytes, not %d", len(fascn), lengthFASCN)
+		return nil, fmt.Errorf("%w: a FASC-N of %d bytes, not %d", ErrLength, len(fascn), lengthFASCN)
 	}
 	if c.Expiry.IsZero() {
 		return nil, errors.New("piv: a CHUID without its expiration date")

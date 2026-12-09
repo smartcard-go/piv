@@ -60,7 +60,7 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 		{"the access control rule table (F6)", c.AccessControlRuleTable, []int{0, 17}},
 	} {
 		if len(f.value) != f.sizes[0] && len(f.value) != f.sizes[1] {
-			return nil, fmt.Errorf("%w: %s of %d bytes, not %d or %d", ErrTooLong, f.name, len(f.value), f.sizes[0], f.sizes[1])
+			return nil, fmt.Errorf("%w: %s of %d bytes, not %d or %d", ErrLength, f.name, len(f.value), f.sizes[0], f.sizes[1])
 		}
 	}
 	if err := limit("the applications CardURL (F3)", c.ApplicationsCardURL, 128); err != nil {

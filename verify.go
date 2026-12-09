@@ -29,7 +29,7 @@ import (
 // [iso7816.ErrReferenceDataNotFound].
 func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
 	if ref == PUK {
-		return fmt.Errorf("%w: VERIFY does not take the PUK", errNotForThis)
+		return fmt.Errorf("%w: VERIFY does not take the PUK", ErrWrongReference)
 	}
 	data, err := appendReferenceData(make([]byte, 0, maxPIN), ref, value)
 	if err != nil {
@@ -161,7 +161,7 @@ func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
 // alone, on a [SecureSession]'s Card.
 func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte) error {
 	if ref != PrimaryFingerOCC && ref != SecondaryFingerOCC {
-		return fmt.Errorf("%w: %v is not a finger", errNotForThis, ref)
+		return fmt.Errorf("%w: %v is not a finger", ErrWrongReference, ref)
 	}
 	bit, err := c.fingerBIT(ctx, ref)
 	if err != nil {

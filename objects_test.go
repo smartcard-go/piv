@@ -60,7 +60,7 @@ func TestCapabilityContainer(t *testing.T) {
 		}
 	}
 	in.CardIdentifier = in.CardIdentifier[:20]
-	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrTooLong) {
+	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
 		t.Errorf("a card identifier of 20 bytes: %v", err)
 	}
 }
@@ -87,7 +87,7 @@ func TestPrintedInformation(t *testing.T) {
 		t.Errorf("Get = %+v", got)
 	}
 	in.IssuerIdentification = "an issuer of more than fifteen bytes"
-	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrTooLong) {
+	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
 		t.Errorf("a long issuer: %v", err)
 	}
 }

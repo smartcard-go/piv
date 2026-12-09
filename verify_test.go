@@ -2,7 +2,6 @@ package piv_test
 
 import (
 	"errors"
-	"io/fs"
 	"testing"
 
 	"github.com/smartcard-go/iso7816"
@@ -106,7 +105,7 @@ func TestMalformedReferenceDataIsNotSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, pin := range map[string]string{"five digits": "12345", "nine digits": "123456789", "a letter": "12345a", "empty": ""} {
-		if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte(pin)); !errors.Is(err, piv.ErrReferenceData) || !errors.Is(err, fs.ErrInvalid) {
+		if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte(pin)); !errors.Is(err, piv.ErrReferenceData) {
 			t.Errorf("%s: Verify = %v, want ErrReferenceData", name, err)
 		}
 	}

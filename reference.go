@@ -3,7 +3,6 @@ package piv
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/smartcard-go/piv/internal/wire"
 )
@@ -56,11 +55,13 @@ func (r Reference) String() string {
 // ErrReferenceData is reference data that is not as SP 800-73-5 part 2
 // §2.4.3 lays it out: a PIN of 6 to 8 ASCII digits, a pairing code of
 // exactly 8, or a PUK of exactly 8 bytes; or OCC data that is not 3 bytes a
-// minutia, as many as the finger's BIT allows. Nothing is sent to the card. It matches [fs.ErrInvalid].
-var ErrReferenceData = fmt.Errorf("piv: reference data not as SP 800-73-5 §2.4.3 has it: %w", fs.ErrInvalid)
+// minutia, as many as the finger's BIT allows. Nothing is sent to the card.
+var ErrReferenceData = errors.New("piv: reference data not as SP 800-73-5 §2.4.3 has it")
 
-// errNotForThis is a reference the command does not take.
-var errNotForThis = errors.New("piv: the command does not take this reference")
+// ErrWrongReference is a reference the command does not take, such as the
+// PUK to VERIFY, or a PIN to [Card.VerifyFinger]. Nothing is sent to the
+// card.
+var ErrWrongReference = errors.New("piv: the command does not take this reference")
 
 const (
 	minPIN    = 6
@@ -98,7 +99,7 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 		}
 		return b, nil
 	case PrimaryFingerOCC, SecondaryFingerOCC:
-		return b, fmt.Errorf("%w: a finger's minutiae are not reference data of §2.4.3", errNotForThis)
+		return b, fmt.Errorf("%w: a finger's minutiae are not reference data of §2.4.3", ErrWrongReference)
 	case PairingCodeReference:
 		if len(value) != lengthPairingCode || !digits(value) {
 			return b, fmt.Errorf("%w: a pairing code is exactly 8 digits", ErrReferenceData)
@@ -110,5 +111,5 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 		}
 		return append(b, value...), nil
 	}
-	return b, fmt.Errorf("%w: %v", errNotForThis, ref)
+	return b, fmt.Errorf("%w: %v", ErrWrongReference, ref)
 }

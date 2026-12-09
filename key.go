@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 
 	"github.com/smartcard-go/piv/internal/pkcs1"
 	"github.com/smartcard-go/piv/internal/wire"
@@ -18,14 +17,15 @@ import (
 
 // ErrUnsupportedKey is a public key of a kind or size SP 800-78-5 does not
 // list for a PIV key: RSA of 1024, 2048 or 3072 bits, or ECC on P-256 or
-// P-384. It matches [fs.ErrInvalid].
-var ErrUnsupportedKey = fmt.Errorf("piv: a key SP 800-78-5 does not list: %w", fs.ErrInvalid)
+// P-384. It matches [errors.ErrUnsupported].
+var ErrUnsupportedKey = fmt.Errorf("piv: a key SP 800-78-5 does not list: %w", errors.ErrUnsupported)
 
 // ErrNotForSlot is an operation SP 800-73-5 part 2 §3.2.4 does not give a
 // slot's key: signing is for the authentication and digital signature keys,
 // 9A, 9C and 9E; RSA decryption and ECDH for the key management keys, 9D and
-// the retired 82 to 95. It matches [fs.ErrInvalid].
-var ErrNotForSlot = fmt.Errorf("piv: the slot's key is not for this: %w", fs.ErrInvalid)
+// the retired 82 to 95. A slot that is no key slot at all, holding neither
+// key nor certificate, is one too.
+var ErrNotForSlot = errors.New("piv: the slot's key is not for this")
 
 // Key is the private key in a slot, used through the card: it signs, decrypts
 // or agrees a secret with GENERAL AUTHENTICATE. Like the [Card] it came from,
@@ -55,7 +55,7 @@ func (c *Card) Key(ctx context.Context, s Slot) (*Key, error) {
 // the slot holds the key: an operation with it fails if not.
 func (c *Card) KeyFor(s Slot, public crypto.PublicKey) (*Key, error) {
 	if _, ok := s.CertificateObject(); !ok {
-		return nil, fmt.Errorf("piv: %v is not a key slot", s)
+		return nil, fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	alg, err := algorithmOf(public)
 	if err != nil {
