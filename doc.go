@@ -36,6 +36,35 @@
 // What the package refuses before sending anything is one of its own
 // sentinels, such as [ErrReferenceData] or [ErrNotForSlot].
 //
+// # Reading the code against the standard
+//
+// Each section of the standard is a file of its own, and its comments cite
+// the section, table or appendix they follow:
+//
+//   - SP 800-73-5 part 1, the data model: the data objects of table 3 and
+//     GET DATA, card.go; reading and writing each as a type, object.go;
+//     each object of part 1's tables, objects.go, chuid.go (table 10),
+//     discovery.go (table 18), securityobject.go (table 13) and
+//     certificate.go; the key references, slot.go; the issuer's
+//     signatures of §3.1.2.1, signature.go and biometrics.go; the FASC-N,
+//     fascn.go.
+//   - SP 800-73-5 part 2, the commands: SELECT (§3.1.1), card.go and
+//     application.go; reference data (§2.4.3), reference.go; VERIFY, CHANGE
+//     REFERENCE DATA and RESET RETRY COUNTER (§3.2.1 to §3.2.3), verify.go;
+//     GENERAL AUTHENTICATE (§3.2.4), authenticate.go and key.go; PUT DATA
+//     (§3.3.1), put.go; GENERATE ASYMMETRIC KEY PAIR (§3.3.2), generate.go;
+//     secure messaging (§4), securemessaging.go and cvc.go; the
+//     instructions, instructions.go.
+//   - SP 800-73-5 part 2 Appendix A, the keys used: the administrator (A.1
+//     and A.2), admin.go; authentication (A.3), pki.go; signing (A.4),
+//     sign.go; key establishment (A.5), keyestablishment.go.
+//   - SP 800-78-5, the algorithms: algorithm.go, and its keys, key.go.
+//
+// What is not of the standard says so where it begins: how the package
+// reaches a card, transport.go; keys beyond a transaction, signer.go; the
+// options, options.go; the names it takes from ISO/IEC 7816-4, iso7816.go;
+// its errors, errors.go; and what a card maker adds, extension.go.
+//
 // Package [github.com/smartcard-go/piv/pivtest] is a PIV card in memory, for
 // testing without one.
 package piv

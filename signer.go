@@ -7,6 +7,9 @@ import (
 	"io"
 )
 
+// Keys for as long as a program likes, a transaction for each operation. Not
+// of SP 800-73, whose keys are used within a transaction, as Key is.
+
 // Signer is the key in a signing slot, 9A, 9C or 9E, for as long as a program
 // likes rather than one transaction: a [crypto.Signer] and
 // [crypto.MessageSigner] for crypto/tls, crypto/x509 and the like, made with

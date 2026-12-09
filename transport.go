@@ -2,6 +2,9 @@ package piv
 
 import "context"
 
+// How the package reaches a card. Not of SP 800-73, which speaks of the card
+// alone: a Transport is whatever holds the card for a transaction.
+
 // Transport is a way to a card: it holds the card for one transaction, so
 // that no other program uses it meanwhile, and runs fn with what sends it
 // commands. Every way to a card is one: a reader through PC/SC, whose

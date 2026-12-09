@@ -9,6 +9,10 @@ import (
 	"sync"
 )
 
+// What a card maker adds beyond SP 800-73-5: key algorithms SP 800-78-5
+// does not list, registered with RegisterKeyAlgorithm. The rest of the
+// package is the standard.
+
 // KeyAlgorithm is an asymmetric algorithm SP 800-78-5 does not list, a card
 // maker's, registered with [RegisterKeyAlgorithm]. For SP 800-78-5's own algorithms
 // the package does what the standard says; for a key of a registered one, it

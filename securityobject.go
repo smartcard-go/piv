@@ -8,13 +8,62 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/binary"
 	"errors"
 	"maps"
 	"slices"
 
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/iso7816/tlv"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
+
+// DataGroup maps a data group of the LDS Security Object to the PIV data
+// object it hashes, by its container ID, SP 800-73-5 part 1 §3.1.7.
+type DataGroup struct {
+	Number    byte
+	Container uint16
+}
+
+// SecurityObject is the Security Object, SP 800-73-5 part 1 table 13: which
+// objects the LDS Security Object hashes, and that signed object.
+type SecurityObject struct {
+	Mapping    []DataGroup
+	SignedData []byte // BB: a CMS SignedData of ICAO 9303 part 10's LDS Security Object
+}
+
+// Tag is the Security Object's.
+func (SecurityObject) Tag() Tag { return ObjectSecurityObject }
+
+// MarshalBinary writes the elements of table 13.
+func (s SecurityObject) MarshalBinary() ([]byte, error) {
+	mapping := make([]byte, 0, 3*len(s.Mapping))
+	for _, g := range s.Mapping {
+		mapping = binary.BigEndian.AppendUint16(append(mapping, g.Number), g.Container)
+	}
+	if err := limit("the mapping (BA)", mapping, 30); err != nil {
+		return nil, err
+	}
+	return tlv.Marshal(wire.SecurityObject{Mapping: mapping, SignedData: s.SignedData, ErrorDetection: empty})
+}
+
+// UnmarshalBinary reads the elements of table 13.
+func (s *SecurityObject) UnmarshalBinary(value []byte) error {
+	var w wire.SecurityObject
+	if err := tlv.Unmarshal(value, &w); err != nil {
+		return err
+	}
+	if len(w.Mapping)%3 != 0 {
+		return errorf("a mapping of %d bytes, not three for each object", len(w.Mapping))
+	}
+	*s = SecurityObject{SignedData: clone(w.SignedData)}
+	for g := range len(w.Mapping) / 3 {
+		b := w.Mapping[3*g:]
+		s.Mapping = append(s.Mapping, DataGroup{Number: b[0], Container: binary.BigEndian.Uint16(b[1:3])})
+	}
+	return nil
+}
 
 // OIDLDSSecurityObject is the eContentType of the Security Object's
 // signature: ICAO 9303 part 10's id-icao-mrtd-security-ldsSecurityObject.

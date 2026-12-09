@@ -195,7 +195,7 @@ linters:
         text: "G115"
       # SP 800-73-5 part 2 Appendix A.5.1 decrypts with the key management key
       # as PKCS #1 v1.5 or OAEP, so PKCS #1 v1.5 stays, deprecated in Go or not.
-      - path: key(_test|algorithm)?\.go
+      - path: key(_test|establishment)?\.go
         linters: [ staticcheck ]
         text: "SA1019: crypto/rsa\\.(PKCS1v15DecryptOptions|EncryptPKCS1v15)"
       # The command reads the files its user names: that is what it is for.
