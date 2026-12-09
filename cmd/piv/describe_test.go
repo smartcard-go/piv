@@ -88,15 +88,20 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 	}{
 		{[]string{"objects", "show", "chuid"}, []string{
 			"FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
+			"issuer signature ECDSA with SHA-256, by CN=content signer",
+			"extended key usage id-PIV-content-signing (2.16.840.1.101.3.6.7)",
+		}},
+		{[]string{"--verbose", "objects", "show", "chuid"}, []string{
 			"(OC): commercial enterprise",
-			"issuer signature CMS SignedData, version 3",
+			"format CMS SignedData, version 3",
 			"content type id-PIV-CHUIDSecurityObject (2.16.840.1.101.3.6.1)",
 			"pivSigner-DN (2.16.840.1.101.3.6.5) CN=content signer",
-			"extended key usage id-PIV-content-signing (2.16.840.1.101.3.6.7)",
 		}},
 		{[]string{"objects", "show", "security-object"}, []string{
 			"data group 1 container 3000, chuid (5FC102)",
 			"SHA-256",
+		}},
+		{[]string{"--verbose", "objects", "show", "security-object"}, []string{
 			"certificates none: the signer's is elsewhere, such as in the CHUID",
 		}},
 		{[]string{"objects", "show", "discovery"}, []string{"access rules satisfied by the application PIN", "asked for first the application PIN"}},
@@ -104,12 +109,17 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 		{[]string{"objects", "show", "5fc102"}, []string{"card UUID"}},
 		{[]string{"objects", "show", "cert-9a"}, []string{
 			"slot 9A (PIV authentication)",
-			"stored uncompressed",
 			"key usage digital signature",
 			"extended key usage client authentication",
-			"name: pivFASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
+			"names FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
+			"--verbose shows",
 		}},
-		{[]string{"certificates", "show", "authentication"}, []string{"certificate CN=A. Person", "validity"}},
+		{[]string{"certificates", "show", "authentication"}, []string{"subject CN=A. Person", "validity"}},
+		{[]string{"--verbose", "certificates", "show", "authentication"}, []string{
+			"stored uncompressed",
+			"serial 5",
+			"organizational category 3 (OC): commercial enterprise",
+		}},
 		{[]string{"info"}, []string{"FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1"}},
 	} {
 		out, err := execute(t, tc.args...)

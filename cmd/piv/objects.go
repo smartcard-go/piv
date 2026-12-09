@@ -291,7 +291,7 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 			}
 			return report(cmd, out, out.write)
 		}
-		if err := report(cmd, v, func(w io.Writer) error { return writeTree(w, describeObject(v)) }); err != nil {
+		if err := report(cmd, v, func(w io.Writer) error { return writeTree(w, describeObject(v), verbose(cmd)) }); err != nil {
 			return err
 		}
 		if note != nil {
@@ -313,7 +313,7 @@ func showCertificateObject(ctx context.Context, cmd *cli.Command, s piv.Slot) er
 		if certErr == nil && asJSON(cmd) {
 			return report(cmd, certificateOf(c, s, cert, true), nil)
 		}
-		return writeTree(cmd.Root().Writer, describeCertificateObject(s, value, cert, certErr))
+		return writeTree(cmd.Root().Writer, describeCertificateObject(s, value, cert, certErr), verbose(cmd))
 	})
 }
 

@@ -68,18 +68,28 @@ const soon = 30 * 24 * time.Hour
 // month, or that it has.
 func expiry(t, now time.Time) string {
 	date := t.UTC().Format(time.DateOnly)
-	left := t.Sub(now)
-	switch {
-	case left < 0:
+	switch soon := expiresSoon(t, now); {
+	case soon == "expired":
 		return "expired " + date
-	case left < 24*time.Hour:
-		return "expires " + date + ", today"
-	case left < soon:
-		days := int(left.Hours()/24 + 0.5)
-		if days == 1 {
-			return "expires " + date + ", in 1 day"
-		}
-		return fmt.Sprintf("expires %s, in %d days", date, days)
+	case soon != "":
+		return "expires " + date + ", " + strings.TrimPrefix(soon, "expires ")
 	}
 	return "expires " + date
+}
+
+// expiresSoon says how soon t is, where it is within a month or past: "expired",
+// "expires today", "expires in 3 days"; and nothing otherwise.
+func expiresSoon(t, now time.Time) string {
+	switch left := t.Sub(now); {
+	case left < 0:
+		return "expired"
+	case left < 24*time.Hour:
+		return "expires today"
+	case left < soon:
+		if days := int(left.Hours()/24 + 0.5); days != 1 {
+			return fmt.Sprintf("expires in %d days", days)
+		}
+		return "expires in 1 day"
+	}
+	return ""
 }

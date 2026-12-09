@@ -417,14 +417,14 @@ piv keys export 9a             # the key's public key, from its certificate
 piv keys sign 9c FILE --out SIG                  # SHA-256 by default (--hash, --pss); keys verify checks it
 piv keys decrypt 9d FILE       # PKCS #1 v1.5, or --oaep
 piv keys agree 9d PEER         # the ECDH secret with PEER's public key, in hex
-piv certificates show 9a       # issuer, validity, key, usages, policies, the pivFASC-N
+piv certificates show 9a       # subject, issuer, validity, key, usages, names; --verbose for every detail
 piv certificates export|import|delete|selfsign 9a
 piv certificates request 9a --subject "CN=A. Person"    # a CSR, signed by the card's key
 
 # objects and biometrics: the card's data
 piv objects list
 piv objects show|export|import|edit printed-information   # edit opens $EDITOR
-piv objects show security-object   # every element in words: data groups, hashes, signer
+piv objects show security-object   # in words: data groups, hashes, signer; --verbose for every element
 piv biometrics show|export face    # decoded; export writes the image, --png decoded
 
 # check: is the card genuine?

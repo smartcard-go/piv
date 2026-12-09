@@ -58,6 +58,7 @@ func newApp() *cli.Command {
 				Sources:  cli.EnvVars("PIV_READER"),
 			},
 			&cli.BoolFlag{Name: "json", Category: categoryOutput, Usage: "write what the command reports as JSON"},
+			&cli.BoolFlag{Name: "verbose", Category: categoryOutput, Usage: "show every detail of what a command breaks down, such as each FASC-N field"},
 			&cli.BoolFlag{Name: "trace", Category: categoryOutput, Usage: "write each command sent to the card, and its answer, to standard error; secrets left out"},
 		}, secureFlags()...),
 		Commands: []*cli.Command{

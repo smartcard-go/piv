@@ -160,7 +160,11 @@ func describeSecurityObject(s *piv.SecurityObject) []node {
 	for _, oh := range hashes {
 		byObject[oh.Object] = oh.Hash
 	}
-	groups := node{label: "data groups", value: fmt.Sprintf("%d objects it vouches for", len(s.Mapping))}
+	vouches := fmt.Sprintf("the %d objects it vouches for", len(s.Mapping))
+	if len(s.Mapping) == 1 {
+		vouches = "the object it vouches for"
+	}
+	groups := node{label: "data groups", value: vouches}
 	for _, g := range s.Mapping {
 		object, ok := piv.ContainerObject(g.Container)
 		what := fmt.Sprintf("container %04X", g.Container)
@@ -210,18 +214,23 @@ func describeCertificateObject(s piv.Slot, value []byte, cert *x509.Certificate,
 	if err != nil {
 		return []node{leaf("certificate object", err.Error())}
 	}
-	stored := "uncompressed"
-	if w.Compressed {
-		stored = fmt.Sprintf("gzip-compressed, %d bytes", len(w.Data))
-	}
-	out := []node{leaf("slot", s.String()), leaf("stored", stored)}
-	if len(w.MSCUID) > 0 {
-		out = append(out, leaf("MSCUID", hexOf(w.MSCUID)))
-	}
+	out := []node{leaf("slot", s.String())}
 	if certErr != nil {
 		return append(out, leaf("certificate", certErr.Error()))
 	}
-	return append(out, describeCertificate("certificate", cert))
+	// The certificate's fields, at the top: the slot holds nothing else.
+	c := describeCertificate("subject", cert)
+	out = append(out, leaf(c.label, c.value))
+	out = append(out, c.children...)
+	stored := detailed(leaf("stored", "uncompressed"))
+	if w.Compressed {
+		stored = leaf("stored", fmt.Sprintf("gzip-compressed, %d bytes", len(w.Data)))
+	}
+	out = append(out, stored)
+	if len(w.MSCUID) > 0 {
+		out = append(out, detailed(leaf("MSCUID", hexOf(w.MSCUID))))
+	}
+	return out
 }
 
 // bitLine is a BIT of on-card comparison, as SP 800-76-2 table 7 has it.

@@ -239,7 +239,7 @@ func cardAuthenticateSM(ctx context.Context, cmd *cli.Command, verify x509.Verif
 	if s.Intermediate != nil {
 		nodes = append(nodes, describeCVC("intermediate CVC", s.Intermediate))
 	}
-	if err := writeTree(out, nodes); err != nil {
+	if err := writeTree(out, nodes, verbose(cmd)); err != nil {
 		return err
 	}
 	return checkRevocation(ctx, cmd, s.Chains)

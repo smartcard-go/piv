@@ -12,6 +12,10 @@ import (
 	"golang.org/x/term"
 )
 
+// verbose reports whether the command shows the details of what it breaks
+// down, with --verbose.
+func verbose(cmd *cli.Command) bool { return cmd.Root().Bool("verbose") }
+
 // asJSON reports whether the command writes JSON, with --json.
 func asJSON(cmd *cli.Command) bool { return cmd.Root().Bool("json") }
 

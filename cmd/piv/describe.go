@@ -21,26 +21,56 @@ import (
 )
 
 // node is a line of a breakdown: a label, a value, and what it holds,
-// indented below it.
+// indented below it. A detail is shown only with --verbose: what someone
+// checking the card's encoding wants, and someone reading it does not.
 type node struct {
 	label, value string
 	children     []node
+	detail       bool
 }
 
 func leaf(label, value string) node { return node{label: label, value: value} }
 
-// writeTree writes nodes as a table, each level indented two spaces more.
-func writeTree(w io.Writer, nodes []node) error {
+// detailed is n as a detail.
+func detailed(n node) node {
+	n.detail = true
+	return n
+}
+
+// writeTree writes nodes as a table, each level indented two spaces more:
+// with verbose, the details too, and else a line saying how many it left
+// out.
+func writeTree(w io.Writer, nodes []node, verbose bool) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	hidden := 0
+	var count func(n node) int
+	count = func(n node) int {
+		c := 1
+		for _, child := range n.children {
+			c += count(child)
+		}
+		return c
+	}
 	var walk func(ns []node, depth int)
 	walk = func(ns []node, depth int) {
 		for _, n := range ns {
+			if n.detail && !verbose {
+				hidden += count(n)
+				continue
+			}
 			_, _ = fmt.Fprintf(tw, "%s%s\t%s\n", strings.Repeat("  ", depth), n.label, n.value)
 			walk(n.children, depth+1)
 		}
 	}
 	walk(nodes, 0)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if hidden > 0 {
+		_, err := fmt.Fprintf(w, "\n--verbose shows %d more lines\n", hidden)
+		return err
+	}
+	return nil
 }
 
 func hexOf(b []byte) string {
@@ -109,6 +139,14 @@ var oidNames = map[string]string{
 }
 
 // oidName is oid by name, with its number.
+// shortOIDName is oid's name alone, where it has one.
+func shortOIDName(oid asn1.ObjectIdentifier) string {
+	if name, ok := oidNames[oid.String()]; ok {
+		return name
+	}
+	return oid.String()
+}
+
 func oidName(oid asn1.ObjectIdentifier) string {
 	if name, ok := oidNames[oid.String()]; ok {
 		return fmt.Sprintf("%s (%s)", name, oid)
@@ -135,7 +173,7 @@ func describeFASCN(label string, b []byte) node {
 	if f.CredentialIssue == "1" {
 		issue = f.CredentialIssue + " (ICI): the credential's first issue, not a replacement"
 	}
-	return node{label: label, value: f.String(), children: []node{
+	return node{label: label, value: f.String(), children: details(
 		leaf("agency code", agency),
 		leaf("system code", f.SystemCode+" (SC): the agency's system that issued it"),
 		leaf("credential number", f.CredentialNumber+" (CN): the credential, within the system"),
@@ -147,7 +185,15 @@ func describeFASCN(label string, b []byte) node {
 		leaf("organizational identifier", organization(f)),
 		leaf("person/organization association", named(f.Association, " (POA)", f.PersonAssociation())),
 		describeFASCNEncoding(b, f),
-	}}
+	)}
+}
+
+// details are ns, each a detail.
+func details(ns ...node) []node {
+	for i := range ns {
+		ns[i].detail = true
+	}
+	return ns
 }
 
 // unused is a FASC-N field and what it holds, or that it is unused where it
@@ -240,10 +286,22 @@ func describeSignedData(label string, der []byte) node {
 	if sd.Content == nil {
 		content = "detached: the object itself"
 	}
-	n := node{label: label, value: fmt.Sprintf("CMS SignedData, version %d", sd.Version), children: []node{
+	// What it says at a glance is who signed, and how; the rest of the
+	// SignedData is detail.
+	n := node{label: label, value: "signed", children: details(
+		leaf("format", fmt.Sprintf("CMS SignedData, version %d", sd.Version)),
 		leaf("content type", oidName(sd.ContentType)),
 		leaf("content", content),
-	}}
+	)}
+	if len(sd.Signers) > 0 {
+		s := sd.Signers[0]
+		n.value = shortOIDName(s.SignatureAlgorithm.Algorithm)
+		if a, ok := s.Attribute(piv.OIDSignerDN); ok {
+			if name, ok := signerName(a); ok {
+				n.value += ", by " + name
+			}
+		}
+	}
 	for i, s := range sd.Signers {
 		signer := node{label: "signer", value: fmt.Sprintf("%s, with %s", oidName(s.SignatureAlgorithm.Algorithm), oidName(s.DigestAlgorithm.Algorithm))}
 		if len(sd.Signers) > 1 {
@@ -262,11 +320,11 @@ func describeSignedData(label string, der []byte) node {
 		for _, a := range s.SignedAttributes {
 			signer.children = append(signer.children, describeAttribute(a))
 		}
-		n.children = append(n.children, signer)
+		n.children = append(n.children, detailed(signer))
 	}
 	switch len(sd.Certificates) {
 	case 0:
-		n.children = append(n.children, leaf("certificates", "none: the signer's is elsewhere, such as in the CHUID"))
+		n.children = append(n.children, detailed(leaf("certificates", "none: the signer's is elsewhere, such as in the CHUID")))
 	default:
 		for _, c := range sd.Certificates {
 			n.children = append(n.children, describeCertificate("certificate", c))
@@ -342,19 +400,19 @@ func entryUUID(a cms.Attribute) (uuid.UUID, bool) {
 
 // describeCertificate breaks a certificate down as a relying party reads it.
 func describeCertificate(label string, c *x509.Certificate) node {
-	status := "valid"
+	validity := dateOf(c.NotBefore) + " to " + dateOf(c.NotAfter)
 	switch now := time.Now(); {
-	case now.After(c.NotAfter):
-		status = "expired"
 	case now.Before(c.NotBefore):
-		status = "not yet valid"
+		validity += ", not yet valid"
+	case expiresSoon(c.NotAfter, now) != "":
+		validity += ", " + expiresSoon(c.NotAfter, now)
 	}
 	n := node{label: label, value: c.Subject.String(), children: []node{
 		leaf("issuer", c.Issuer.String()),
-		leaf("serial", strings.ToUpper(c.SerialNumber.Text(16))),
-		leaf("validity", fmt.Sprintf("%s to %s, %s", dateOf(c.NotBefore), dateOf(c.NotAfter), status)),
+		leaf("validity", validity),
 		leaf("key", publicKeyName(c.PublicKey)),
-		leaf("signed with", c.SignatureAlgorithm.String()),
+		detailed(leaf("signed with", c.SignatureAlgorithm.String())),
+		detailed(leaf("serial", strings.ToUpper(c.SerialNumber.Text(16)))),
 	}}
 	if usages := keyUsages(c.KeyUsage); usages != "" {
 		n.children = append(n.children, leaf("key usage", usages))
@@ -374,14 +432,14 @@ func describeCertificate(label string, c *x509.Certificate) node {
 		if name, ok := oidNames[policy]; ok {
 			policy = fmt.Sprintf("%s (%s)", name, policy)
 		}
-		n.children = append(n.children, leaf("policy", policy))
+		n.children = append(n.children, detailed(leaf("policy", policy)))
 	}
 	n.children = append(n.children, subjectAltNames(c)...)
 	for _, u := range c.OCSPServer {
-		n.children = append(n.children, leaf("OCSP", u))
+		n.children = append(n.children, detailed(leaf("OCSP", u)))
 	}
 	for _, u := range c.CRLDistributionPoints {
-		n.children = append(n.children, leaf("CRL", u))
+		n.children = append(n.children, detailed(leaf("CRL", u)))
 	}
 	return n
 }
@@ -441,13 +499,16 @@ func subjectAltNames(c *x509.Certificate) []node {
 		}
 	}
 	for _, u := range c.URIs {
-		out = append(out, leaf("name: URI", u.String()))
+		out = append(out, leaf("", "URI "+u.String()))
 	}
 	for _, m := range c.EmailAddresses {
-		out = append(out, leaf("name: email", m))
+		out = append(out, leaf("", "email "+m))
 	}
 	for _, d := range c.DNSNames {
-		out = append(out, leaf("name: DNS", d))
+		out = append(out, leaf("", "DNS "+d))
+	}
+	if len(out) > 0 {
+		out[0].label = "names" // the rest below it, unlabeled
 	}
 	return out
 }
@@ -468,13 +529,15 @@ func otherName(b []byte) (node, bool) {
 	case "2.16.840.1.101.3.6.6": // pivFASC-N
 		var fascn []byte
 		if _, err := asn1.Unmarshal(wrapper.Bytes, &fascn); err == nil {
-			return describeFASCN("name: pivFASC-N", fascn), true
+			n := describeFASCN("", fascn)
+			n.value = "FASC-N " + n.value
+			return n, true
 		}
 	case "1.3.6.1.4.1.311.20.2.3": // user principal name
 		var upn string
 		if _, err := asn1.UnmarshalWithParams(wrapper.Bytes, &upn, "utf8"); err == nil {
-			return leaf("name: user principal", upn), true
+			return leaf("", "UPN "+upn), true
 		}
 	}
-	return leaf("name: "+oidName(oid), hexOf(wrapper.Bytes)), true
+	return leaf("", oidName(oid)+" "+hexOf(wrapper.Bytes)), true
 }
