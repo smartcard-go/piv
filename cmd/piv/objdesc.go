@@ -58,38 +58,42 @@ func describeCHUID(c *piv.CHUID) []node {
 	}
 }
 
+// describeDiscovery says what the Discovery Object's PIN usage policy,
+// part 1 §3.3.2, tells: which PINs the card uses, which it asks for first,
+// whether a finger may stand in for the PIN, and how the PIN and keys are
+// used contactless.
 func describeDiscovery(d *piv.Discovery) []node {
-	var who []string
-	for _, p := range []struct {
-		set  bool
-		name string
-	}{
-		{d.ApplicationPIN, "the application PIN"},
-		{d.GlobalPIN, "the Global PIN"},
-		{d.OnCardComparison, "on-card biometric comparison"},
-	} {
-		if p.set {
-			who = append(who, p.name)
+	aid := hexOf(d.AID)
+	if n := len(d.AID); n >= 2 {
+		aid += fmt.Sprintf(" (version %d.%d)", d.AID[n-2], d.AID[n-1])
+	}
+	used := func(set, first bool) string {
+		switch {
+		case !set:
+			return "not used"
+		case first:
+			return "used, asked for first"
 		}
+		return "used"
 	}
-	first := "the application PIN"
-	if d.GlobalPIN && d.GlobalPINPrimary {
-		first = "the Global PIN"
+	globalFirst := d.GlobalPIN && d.GlobalPINPrimary
+	finger := "not used"
+	if d.OnCardComparison {
+		finger = "used: a finger matched on the card stands in for the PIN"
 	}
-	vci := "no"
+	nfc := "no virtual contact interface"
 	switch {
 	case d.VCI && d.VCIWithoutPairingCode:
-		vci = "yes, under secure messaging alone: no pairing code needed (bit 3)"
+		nfc = "through the virtual contact interface, with --secure: secure messaging alone"
 	case d.VCI:
-		vci = "yes: under secure messaging, once the pairing code is verified (piv --pair)"
+		nfc = "through the virtual contact interface, with --pair: secure messaging and the pairing code"
 	}
 	return []node{
-		leaf("AID", hexOf(d.AID)+" (the PIV application, with its version)"),
-		{label: "PIN usage policy", value: "SP 800-73-5 part 1 §3.3.2", children: []node{
-			leaf("access rules satisfied by", strings.Join(who, ", ")),
-			leaf("asked for first", first),
-			leaf("virtual contact interface", vci),
-		}},
+		leaf("PIV application", aid),
+		leaf("application PIN", used(d.ApplicationPIN, !globalFirst)),
+		leaf("Global PIN", used(d.GlobalPIN, globalFirst)),
+		leaf("on-card fingerprint", finger),
+		leaf("PIN and keys over NFC", nfc),
 	}
 }
 

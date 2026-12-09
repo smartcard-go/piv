@@ -114,7 +114,13 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 		{[]string{"--verbose", "objects", "show", "security-object"}, []string{
 			"certificates none: the signer's is elsewhere, such as in the CHUID",
 		}},
-		{[]string{"objects", "show", "discovery"}, []string{"access rules satisfied by the application PIN", "asked for first the application PIN"}},
+		{[]string{"objects", "show", "discovery"}, []string{
+			"PIV application A000000308000010000100 (version 1.0)",
+			"application PIN used, asked for first",
+			"Global PIN not used",
+			"on-card fingerprint not used",
+			"PIN and keys over NFC no virtual contact interface",
+		}},
 		{[]string{"objects", "show", "key-history"}, []string{"retired slots 82 to 84 hold their certificates"}},
 		{[]string{"objects", "show", "5fc102"}, []string{"card UUID"}},
 		{[]string{"objects", "show", "5fc105"}, []string{ // the certificate of 9A, by its tag
