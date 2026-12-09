@@ -26,8 +26,19 @@ needs Go 1.27, for generic methods.
 ### Read a certificate
 
 ```go
+cert, err := pcscpiv.Do(ctx, func(card *piv.Card) (*x509.Certificate, error) {
+	return card.Certificate(ctx, piv.SlotAuthentication)
+})
+```
+
+Package `pcscpiv` connects to the first reader whose card has a PIV
+application (or the one `pcscpiv.WithReader` names), holds the card for one
+transaction, and selects the application. Over any other transport, select it
+yourself:
+
+```go
 cert, err := conn.Do(ctx, func(tx *pcsc.Tx) (*x509.Certificate, error) {
-	card, err := piv.Select(ctx, tx)
+	card, err := piv.Select(ctx, tx) // tx, or any piv.Transmitter
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +47,8 @@ cert, err := conn.Do(ctx, func(tx *pcsc.Tx) (*x509.Certificate, error) {
 ```
 
 Keep every call on a `Card` inside the transaction it was selected in, so that
-no other application changes the card between them. A slot without a
+no other application changes the card between them. A `Card` is not safe for
+concurrent use. A slot without a
 certificate is `piv.ErrNotFound`, as the card answers; a compressed
 certificate (CertInfo's compression bit) is inflated.
 
@@ -389,6 +401,7 @@ commands, flags, slots, objects and readers complete, each with what it is.
 biometric      SP 800-76-2: CBEFF records, minutiae, facial and iris images, BITs
 internal/wire  the card command interface: instructions, and each data object as a struct
 internal/pkcs1 RSA's padding, RFC 8017, which crypto/rsa does not export
+pcscpiv        a PIV card in a PC/SC reader, in one transaction
 pivtest        a PIV card in memory
 cmd/piv        the command
 tools          the code-generation, license and release tools, with a go.mod of their own

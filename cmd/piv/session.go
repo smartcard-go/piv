@@ -20,6 +20,7 @@ import (
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/internal/wire"
+	"github.com/smartcard-go/piv/pcscpiv"
 )
 
 // The exit codes a script can tell failures apart by.
@@ -92,32 +93,32 @@ func blocked(err error) bool {
 // With --trace, each command and answer is written to standard error.
 func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn func(*piv.Card) (T, error)) (T, error) {
 	var zero T
-	conn, err := r.Connect(ctx)
-	if err != nil {
-		return zero, explained{msg: fmt.Sprintf("%s: %s", r, explain(err)), err: err}
+	opts := []pcscpiv.Option{pcscpiv.WithReader(r)}
+	if cmd.Root().Bool("trace") {
+		w := cmd.Root().ErrWriter
+		opts = append(opts, pcscpiv.WithTransmitter(func(t piv.Transmitter) piv.Transmitter { return &tracer{t: t, w: w} }))
 	}
-	v, err := conn.Do(ctx, func(tx *pcsc.Tx) (T, error) {
-		var t iso7816.Transmitter = tx
-		if cmd.Root().Bool("trace") {
-			t = &tracer{t: t, w: cmd.Root().ErrWriter}
-		}
-		var opts []iso7816.Option
-		if cmd.Root().Bool("extended") {
-			opts = append(opts, iso7816.WithExtendedLength())
-		}
-		card, err := piv.Select(ctx, t, opts...)
-		if errors.Is(err, iso7816.ErrFileNotFound) {
-			return zero, explained{msg: fmt.Sprintf("%s: no PIV application", r), err: errNoCard}
-		}
+	if cmd.Root().Bool("extended") {
+		opts = append(opts, pcscpiv.WithExtendedLength())
+	}
+	ran := false
+	v, err := pcscpiv.Do(ctx, func(card *piv.Card) (T, error) {
+		ran = true
+		card, err := secure(ctx, cmd, card)
 		if err != nil {
 			return zero, err
 		}
-		if card, err = secure(ctx, cmd, card); err != nil {
-			return zero, err
-		}
 		return fn(card)
-	})
-	return v, errors.Join(err, conn.Close())
+	}, opts...)
+	if err != nil && !ran { // the card, or its PIV application, was not reached
+		switch why := explain(err); {
+		case errors.Is(err, piv.ErrNotFound):
+			return zero, explained{msg: fmt.Sprintf("%s: no PIV application", r), err: errNoCard}
+		case why != err.Error():
+			return zero, explained{msg: fmt.Sprintf("%s: %s", r, why), err: err}
+		}
+	}
+	return v, err
 }
 
 // onCard runs fn on the PIV application of the reader the command picks, in
