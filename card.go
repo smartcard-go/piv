@@ -21,8 +21,7 @@ type Card struct {
 	raw     iso7816.Transmitter // the card's own, beneath any secure messaging session
 	session *sm.Session         // the session ch speaks under, or nil
 
-	primary Reference // the PIN PrimaryPIN found, once found
-	known   bool      // whether primary is
+	primary *primaryPIN // which PIN comes first, shared by the Cards that speak to one card
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
@@ -39,7 +38,7 @@ func Select(ctx context.Context, t Transmitter, opts ...ChannelOption) (*Card, e
 	if err != nil {
 		return nil, err
 	}
-	return &Card{ch: ch, app: app, raw: t}, nil
+	return &Card{ch: ch, app: app, raw: t, primary: &primaryPIN{}}, nil
 }
 
 // Application is what the PIV application reported when it was selected.

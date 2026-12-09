@@ -112,7 +112,7 @@ func (k *Key) Public() crypto.PublicKey { return k.public }
 // the command sent again. [Key.Sign] and [Key.Decrypt] are built on it, and
 // so is a registered [KeyAlgorithm].
 func (k *Key) Challenge(ctx context.Context, challenge []byte, o ...Option) ([]byte, error) {
-	return k.generalAuthenticate(ctx, wire.KeyTemplate{Challenge: challenge}, o)
+	return k.respond(ctx, wire.KeyTemplate{Challenge: challenge}, o)
 }
 
 // Exponentiate sends GENERAL AUTHENTICATE for the key, point in its dynamic
@@ -121,12 +121,23 @@ func (k *Key) Challenge(ctx context.Context, challenge []byte, o ...Option) ([]b
 // public key, as SP 800-73-5 part 2 Appendix A.5.2 agrees a secret with it.
 // [Key.ECDH] is built on it.
 func (k *Key) Exponentiate(ctx context.Context, point []byte, o ...Option) ([]byte, error) {
-	return k.generalAuthenticate(ctx, wire.KeyTemplate{Exponentiation: point}, o)
+	return k.respond(ctx, wire.KeyTemplate{Exponentiation: point}, o)
 }
 
-func (k *Key) generalAuthenticate(ctx context.Context, request wire.KeyTemplate, o []Option) ([]byte, error) {
+// respond sends GENERAL AUTHENTICATE for the key with request, asking for
+// the response (82), and returns the response: WithPIN's PIN verified first
+// where the card wants one.
+func (k *Key) respond(ctx context.Context, request wire.KeyTemplate, o []Option) ([]byte, error) {
+	request.Response = wire.Request
 	out, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
-		return k.card.response(ctx, k.alg, byte(k.slot), request)
+		answer, err := k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), request)
+		if err != nil {
+			return nil, err
+		}
+		if answer.Response == nil {
+			return nil, errors.New("the card's answer holds no response (7C 82)")
+		}
+		return answer.Response, nil
 	})
 	if err != nil {
 		return nil, errorf("general authenticate with %v: %w", k.slot, err)

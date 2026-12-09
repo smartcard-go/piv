@@ -2,71 +2,61 @@ package piv
 
 import (
 	"context"
-	"errors"
-
-	"github.com/smartcard-go/iso7816"
-	"github.com/smartcard-go/iso7816/tlv"
-
-	"github.com/smartcard-go/piv/internal/wire"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 )
 
-// generalAuthenticate sends GENERAL AUTHENTICATE, SP 800-73-5 part 2 §3.2.4,
-// for the key ref with the algorithm alg, and returns the template the card
-// answers request with: empty where the card answers with no data, as it does
-// a response it checks.
-func (c *Card) generalAuthenticate[T any](ctx context.Context, alg Algorithm, ref byte, request T) (wire.AuthenticationTemplate, error) {
-	data, err := tlv.Marshal(wire.Authentication[T]{Template: request})
+// Authenticate authenticates the card as FIPS 201-3 §6.2.3 does with a key
+// that has a certificate: PKI-AUTH with the PIV authentication key (9A), for
+// which the cardholder's PIN is verified, and PKI-CAK with the card
+// authentication key (9E), which needs none.
+//
+// It reads the slot's certificate and validates it with verify, whose Roots
+// are the PKI's trust anchors and whose CertificatePolicies, KeyUsages and
+// CurrentTime are the relying party's to set; then it has the card sign a
+// random challenge and checks the signature with the certificate's public
+// key, as SP 800-73-5 part 2 Appendix A.3 has it. It returns the certificate
+// and its chains. Revocation is the caller's to check, with the chains.
+func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptions, o ...Option) (cert *x509.Certificate, chains [][]*x509.Certificate, err error) {
+	if s != SlotAuthentication && s != SlotCardAuthentication {
+		return nil, nil, errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
+	}
+	cert, err = c.Certificate(ctx, s)
 	if err != nil {
-		return wire.AuthenticationTemplate{}, err
+		return nil, nil, err
 	}
-	defer clear(data)
-	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGeneralAuthenticate, P1: byte(alg), P2: ref, Data: data, Ne: iso7816.MaxNe})
+	chains, err = cert.Verify(verify)
 	if err != nil {
-		return wire.AuthenticationTemplate{}, err
+		return nil, nil, errorf("the certificate in %v: %w", s, err)
 	}
-	if len(resp.Data) == 0 {
-		return wire.AuthenticationTemplate{}, nil
+	key, err := c.KeyFor(s, cert.PublicKey)
+	if err != nil {
+		return nil, nil, err
 	}
-	var answer wire.Authentication[wire.AuthenticationTemplate]
-	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
-		clear(resp.Data)
-		return wire.AuthenticationTemplate{}, errorf("the card's answer: %w", err)
+	// The card signs a random challenge, a digest of the hash's size; Sign
+	// checks the signature against the certificate's key. A registered
+	// algorithm signs it as a message.
+	h := challengeHash(cert.PublicKey)
+	challenge := make([]byte, h.Size())
+	_, _ = rand.Read(challenge)
+	opts := crypto.SignerOpts(h)
+	if key.registered != nil {
+		opts = crypto.Hash(0)
 	}
-	return answer.Template, nil
+	if _, err := key.Sign(ctx, challenge, opts, o...); err != nil {
+		return nil, nil, err
+	}
+	return cert, chains, nil
 }
 
-// response is the response (82) the card answered a key's request with.
-func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wire.KeyTemplate) ([]byte, error) {
-	request.Response = wire.Request
-	answer, err := c.generalAuthenticate(ctx, alg, ref, request)
-	if err != nil {
-		return nil, err
+// challengeHash is the hash whose size a challenge takes for public: SHA-384
+// for P-384, SHA-256 otherwise.
+func challengeHash(public crypto.PublicKey) crypto.Hash {
+	if pub, ok := public.(*ecdsa.PublicKey); ok && pub.Curve == elliptic.P384() {
+		return crypto.SHA384
 	}
-	if answer.Response == nil {
-		return nil, errors.New("the card's answer holds no response (7C 82)")
-	}
-	return answer.Response, nil
-}
-
-// withPIN runs op and, where the card wants a PIN that WithPIN can give,
-// verifies it and runs op again.
-func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
-	opts := optionsOf(o)
-	out, err := op()
-	if opts.pin == nil || !errors.Is(err, ErrSecurityNotSatisfied) {
-		return out, err
-	}
-	ref, err := c.PrimaryPIN(ctx)
-	if err != nil {
-		return nil, err
-	}
-	pin, err := opts.pin(ctx, ref)
-	defer clear(pin)
-	if err != nil {
-		return nil, errorf("the %v: %w", ref, err)
-	}
-	if err := c.VerifyPIN(ctx, ref, pin); err != nil {
-		return nil, err
-	}
-	return op()
+	return crypto.SHA256
 }

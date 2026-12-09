@@ -156,22 +156,53 @@ func (c *Card) UnblockPIN(ctx context.Context, puk, newPIN []byte) error {
 // application PIN, which every card has. The Card reads the Discovery Object
 // once, and again only after it puts a new one.
 func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
-	if c.known {
-		return c.primary, nil
+	if c.primary.known {
+		return c.primary.ref, nil
 	}
 	d, err := c.Discovery(ctx)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		c.primary = ApplicationPIN
+		c.primary.ref = ApplicationPIN
 	case err != nil:
 		return 0, err
 	case d.GlobalPIN && d.GlobalPINPrimary:
-		c.primary = GlobalPIN
+		c.primary.ref = GlobalPIN
 	default:
-		c.primary = ApplicationPIN
+		c.primary.ref = ApplicationPIN
 	}
-	c.known = true
-	return c.primary, nil
+	c.primary.known = true
+	return c.primary.ref, nil
+}
+
+// primaryPIN is the PIN PrimaryPIN found, once it has: kept by a Card, by
+// the Cards secure messaging makes of it, and by a Signer from one
+// transaction to the next, until the card is reset.
+type primaryPIN struct {
+	ref   Reference
+	known bool
+}
+
+// withPIN runs op and, where the card wants a PIN that WithPIN can give,
+// verifies it and runs op again.
+func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
+	opts := optionsOf(o)
+	out, err := op()
+	if opts.pin == nil || !errors.Is(err, ErrSecurityNotSatisfied) {
+		return out, err
+	}
+	ref, err := c.PrimaryPIN(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pin, err := opts.pin(ctx, ref)
+	defer clear(pin)
+	if err != nil {
+		return nil, errorf("the %v: %w", ref, err)
+	}
+	if err := c.VerifyPIN(ctx, ref, pin); err != nil {
+		return nil, err
+	}
+	return op()
 }
 
 // VerifyFinger presents a finger's minutiae for on-card comparison with

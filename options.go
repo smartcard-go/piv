@@ -75,7 +75,7 @@ func WithSecureChannel(open func(ctx context.Context, t Transmitter) (Transmitte
 			if err != nil {
 				return nil, errorf("open a secure channel: %w", err)
 			}
-			return &Card{ch: iso7816.NewChannel(t, channel...), app: c.app, raw: c.raw}, nil
+			return &Card{ch: iso7816.NewChannel(t, channel...), app: c.app, raw: c.raw, primary: c.primary}, nil
 		}
 	}
 }

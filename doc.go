@@ -52,8 +52,9 @@
 //   - SP 800-73-5 part 2, the commands: SELECT (§3.1.1), card.go and
 //     application.go; reference data (§2.4.3), reference.go; VERIFY, CHANGE
 //     REFERENCE DATA and RESET RETRY COUNTER (§3.2.1 to §3.2.3), verify.go;
-//     GENERAL AUTHENTICATE (§3.2.4), authenticate.go and key.go; PUT DATA
-//     (§3.3.1), put.go; GENERATE ASYMMETRIC KEY PAIR (§3.3.2), generate.go;
+//     GENERAL AUTHENTICATE (§3.2.4), generalauthenticate.go and key.go;
+//     PUT DATA (§3.3.1), put.go; GENERATE ASYMMETRIC KEY PAIR (§3.3.2),
+//     generate.go;
 //     secure messaging (§4), securemessaging.go and cvc.go, with the
 //     session keys' derivation (§4.1.6), the key confirmation cryptogram
 //     (§4.1.7) and the channel itself (§4.2) in internal/sm, and its MAC in
@@ -61,8 +62,8 @@
 //     as a struct, its tags as the standard prints them, internal/wire.
 //   - RFC 8017, RSA's padding, which the card does not apply: internal/pkcs1.
 //   - SP 800-73-5 part 2 Appendix A, the keys used: the administrator (A.1
-//     and A.2), admin.go; authentication (A.3), pki.go; signing (A.4),
-//     sign.go; key establishment (A.5), keyestablishment.go.
+//     and A.2), admin.go; authentication (A.3), authenticate.go; signing
+//     (A.4), sign.go; key establishment (A.5), keyestablishment.go.
 //   - SP 800-78-5, the algorithms: algorithm.go, and its keys, key.go.
 //
 // What is not of the standard says so where it begins: how the package

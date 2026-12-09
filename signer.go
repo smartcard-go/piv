@@ -141,15 +141,12 @@ type remote struct {
 	public crypto.PublicKey
 	pin    []Option
 
-	// The PIN Card.PrimaryPIN found, kept from one transaction to the next
-	// until the card is fresh.
-	primary Reference
-	known   bool
+	primary *primaryPIN // kept from one transaction to the next until the card is fresh
 }
 
 func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []Option) (*remote, error) {
 	opts := optionsOf(o)
-	r := &remote{transact: transact(t, opts), life: ctx, turn: make(chan struct{}, 1), slot: s, public: opts.public}
+	r := &remote{transact: transact(t, opts), life: ctx, turn: make(chan struct{}, 1), slot: s, public: opts.public, primary: &primaryPIN{}}
 	if opts.pin != nil {
 		r.pin = []Option{WithPIN(opts.pin)}
 	}
@@ -190,15 +187,14 @@ func (r *remote) use(ctx context.Context, op func(context.Context, *Key) ([]byte
 	var out []byte
 	err := r.transact(ctx, func(c *Card, fresh bool) error {
 		if fresh {
-			r.known = false // the card is another, or reset: read its Discovery Object again
+			*r.primary = primaryPIN{} // the card is another, or reset: read its Discovery Object again
 		}
-		c.primary, c.known = r.primary, r.known
+		c.primary = r.primary
 		key, err := c.KeyFor(r.slot, r.public)
 		if err != nil {
 			return err
 		}
 		out, err = op(ctx, key)
-		r.primary, r.known = c.primary, c.known
 		return err
 	})
 	if err != nil {

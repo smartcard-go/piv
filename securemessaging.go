@@ -123,7 +123,7 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // is reset, when secure messaging fails, and when keys are established again.
 func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) { //nolint:gocritic // options, passed once
 	if c.session != nil { // keys are established in the clear, and replace the session's
-		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw}
+		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw, primary: c.primary}
 	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
@@ -182,7 +182,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	if err != nil {
 		return nil, err
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session}
+	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session, primary: c.primary}
 	return s, nil
 }
 
