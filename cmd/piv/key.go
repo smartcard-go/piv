@@ -123,7 +123,7 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("pss") {
 		opts = &rsa.PSSOptions{Hash: h, SaltLength: rsa.PSSSaltLengthEqualsHash}
 	}
-	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.KeyOption) ([]byte, error) {
 		return k.Sign(ctx, digest, opts, o)
 	})
 }
@@ -141,7 +141,7 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("oaep") {
 		opts = &rsa.OAEPOptions{Hash: h}
 	}
-	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.KeyOption) ([]byte, error) {
 		return k.Decrypt(ctx, ciphertext, opts, o)
 	})
 }
@@ -155,7 +155,7 @@ func keyAgree(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return useKey(ctx, cmd, false, func(k *piv.Key, o piv.Option) ([]byte, error) {
+	return useKey(ctx, cmd, false, func(k *piv.Key, o piv.KeyOption) ([]byte, error) {
 		z, err := k.ECDH(ctx, peer, o)
 		if err != nil {
 			return nil, err
@@ -178,7 +178,7 @@ func ecdhKey(public crypto.PublicKey) (*ecdh.PublicKey, error) {
 
 // useKey runs fn with the key in the command's slot, asking for the PIN where
 // the card wants it, and writes what fn returns to --out or standard output.
-func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.Key, piv.Option) ([]byte, error)) error {
+func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.Key, piv.KeyOption) ([]byte, error)) error {
 	slot, err := slotArg(cmd)
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ type pinPrompt struct {
 	asked bool
 }
 
-func (p *pinPrompt) option() piv.Option {
+func (p *pinPrompt) option() piv.KeyOption {
 	return piv.WithPIN(func(ref piv.Reference) ([]byte, error) {
 		p.ref, p.asked = ref, true
 		return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))

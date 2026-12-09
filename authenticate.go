@@ -48,8 +48,8 @@ func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wi
 	return answer.Response, nil
 }
 
-// Option is an option of an operation with a key.
-type Option func(*options)
+// KeyOption is an option of an operation with a key.
+type KeyOption func(*options)
 
 type options struct {
 	pin func(Reference) ([]byte, error)
@@ -62,13 +62,13 @@ type options struct {
 // key that needs no PIN, or whose PIN is already verified, never calls it; one
 // whose PIN must be verified right before each use, such as the digital
 // signature key's, calls it every time.
-func WithPIN(pin func(Reference) ([]byte, error)) Option {
+func WithPIN(pin func(Reference) ([]byte, error)) KeyOption {
 	return func(o *options) { o.pin = pin }
 }
 
 // withPIN runs op and, where the card wants a PIN that WithPIN can give,
 // verifies it and runs op again.
-func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
+func (c *Card) withPIN(ctx context.Context, o []KeyOption, op func() ([]byte, error)) ([]byte, error) {
 	var opts options
 	for _, f := range o {
 		f(&opts)

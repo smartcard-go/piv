@@ -52,7 +52,7 @@ func ecKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 
 // pin is a WithPIN that gives the default PIN and counts how often it was
 // asked for.
-func pin(asked *int) piv.Option {
+func pin(asked *int) piv.KeyOption {
 	return piv.WithPIN(func(piv.Reference) ([]byte, error) {
 		*asked++
 		return []byte("123456"), nil
@@ -297,8 +297,8 @@ func TestTheCallbackIsAskedForThePrimaryPIN(t *testing.T) {
 }
 
 var (
-	_ crypto.Signer    = (*piv.Key)(nil).Signer(context.Background())
-	_ crypto.Decrypter = (*piv.Key)(nil).Decrypter(context.Background())
+	_ crypto.MessageSigner = (*piv.Key)(nil).Signer(context.Background())
+	_ crypto.Decrypter     = (*piv.Key)(nil).Decrypter(context.Background())
 )
 
 func TestSignerIsACryptoSigner(t *testing.T) {
@@ -309,6 +309,26 @@ func TestSignerIsACryptoSigner(t *testing.T) {
 	cert := issue(t, s.Public(), nil, s)
 	if err := cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature); err != nil {
 		t.Errorf("the self-signed certificate: %v", err)
+	}
+}
+
+// A message is hashed before the card signs it, as crypto.SignMessage has a
+// MessageSigner do.
+func TestSignAMessage(t *testing.T) {
+	priv := ecKey(t, elliptic.P256())
+	_, key := keyIn(t, piv.SlotAuthentication, priv)
+	asked := 0
+	message := []byte("a message, not its digest")
+	sig, err := crypto.SignMessage(key.Signer(t.Context(), pin(&asked)), rand.Reader, message, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(message)
+	if !ecdsa.VerifyASN1(&priv.PublicKey, digest[:], sig) {
+		t.Error("the signature does not verify over the message's digest")
+	}
+	if _, err := key.SignMessage(t.Context(), message, crypto.Hash(0)); err == nil {
+		t.Error("SignMessage with no hash signed")
 	}
 }
 
