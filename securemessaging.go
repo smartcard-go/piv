@@ -3,7 +3,6 @@ package piv
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/x509"
@@ -258,34 +257,4 @@ func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) 
 		return nil, nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	return intermediate, chains, nil
-}
-
-// GenerateSecureMessagingKey generates the card's secure messaging key, 04,
-// for cipher suite alg, [CipherSuite2] or [CipherSuite7], with GENERATE
-// ASYMMETRIC KEY PAIR, part 2 §3.3.2, and returns its public key. The card
-// wants the administrator authenticated. The CVC that vouches for the key
-// is the issuer's to make, with [NewCVC], and to put on the card, which
-// SP 800-73-5 leaves to the card's maker.
-func (c *Card) GenerateSecureMessagingKey(ctx context.Context, alg Algorithm) (*ecdh.PublicKey, error) {
-	suite, ok := sm.SuiteOf(byte(alg))
-	if !ok {
-		return nil, errorf("%w: %v is not a cipher suite", ErrUnsupportedKey, alg)
-	}
-	data, err := tlv.Marshal(wire.GenerateKeyPair{Template: wire.ControlReferenceTemplate{Mechanism: wire.AlgorithmID(alg)}})
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGenerateKeyPair, P2: wire.SecureMessagingKey, Data: data, Ne: iso7816.MaxNe})
-	if err != nil {
-		return nil, errorf("generate the secure messaging key: %w", err)
-	}
-	var answer wire.PublicKey
-	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
-		return nil, errorf("generate the secure messaging key: the public key: %w", err)
-	}
-	pub, err := suite.Curve.NewPublicKey(answer.Template.Point)
-	if err != nil {
-		return nil, errorf("generate the secure messaging key: the public key: %w", err)
-	}
-	return pub, nil
 }

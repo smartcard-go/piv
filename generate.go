@@ -3,6 +3,7 @@ package piv
 import (
 	"context"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rsa"
@@ -12,6 +13,7 @@ import (
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 
+	"github.com/smartcard-go/piv/internal/sm"
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
@@ -32,27 +34,66 @@ func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm, o ...Opti
 	if !asymmetric(alg) {
 		return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
-	// Table 11: the control reference template, AC, names the algorithm in
-	// 80; elements of a card maker's follow, which the package does not look
-	// into.
-	template := append(tlv.Append(nil, 0x80, []byte{byte(alg)}), optionsOf(o).generation...)
-	cmd := iso7816.Command{INS: wire.INSGenerateKeyPair, P2: byte(s), Data: tlv.Append(nil, 0xAC, template), Ne: iso7816.MaxNe}
-	resp, err := c.ch.Send(ctx, cmd)
+	elements, err := c.generateKeyPair(ctx, byte(s), alg, optionsOf(o).generation)
 	if err != nil {
 		return nil, errorf("generate a key in %v: %w", s, err)
 	}
-	obj, _, err := tlv.Decode(resp.Data)
-	switch {
-	case err != nil:
-		return nil, errorf("generate a key in %v: the public key: %w", s, err)
-	case obj.Tag != 0x7F49:
-		return nil, errorf("generate a key in %v: a public key tagged %v, not 7F49", s, obj.Tag)
-	}
-	public, err := ParsePublicKey(alg, obj.Value)
+	public, err := ParsePublicKey(alg, elements)
 	if err != nil {
 		return nil, errorf("generate a key in %v: %w", s, err)
 	}
 	return c.KeyFor(s, public)
+}
+
+// GenerateSecureMessagingKey generates the card's secure messaging key, 04,
+// for cipher suite alg, [CipherSuite2] or [CipherSuite7], with GENERATE
+// ASYMMETRIC KEY PAIR, part 2 §3.3.2, and returns its public key. The card
+// wants the administrator authenticated. The CVC that vouches for the key
+// is the issuer's to make, with [NewCVC], and to put on the card, which
+// SP 800-73-5 leaves to the card's maker.
+func (c *Card) GenerateSecureMessagingKey(ctx context.Context, alg Algorithm) (*ecdh.PublicKey, error) {
+	suite, ok := sm.SuiteOf(byte(alg))
+	if !ok {
+		return nil, errorf("%w: %v is not a cipher suite", ErrUnsupportedKey, alg)
+	}
+	elements, err := c.generateKeyPair(ctx, wire.SecureMessagingKey, alg, nil)
+	if err != nil {
+		return nil, errorf("generate the secure messaging key: %w", err)
+	}
+	var t wire.PublicKeyTemplate
+	if err := tlv.Unmarshal(elements, &t); err != nil {
+		return nil, errorf("generate the secure messaging key: the public key: %w", err)
+	}
+	pub, err := suite.Curve.NewPublicKey(t.Point)
+	if err != nil {
+		return nil, errorf("generate the secure messaging key: the public key: %w", err)
+	}
+	return pub, nil
+}
+
+// generateKeyPair sends GENERATE ASYMMETRIC KEY PAIR, part 2 §3.3.2, for the
+// key ref, and returns the public key's elements, table 12, without their
+// 7F49. The control reference template, table 11, names alg; extra, a card
+// maker's elements, follow it there, and the package does not look into
+// them.
+func (c *Card) generateKeyPair(ctx context.Context, ref byte, alg Algorithm, extra []byte) ([]byte, error) {
+	template, err := tlv.Marshal(wire.ControlReferenceTemplate{Mechanism: wire.AlgorithmID(alg)})
+	if err != nil {
+		return nil, err
+	}
+	data := tlv.Append(nil, wire.TagControlReferenceTemplate, append(template, extra...))
+	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGenerateKeyPair, P2: ref, Data: data, Ne: iso7816.MaxNe})
+	if err != nil {
+		return nil, err
+	}
+	obj, _, err := tlv.Decode(resp.Data)
+	switch {
+	case err != nil:
+		return nil, errorf("the public key: %w", err)
+	case obj.Tag != wire.TagPublicKey:
+		return nil, errorf("a public key tagged %v, not 7F49", obj.Tag)
+	}
+	return obj.Value, nil
 }
 
 // ParsePublicKey reads a public key of algorithm alg from the data objects

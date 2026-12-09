@@ -182,6 +182,14 @@ const AdministrationKey = 0x9B
 // table 4b.
 const SecureMessagingKey = 0x04
 
+// The tags of GENERATE ASYMMETRIC KEY PAIR's data field, part 2 table 11,
+// and of its answer, table 12, for a command that adds elements of a card
+// maker's to the template.
+const (
+	TagControlReferenceTemplate = 0xAC
+	TagPublicKey                = 0x7F49
+)
+
 // GenerateKeyPair is GENERATE ASYMMETRIC KEY PAIR's data field, part 2 table
 // 11.
 type GenerateKeyPair struct {
