@@ -142,7 +142,7 @@ linters:
       - path: cmd/piv/
         linters: [ gosec ]
         text: "G304"
-      - path: example_test\.go
+      - path: example(_transport)?_test\.go
         linters: [ testableexamples ]
       - path: _test\.go
         linters: [ gocognit ]
