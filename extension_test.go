@@ -226,3 +226,31 @@ func TestGenerationElements(t *testing.T) {
 		t.Errorf("GENERATE ASYMMETRIC KEY PAIR's data: % X, want % X", card.sent, want)
 	}
 }
+
+// ParsePublicKey reads table 12's encoding for SP 800-78-5's algorithms, and
+// hands a registered one's to its registration, as a card maker's package
+// reading a key from a command of its own would have it.
+func TestParsePublicKey(t *testing.T) {
+	registerEd25519()
+	rsaKey := rsaKeys()[2048]
+	elements := tlv.Append(tlv.Append(nil, 0x81, rsaKey.N.Bytes()), 0x82, []byte{0x01, 0x00, 0x01})
+	if got, err := piv.ParsePublicKey(piv.RSA2048, elements); err != nil || !rsaKey.PublicKey.Equal(got) {
+		t.Errorf("RSA 2048: %v, %v", got, err)
+	}
+	if _, err := piv.ParsePublicKey(piv.RSA3072, elements); err == nil {
+		t.Error("an RSA 2048 key read as RSA 3072")
+	}
+
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := piv.ParsePublicKey(algEd25519, tlv.Append(nil, 0x86, public))
+	if err != nil || !public.Equal(got) {
+		t.Errorf("the registered algorithm's: %v, %v", got, err)
+	}
+
+	if _, err := piv.ParsePublicKey(piv.AES128, elements); !errors.Is(err, piv.ErrUnsupportedKey) {
+		t.Errorf("an algorithm of no public key: %v, want ErrUnsupportedKey", err)
+	}
+}

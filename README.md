@@ -333,6 +333,8 @@ built on it from outside, without a change here:
   SCP11: `piv.WithSecureChannel`.
 - **Elements of the maker's in GENERATE ASYMMETRIC KEY PAIR**, such as a
   PIN or touch policy: `piv.WithGenerationElements`.
+- **A public key a maker's command answers with**, such as a slot's
+  metadata, encoded as part 2 table 12 encodes one: `piv.ParsePublicKey`.
 - **Key algorithms SP 800-78 does not list**, a maker's: the maker's
   package registers a `piv.KeyAlgorithm` when the program starts, as
   `database/sql` drivers register. For SP 800-78-5's own algorithms the

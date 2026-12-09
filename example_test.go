@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -208,4 +209,27 @@ func ExampleSlot_UnmarshalText() {
 	// 9C (digital signature)
 	// 9D (key management)
 	// 84 (retired key management 3)
+}
+
+// A card maker's command may answer with a public key encoded as SP 800-73-5
+// part 2 table 12 encodes one, as GENERATE ASYMMETRIC KEY PAIR does: here,
+// the point (86) of an ECC P-256 key, as a command that reads a slot's
+// metadata might give it.
+func ExampleParsePublicKey() {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		log.Fatal(err)
+	}
+	point, err := key.PublicKey.Bytes() // 04 ‖ X ‖ Y
+	if err != nil {
+		log.Fatal(err)
+	}
+	elements := append([]byte{0x86, byte(len(point))}, point...)
+
+	public, err := piv.ParsePublicKey(piv.ECCP256, elements)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(public.(*ecdsa.PublicKey).Equal(&key.PublicKey), public.(*ecdsa.PublicKey).Curve.Params().Name)
+	// Output: true P-256
 }

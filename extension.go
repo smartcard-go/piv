@@ -40,14 +40,14 @@ type KeyAlgorithm struct {
 	ECDH    func(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error)
 }
 
-// PublicKeyTemplate is a public key as GENERATE ASYMMETRIC KEY PAIR answers
-// with it, in 7F49, SP 800-73-5 part 2 table 12: the elements the standard
-// names, and the whole template, for elements of a card maker's.
+// PublicKeyTemplate is a public key encoded as SP 800-73-5 part 2 table 12
+// has it, as [ParsePublicKey] hands it to a registered algorithm: the
+// elements the standard names, and every element, for a card maker's.
 type PublicKeyTemplate struct {
 	Modulus  []byte // 81: an RSA key's
 	Exponent []byte // 82: an RSA key's public exponent
 	Point    []byte // 86: an ECC key's point, 04 ‖ X ‖ Y, or another key's encoding
-	Raw      []byte // 7F49's value, every element
+	Raw      []byte // every element, as ParsePublicKey was given them
 }
 
 // standardAlgorithms are the identifiers of SP 800-78-5 tables 8 and 9, and
