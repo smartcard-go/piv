@@ -28,7 +28,14 @@ func accessCommand() *cli.Command {
 				Usage:  "show each PIN and finger: the tries left, and whether it is verified",
 				Action: accessStatus,
 			},
-			{Name: "verify-pin", Usage: "present a PIN to the card", Flags: pinFlags(), Action: pinVerify},
+			{
+				Name:  "verify-pin",
+				Usage: "check a PIN with the card, which counts a wrong one against its tries",
+				Description: "The card is reset when piv is done with it, as after every command, so the PIN is not " +
+					"left verified for another program to use.",
+				Flags:  pinFlags(),
+				Action: pinVerify,
+			},
 			{
 				Name:      "verify-finger",
 				Usage:     "present a finger's minutiae, from FILE or - for standard input",
@@ -50,13 +57,6 @@ func accessCommand() *cli.Command {
 				Name:   "unblock-pin",
 				Usage:  "set a new application PIN with the PUK, unblocking it",
 				Action: pinUnblock,
-			},
-			{
-				Name:        "forget-pin",
-				Usage:       "have the card forget that a PIN was verified, so that it asks for it again",
-				Description: "The PIN's tries left are left as they are.",
-				Flags:       pinFlags(),
-				Action:      pinForget,
 			},
 			{
 				Name:  "check-admin-key",
@@ -191,20 +191,6 @@ func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 			return explainPIN(piv.PUK, err)
 		}
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", piv.ApplicationPIN)
-		return err
-	})
-}
-
-func pinForget(ctx context.Context, cmd *cli.Command) error {
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		ref, err := chosenPIN(ctx, cmd, c)
-		if err != nil {
-			return err
-		}
-		if err := c.ResetSecurityStatus(ctx, ref); err != nil {
-			return explainPIN(ref, err)
-		}
-		_, err = fmt.Fprintf(cmd.Root().Writer, "%v forgotten\n", ref)
 		return err
 	})
 }

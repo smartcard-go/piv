@@ -17,9 +17,15 @@ import (
 // withCard connects to the card in r and runs fn on its PIV application, in
 // one transaction, so that no other application changes the card meanwhile.
 // With --trace, each command and answer is written to standard error.
+//
+// The card is reset when the connection closes, as ykman unpowers it: a PIN
+// verified, or the administrator authenticated, ends with the command,
+// rather than stay so for whichever program uses the card next. A program
+// using the card meanwhile, such as a browser through PKCS #11, selects it
+// again, and asks for its PIN again.
 func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn func(*piv.Card) (T, error)) (T, error) {
 	var zero T
-	conn, err := r.Connect(ctx)
+	conn, err := r.Connect(ctx, pcsc.WithCloseDisposition(pcsc.Reset))
 	if err != nil {
 		return zero, explained{msg: fmt.Sprintf("%s: %s", r, explain(err)), err: err}
 	}

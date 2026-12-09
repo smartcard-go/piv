@@ -29,7 +29,6 @@ var examples = map[string]string{
 	"access change-pin":      "piv access change-pin\npiv access change-pin --global",
 	"access change-puk":      "piv access change-puk",
 	"access unblock-pin":     "piv access unblock-pin",
-	"access forget-pin":      "piv access forget-pin",
 	"access check-admin-key": "piv access check-admin-key\npiv access check-admin-key --one-way --admin-algorithm 3des",
 	"keys generate":          "piv keys generate 9a --selfsign \"CN=A. Person\"\npiv keys generate 9d --algorithm rsa2048 --out 9d.pub",
 	"keys export":            "piv keys export 9a --out 9a.pub\npiv keys export 9a --der --out 9a.pub.der",

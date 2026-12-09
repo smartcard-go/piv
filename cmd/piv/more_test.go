@@ -80,20 +80,6 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	}
 }
 
-func TestPINForget(t *testing.T) {
-	card := readers(t)
-	t.Setenv("PIV_PIN", "123456")
-	if _, err := execute(t, "access", "verify-pin"); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := execute(t, "access", "forget-pin"); err != nil || !strings.Contains(out, "forgotten") {
-		t.Fatalf("forget = %q, %v", out, err)
-	}
-	if card.Verified(piv.ApplicationPIN) {
-		t.Error("the card still holds the PIN verified")
-	}
-}
-
 func TestAdminAuthenticate(t *testing.T) {
 	readers(t)
 	managementKey(t)

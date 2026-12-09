@@ -406,7 +406,7 @@ piv info [--roots CA.pem]      # PINs and fingers, each slot's certificate, the 
 
 # access: PINs, PUK, fingers and the administration key
 piv access status              # each PIN's and finger's tries left
-piv access verify-pin|change-pin|forget-pin    # --global for the Global PIN
+piv access verify-pin|change-pin    # --global for the Global PIN
 piv access change-puk|unblock-pin
 piv access verify-finger FILE  # on-card comparison: a finger's minutiae
 piv access check-admin-key [--one-way]
@@ -440,6 +440,9 @@ A card's CHUID, biometrics and Security Object are issued from a PKI:
 [piv-pki](https://github.com/smartcard-go/piv-pki) enrolls a card, its keys,
 certificates and signed objects, from one of its own. The package signs them
 for any other.
+
+**The card is reset** when a command is done with it, as `ykman` does: a PIN
+verified is not left so for another program to use.
 
 **Secrets.** A PIN, the PUK, or the administration key in hex is asked for without
 echo, a new one twice. Scripts set `PIV_PIN`, `PIV_NEW_PIN`, `PIV_PUK`,
