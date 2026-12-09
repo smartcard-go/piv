@@ -43,8 +43,8 @@ func certificate(t *testing.T, name string) *x509.Certificate {
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: name},
-		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		NotAfter:     time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotBefore:    certificateExpiry().AddDate(-3, 0, 0),
+		NotAfter:     certificateExpiry(),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -55,6 +55,12 @@ func certificate(t *testing.T, name string) *x509.Certificate {
 		t.Fatal(err)
 	}
 	return cert
+}
+
+// certificateExpiry is when the tests' certificates expire: two years from
+// today, at midnight, far enough off that nothing says how soon.
+func certificateExpiry() time.Time {
+	return time.Now().UTC().Truncate(24*time.Hour).AddDate(2, 0, 0)
 }
 
 // says reports whether out says want, however the columns are padded.
@@ -113,7 +119,7 @@ func TestInfoFindsTheReaderWithAPIVApplication(t *testing.T) {
 		"Card UUID 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		"CHUID expires 2030-01-01; not signed",
 		"application PIN 3 tries left",
-		"9A PIV authentication ECC P-256 CN=alice expires 2027-01-01",
+		"9A PIV authentication ECC P-256 expires " + certificateExpiry().Format(time.DateOnly) + " CN=alice",
 		"9C digital signature no certificate",
 	} {
 		if !says(out, want) {

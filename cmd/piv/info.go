@@ -364,7 +364,8 @@ func (in *infoJSON) write(w io.Writer) error {
 		c, ok := certs[ref]
 		switch {
 		case ok:
-			s.row(ref, c.Name, c.Algorithm, c.Subject, expiry(c.NotAfter, now))
+			// The subject last: it is as long as the issuer made it.
+			s.row(ref, c.Name, c.Algorithm, expiry(c.NotAfter, now), c.Subject)
 		case slices.Contains(mainSlots, sl):
 			s.row(ref, nameWithoutCode(sl), "no certificate")
 		}
