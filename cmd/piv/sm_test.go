@@ -2,16 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha1"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/pem"
-	"math/big"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -120,52 +112,6 @@ func TestOCCFromTheCommandLine(t *testing.T) {
 	}
 	if !says(out, "primary finger OCC (96) verified") {
 		t.Errorf("verify: %q", out)
-	}
-}
-
-func TestIssueCVC(t *testing.T) {
-	card := readers(t)
-	id := uuid.New()
-	card.SetCHUID(piv.CHUID{CardUUID: id, Expiry: time.Now().AddDate(1, 0, 0)})
-	t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ski := sha1.Sum(must(x509.MarshalPKIXPublicKey(&key.PublicKey)))
-	ca, caKey := authority(t)
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(9),
-		Subject:      pkix.Name{CommonName: "secure messaging signer"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		SubjectKeyId: ski[:],
-	}
-	cert := must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey))))
-	certPath, keyPath := signerFiles(t, cert, key)
-	out := file(t, "card.cvc", nil)
-	if _, err := execute(t, "-r", "Reader 0", "issue", "cvc", "--generate", "cs2", "--signer-cert", certPath, "--signer-key", keyPath, "--out", out); err != nil {
-		t.Fatal(err)
-	}
-	cvc, err := piv.ParseCVC(must(os.ReadFile(out)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cvc.CheckSignatureFrom(&key.PublicKey); err != nil {
-		t.Error(err)
-	}
-	if uuid.UUID(cvc.SubjectID) != id || cvc.IssuerID != [8]byte(ski[:8]) {
-		t.Errorf("subject %X, issuer %X", cvc.SubjectID, cvc.IssuerID)
-	}
-	card.SetSecureMessagingCVC(cvc)
-	card.Set(piv.SecureMessagingSigner{Certificate: cert})
-	if _, err := execute(t, "-r", "Reader 0", "check", "card", "--sm", "--roots", rootsFile(t, ca)); err == nil {
-		t.Error("SM-AUTH with a signer that is not for content signing")
-	}
-	answer(t)
-	if _, err := execute(t, "-r", "Reader 0", "--secure", "objects", "show", "discovery"); err != nil {
-		t.Errorf("secure messaging with the generated key and its CVC: %v", err)
 	}
 }
 

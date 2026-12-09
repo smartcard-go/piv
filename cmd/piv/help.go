@@ -52,7 +52,6 @@ var examples = map[string]string{
 	"biometrics export":      "piv biometrics export face --out face.jp2\npiv biometrics export face --png --out face.png",
 	"check card":             "piv check card --roots ca.pem\npiv check card --cak --roots ca.pem\npiv check card --sm --roots ca.pem\npiv check card --cak --roots ca.pem --fetch-crls\nPIV_CARD_AUTH_KEY=00112233445566778899AABBCCDDEEFF piv check card --sym",
 	"check signatures":       "piv check signatures --roots ca.pem\npiv check signatures --roots ca.pem --crl ca.crl",
-	"issue cvc":              "piv issue cvc --generate cs2 --signer-cert sm-signer.pem --signer-key sm-signer.key --out card.cvc\npiv issue cvc --public-key 04.pub --intermediate intermediate.cvc --intermediate-key intermediate.key --signer-cert sm-signer.pem --signer-key sm-signer.key",
 }
 
 // The help piv writes: what a command does, how to call it, its options,

@@ -70,7 +70,6 @@ func newApp() *cli.Command {
 			objectCommand(),
 			bioCommand(),
 			checkCommand(),
-			issueCommand(),
 		},
 	}
 	addHelp(app)

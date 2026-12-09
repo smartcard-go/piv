@@ -109,17 +109,6 @@ func TestAdminAuthenticate(t *testing.T) {
 	}
 }
 
-// signerFiles writes a content signer's certificate and key as PEM files.
-func signerFiles(t *testing.T, cert *x509.Certificate, key crypto.Signer) (certPath, keyPath string) {
-	t.Helper()
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file(t, "signer.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})),
-		file(t, "signer.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-}
-
 func jpegImage(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var b bytes.Buffer

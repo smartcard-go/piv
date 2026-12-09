@@ -431,9 +431,6 @@ piv biometrics show|export face    # decoded; export writes the image, --png dec
 piv check card --roots CA.pem          # PKI-AUTH; --cak for PKI-CAK, --sm for SM-AUTH
 piv check card --sym                   # SYM-CAK, deprecated: the key in hex from PIV_CARD_AUTH_KEY
 piv check signatures --roots CA.pem    # the CHUID's, the Security Object's hashes, the biometrics'
-
-# issue: what an issuer puts on a card
-piv issue cvc --generate cs2 --signer-cert S.pem --signer-key S.key --out card.cvc
 ```
 
 The groups take their singular names too: `piv cert`, `piv key`, `piv object`,
