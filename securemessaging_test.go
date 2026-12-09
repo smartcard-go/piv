@@ -206,7 +206,7 @@ func TestTheVirtualContactInterface(t *testing.T) {
 	card := pivtest.NewCard()
 	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
 	card.SetPairingCode("12345678", true)
-	card.Set(piv.PrintedInformation{Name: "Test Card"})
+	card.Set(piv.PrintedInformation{Name: "Test Card", Expiry: time.Now().AddDate(1, 0, 0)})
 	card.SetContactless(true)
 	ctx := t.Context()
 
@@ -272,7 +272,7 @@ func TestOnCardComparison(t *testing.T) {
 	card := pivtest.NewCard()
 	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
 	card.SetFinger(piv.PrimaryFingerOCC, minutiae, 5, 12, 60)
-	card.Set(piv.PrintedInformation{Name: "Test Card"})
+	card.Set(piv.PrintedInformation{Name: "Test Card", Expiry: time.Now().AddDate(1, 0, 0)})
 	ctx := t.Context()
 
 	c := selected(t, card)

@@ -128,8 +128,12 @@ type PrintedInformation struct {
 // Tag is the Printed Information's.
 func (PrintedInformation) Tag() tlv.Tag { return ObjectPrintedInformation }
 
-// MarshalBinary writes the elements of table 15.
+// MarshalBinary writes the elements of table 15. One without an expiry
+// date fails, since the element is mandatory.
 func (p PrintedInformation) MarshalBinary() ([]byte, error) {
+	if p.Expiry.IsZero() {
+		return nil, errors.New("piv: printed information without its expiration date")
+	}
 	for _, f := range []struct {
 		name, value string
 		most        int

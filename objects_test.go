@@ -224,3 +224,11 @@ func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
 		}
 	}
 }
+
+// The expiration date is mandatory, table 15: none is not written as the
+// year 1.
+func TestPrintedInformationWithoutAnExpiryFails(t *testing.T) {
+	if b, err := (piv.PrintedInformation{Name: "A. Person"}).MarshalBinary(); err == nil {
+		t.Errorf("MarshalBinary = %q, want an error", b)
+	}
+}
