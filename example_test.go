@@ -169,7 +169,7 @@ func ExampleConformance() {
 	fmt.Println(piv.Conformance(printed))
 	// Output:
 	// A. Person
-	// piv: object 5FC109 is not as SP 800-73-5 part 1 has it: the employee affiliation (02) is missing; the agency card serial number (05) is missing; the issuer identification (06) is missing
+	// piv: object 5FC109 is not as SP 800-73-5 part 1 has it: missing the employee affiliation (02); missing the agency card serial number (05); missing the issuer identification (06)
 }
 
 // Certificates ranges over the slots that hold one.

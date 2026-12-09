@@ -292,3 +292,39 @@ func TestDiscoveryPINs(t *testing.T) {
 		}
 	}
 }
+
+// TestALengthBeyondPart1IsNoted is an element longer than part 1 lets it
+// be, as a card may hold one: read, and noted, where writing it is refused.
+func TestALengthBeyondPart1IsNoted(t *testing.T) {
+	var v []byte
+	v = tlv.Append(v, 0x01, []byte("A. Person"))
+	v = tlv.Append(v, 0x02, []byte("Employee"))
+	v = tlv.Append(v, 0x04, []byte("2032SEP09"))
+	v = tlv.Append(v, 0x05, []byte("1234"))
+	v = tlv.Append(v, 0x06, []byte("Issuer"))
+	v = tlv.Append(v, 0x07, []byte("Gavlegatan 22 113 30 Stockholm")) // 30 bytes, of 20
+	v = tlv.Append(v, 0xFE, nil)
+	var p piv.PrintedInformation
+	if err := p.UnmarshalBinary(v); err != nil {
+		t.Fatal(err)
+	}
+	if p.OrganizationAffiliation1 != "Gavlegatan 22 113 30 Stockholm" {
+		t.Errorf("read as %q", p.OrganizationAffiliation1)
+	}
+	nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(&p))
+	if !ok || len(nc.Problems) != 1 || nc.Problems[0] != "the organization affiliation (07) is 30 bytes, at most 20" {
+		t.Errorf("Conformance = %v", piv.Conformance(&p))
+	}
+	if _, err := p.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
+		t.Errorf("written: %v, want ErrLength", err)
+	}
+
+	var c piv.CapabilityContainer
+	cc := tlv.Append(tlv.Append(nil, 0xF0, []byte{1, 2, 3}), 0xF5, []byte{0x10})
+	if err := c.UnmarshalBinary(cc); err != nil {
+		t.Fatal(err)
+	}
+	if nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(&c)); !ok || nc.Problems[0] != "the card identifier (F0) is 3 bytes, not 21" {
+		t.Errorf("a card identifier of 3 bytes: %v", piv.Conformance(&c))
+	}
+}

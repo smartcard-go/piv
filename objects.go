@@ -46,19 +46,9 @@ func (CapabilityContainer) Tag() Tag { return ObjectCapability }
 
 // MarshalBinary writes every element of table 9, the empty ones included.
 func (c CapabilityContainer) MarshalBinary() ([]byte, error) {
-	for _, f := range []struct {
-		name  string
-		value []byte
-		sizes []int
-	}{
-		{"the card identifier (F0)", c.CardIdentifier, []int{0, 21}},
-		{"the container version (F1)", c.ContainerVersion, []int{0, 1}},
-		{"the grammar version (F2)", c.GrammarVersion, []int{0, 1}},
-		{"PKCS#15 (F4)", c.PKCS15, []int{0, 1}},
-		{"the access control rule table (F6)", c.AccessControlRuleTable, []int{0, 17}},
-	} {
-		if len(f.value) != f.sizes[0] && len(f.value) != f.sizes[1] {
-			return nil, errorf("%w: %s of %d bytes, not %d or %d", ErrLength, f.name, len(f.value), f.sizes[0], f.sizes[1])
+	for _, f := range capabilitySizes(c) {
+		if len(f.value) != 0 && len(f.value) != f.size {
+			return nil, errorf("%w: %s of %d bytes, not 0 or %d", ErrLength, f.name, len(f.value), f.size)
 		}
 	}
 	if err := limit("the applications CardURL (F3)", c.ApplicationsCardURL, 128); err != nil {
@@ -96,6 +86,12 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 		PKCS15:                 clone(w.PKCS15),
 		AccessControlRuleTable: clone(w.AccessControlRuleTable),
 	}
+	for _, f := range capabilitySizes(*c) {
+		if len(f.value) != 0 && len(f.value) != f.size {
+			c.notef("%s is %d bytes, not %d", f.name, len(f.value), f.size)
+		}
+	}
+	c.noteLength("the applications CardURL (F3)", c.ApplicationsCardURL, 128)
 	c.require("the registered data model number (F5)", w.DataModel)
 	if len(w.DataModel) == 1 {
 		c.DataModel = w.DataModel[0]
@@ -103,6 +99,27 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 		c.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
 	}
 	return nil
+}
+
+// capabilitySizes are the elements of table 9 of a fixed size, which each
+// has where it is not empty: refused to write otherwise, and noted where
+// read.
+func capabilitySizes(c CapabilityContainer) []struct {
+	name  string
+	value []byte
+	size  int
+} {
+	return []struct {
+		name  string
+		value []byte
+		size  int
+	}{
+		{"the card identifier (F0)", c.CardIdentifier, 21},
+		{"the container version (F1)", c.ContainerVersion, 1},
+		{"the grammar version (F2)", c.GrammarVersion, 1},
+		{"PKCS#15 (F4)", c.PKCS15, 1},
+		{"the access control rule table (F6)", c.AccessControlRuleTable, 17},
+	}
 }
 
 // clone is a data element's copy, or nil for one of no value, as for an
@@ -137,17 +154,7 @@ func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 	if p.Expiry.IsZero() {
 		return nil, errorf("printed information without its expiration date")
 	}
-	for _, f := range []struct {
-		name, value string
-		most        int
-	}{
-		{"the name (01)", p.Name, 125},
-		{"the employee affiliation (02)", p.EmployeeAffiliation, 20},
-		{"the agency card serial number (05)", p.AgencyCardSerialNumber, 20},
-		{"the issuer identification (06)", p.IssuerIdentification, 15},
-		{"the organization affiliation (07)", p.OrganizationAffiliation1, 20},
-		{"the organization affiliation (08)", p.OrganizationAffiliation2, 20},
-	} {
+	for _, f := range printedLimits(p) {
 		if err := limit(f.name, []byte(f.value), f.most); err != nil {
 			return nil, err
 		}
@@ -162,6 +169,25 @@ func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 		OrganizationAffiliation2: optionalText(p.OrganizationAffiliation2),
 		ErrorDetection:           empty,
 	})
+}
+
+// printedLimits are the text elements of table 15, each with the most
+// bytes it may hold: refused to write beyond it, and noted where read.
+func printedLimits(p PrintedInformation) []struct {
+	name, value string
+	most        int
+} {
+	return []struct {
+		name, value string
+		most        int
+	}{
+		{"the name (01)", p.Name, 125},
+		{"the employee affiliation (02)", p.EmployeeAffiliation, 20},
+		{"the agency card serial number (05)", p.AgencyCardSerialNumber, 20},
+		{"the issuer identification (06)", p.IssuerIdentification, 15},
+		{"the organization affiliation (07)", p.OrganizationAffiliation1, 20},
+		{"the organization affiliation (08)", p.OrganizationAffiliation2, 20},
+	}
 }
 
 // optionalText is an optional element of s, or none where s is empty.
@@ -193,6 +219,9 @@ func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 	p.require("the expiration date (04)", w.Expiry)
 	p.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
 	p.require("the issuer identification (06)", w.IssuerIdentification)
+	for _, f := range printedLimits(*p) {
+		p.noteLength(f.name, []byte(f.value), f.most)
+	}
 	if w.Expiry != nil {
 		expiry, err := parsePrintedDate(string(w.Expiry))
 		if err != nil {
@@ -261,6 +290,7 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 		return errorf("%w", err)
 	}
 	*k = KeyHistory{OffCardCertURL: w.OffCardCertURL}
+	k.noteLength("the off-card certificate URL (F3)", []byte(w.OffCardCertURL), 118)
 	for _, f := range []struct {
 		name    string
 		element []byte

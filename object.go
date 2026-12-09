@@ -67,7 +67,7 @@ var ErrNonconformant = errors.New("the object is not as SP 800-73-5 part 1 has i
 // NonconformantError says how an object departs from SP 800-73-5 part 1.
 type NonconformantError struct {
 	Object   Tag
-	Problems []string // such as "employee affiliation (02) is missing"
+	Problems []string // such as "missing the employee affiliation (02)"
 }
 
 func (e *NonconformantError) Error() string {
@@ -106,7 +106,7 @@ type conformance struct{ err *NonconformantError } //nolint:recvcheck // nonconf
 // require notes element as missing where it is.
 func (c *conformance) require(name string, element []byte) {
 	if element == nil {
-		c.notef("%s is missing", name)
+		c.notef("missing %s", name)
 	}
 }
 
@@ -121,6 +121,14 @@ func (c *conformance) notef(format string, args ...any) {
 // nonconformance has a value receiver, so that an object's value reports as
 // its pointer does.
 func (c conformance) nonconformance() *NonconformantError { return c.err }
+
+// noteLength notes element as longer than part 1 lets it be, as limit
+// refuses to write it.
+func (c *conformance) noteLength(name string, element []byte, most int) {
+	if len(element) > most {
+		c.notef("%s is %d bytes, at most %d", name, len(element), most)
+	}
+}
 
 // ErrLength is a data element of a length SP 800-73-5 part 1 does not let it
 // have: longer than its most, or not one of the sizes it is fixed at.

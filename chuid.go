@@ -97,7 +97,7 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 		c.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), fascnLength)
 	}
 	if w.Expiry == "" {
-		c.notef("the expiration date (35) is missing")
+		c.notef("missing the expiration date (35)")
 	} else if t, err := time.Parse(wire.ExpiryLayout, w.Expiry); err != nil {
 		c.notef("the expiration date (35) %q is not YYYYMMDD", w.Expiry)
 	} else {
