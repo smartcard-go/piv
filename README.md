@@ -412,7 +412,7 @@ piv access verify-finger FILE  # on-card comparison: a finger's minutiae
 piv access check-admin-key [--one-way]
 
 # keys and certificates: SLOT is a key reference: 9a, 9c, 9d, 9e, or 82 to 95
-piv keys generate 9a --selfsign "CN=A. Person"   # a key pair, and a certificate for it
+piv keys generate 9a --selfsign --subject "CN=A. Person"   # a key pair, and a certificate for it
 piv keys export 9a             # the key's public key, from its certificate
 piv keys sign 9c FILE --out SIG                  # SHA-256 by default (--hash, --pss); keys verify checks it
 piv keys encrypt|decrypt 9d FILE   # RSA: PKCS #1 v1.5, or --oaep; encrypt needs no card

@@ -64,7 +64,7 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	card := readers(t)
 	managementKey(t)
 	t.Setenv("PIV_PIN", "123456")
-	if _, err := execute(t, "keys", "generate", "9a", "--selfsign", "CN=Me"); err != nil {
+	if _, err := execute(t, "keys", "generate", "9a", "--selfsign", "--subject", "CN=Me"); err != nil {
 		t.Fatal(err)
 	}
 	c, err := piv.Select(t.Context(), card)
@@ -75,7 +75,7 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	if err != nil || cert.Subject.CommonName != "Me" {
 		t.Fatalf("Certificate = %v, %v", cert, err)
 	}
-	if _, err := execute(t, "keys", "generate", "9d", "--selfsign", "CN=Me"); exitCode(err) != exitUsage {
+	if _, err := execute(t, "keys", "generate", "9d", "--selfsign", "--subject", "CN=Me"); exitCode(err) != exitUsage {
 		t.Errorf("--selfsign on 9D: %v", err)
 	}
 }
@@ -86,7 +86,7 @@ func TestKeyGenerateCompressed(t *testing.T) {
 	card := readers(t)
 	managementKey(t)
 	t.Setenv("PIV_PIN", "123456")
-	if _, err := execute(t, "keys", "generate", "9c", "--selfsign", "CN=Me", "--compress"); err != nil {
+	if _, err := execute(t, "keys", "generate", "9c", "--selfsign", "--subject", "CN=Me", "--compress"); err != nil {
 		t.Fatal(err)
 	}
 	c, err := piv.Select(t.Context(), card)
@@ -106,6 +106,15 @@ func TestKeyGenerateCompressed(t *testing.T) {
 	}
 	if _, err := execute(t, "keys", "generate", "9c", "--compress", "--force"); exitCode(err) != exitUsage {
 		t.Errorf("--compress without --selfsign: %v", err)
+	}
+	for args, want := range map[string]string{
+		"--selfsign --compress":           `--selfsign needs --subject, such as --subject "CN=A. Person"`,
+		"--selfsign --subject --compress": `--subject needs a NAME, such as "CN=A. Person", not "--compress"`,
+	} {
+		_, err := execute(t, append([]string{"keys", "generate", "9c", "--force"}, strings.Fields(args)...)...)
+		if exitCode(err) != exitUsage || reason(err) != want {
+			t.Errorf("%s: %v, want %q", args, err, want)
+		}
 	}
 }
 

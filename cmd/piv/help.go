@@ -12,12 +12,12 @@ import (
 // gettingStarted is what piv's help shows first, after the commands: what
 // most people want to do.
 const gettingStarted = `Getting started:
-   piv info                                        what the card holds
-   piv access change-pin                           set a new PIN
-   piv keys generate 9a --selfsign CN=Alice        a key, and a certificate for it
-   piv certificates request 9a --subject CN=Alice  a request for a CA to certify it
-   piv keys sign 9c doc.pdf --out doc.sig          sign with the signature key
-   piv check signatures --roots ca.pem             check the issuer's signatures`
+   piv info                                            what the card holds
+   piv access change-pin                               set a new PIN
+   piv keys generate 9a --selfsign --subject CN=Alice  a key, and a certificate for it
+   piv certificates request 9a --subject CN=Alice      a request for a CA to certify it
+   piv keys sign 9c doc.pdf --out doc.sig              sign with the signature key
+   piv check signatures --roots ca.pem                 check the issuer's signatures`
 
 // examples are each command's, by its path below piv.
 var examples = map[string]string{
@@ -30,7 +30,7 @@ var examples = map[string]string{
 	"access change-puk":      "piv access change-puk",
 	"access unblock-pin":     "piv access unblock-pin",
 	"access check-admin-key": "piv access check-admin-key\npiv access check-admin-key --one-way --admin-algorithm 3des",
-	"keys generate":          "piv keys generate 9a --selfsign \"CN=A. Person\"\npiv keys generate 9a --selfsign \"CN=A. Person\" --compress\npiv keys generate 9d --algorithm rsa2048 --out 9d.pub",
+	"keys generate":          "piv keys generate 9a --selfsign --subject \"CN=A. Person\"\npiv keys generate 9a --selfsign --subject \"CN=A. Person\" --compress\npiv keys generate 9d --algorithm rsa2048 --out 9d.pub",
 	"keys export":            "piv keys export 9a --out 9a.pub\npiv keys export 9a --der --out 9a.pub.der",
 	"keys sign":              "piv keys sign 9c contract.pdf --out contract.sig\npiv keys sign 9a challenge.bin --hash sha384 --pss --out challenge.sig",
 	"keys verify":            "piv keys verify 9c contract.pdf contract.sig\npiv keys verify 9c contract.pdf contract.sig --public 9c.pub",

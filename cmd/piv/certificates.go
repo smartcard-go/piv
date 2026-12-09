@@ -159,7 +159,7 @@ func certRequestCommand() *cli.Command {
 			"piv keys generate wrote.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
-		Flags:         []cli.Flag{subjectFlag(), publicFlag(), outFlag()},
+		Flags:         []cli.Flag{subjectFlag(true), publicFlag(), outFlag()},
 		Action:        certRequest,
 	}
 }
@@ -216,7 +216,7 @@ func certSelfSignCommand() *cli.Command {
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags: append([]cli.Flag{
-			subjectFlag(), publicFlag(), forceFlag(), compressFlag(),
+			subjectFlag(true), publicFlag(), forceFlag(), compressFlag(),
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` it is valid for"},
 		}, administrationFlags()...),
 		Action: certSelfSign,
@@ -284,10 +284,12 @@ func selfSigned(ctx context.Context, key *piv.Key, subject *pkix.Name, days int)
 	return x509.ParseCertificate(der)
 }
 
-func subjectFlag() cli.Flag {
+// subjectFlag names a certificate's subject: required where the command
+// always makes one.
+func subjectFlag(required bool) cli.Flag {
 	return &cli.StringFlag{
 		Name:     "subject",
-		Required: true,
+		Required: required,
 		Usage:    "the subject, as RFC 4514 writes a name: `NAME` such as CN=A. Person,O=Agency,C=US",
 	}
 }
@@ -333,6 +335,9 @@ var nameAttributes = map[string]asn1.ObjectIdentifier{
 // most specific first, separated by commas, with \ escaping a comma or
 // backslash in a value.
 func parseName(s string) (pkix.Name, error) {
+	if strings.HasPrefix(s, "-") { // a flag taken for the name, as in --subject --compress
+		return pkix.Name{}, usage("--subject needs a NAME, such as \"CN=A. Person\", not %q", s)
+	}
 	var parts []string
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {

@@ -460,13 +460,14 @@ func keyGenerateCommand() *cli.Command {
 		Name:      "generate",
 		Usage:     "generate a new key pair in SLOT, and write its public key as PEM",
 		ArgsUsage: "SLOT",
-		Description: "The key replaces the slot's; its certificate is left as it was, unless --selfsign " +
+		Description: "The key replaces the slot's; its certificate is left as it was, unless --selfsign, with --subject, " +
 			"puts one for the new key there.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(generationSlots),
 		Flags: append([]cli.Flag{
 			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
-			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
+			&cli.BoolFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for --subject"},
+			subjectFlag(false),
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
 			compressFlag(), outFlag(), forceFlag(),
 		}, administrationFlags()...),
@@ -483,12 +484,18 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 	if !ok {
 		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
 	}
-	if cmd.Bool("compress") && cmd.String("selfsign") == "" {
+	selfsign := cmd.Bool("selfsign")
+	switch {
+	case !selfsign && cmd.Bool("compress"):
 		return usage("--compress compresses the --selfsign certificate: give --selfsign too")
+	case !selfsign && cmd.String("subject") != "":
+		return usage("--subject is the --selfsign certificate's: give --selfsign too")
+	case selfsign && cmd.String("subject") == "":
+		return usage("--selfsign needs --subject, such as --subject \"CN=A. Person\"")
 	}
 	var subject *pkix.Name
-	if s := cmd.String("selfsign"); s != "" {
-		n, err := parseName(s)
+	if selfsign {
+		n, err := parseName(cmd.String("subject"))
 		if err != nil {
 			return err
 		}
