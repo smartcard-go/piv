@@ -20,10 +20,12 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-var subjectFlag = &cli.StringFlag{
-	Name:     "subject",
-	Required: true,
-	Usage:    "the subject, as RFC 4514 writes a name: `NAME` such as CN=A. Person,O=Agency,C=US",
+func subjectFlag() cli.Flag {
+	return &cli.StringFlag{
+		Name:     "subject",
+		Required: true,
+		Usage:    "the subject, as RFC 4514 writes a name: `NAME` such as CN=A. Person,O=Agency,C=US",
+	}
 }
 
 func certRequestCommand() *cli.Command {
@@ -35,7 +37,7 @@ func certRequestCommand() *cli.Command {
 			"piv key generate wrote.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
-		Flags:         []cli.Flag{subjectFlag, publicFlag, outFlag},
+		Flags:         []cli.Flag{subjectFlag(), publicFlag(), outFlag()},
 		Action:        certRequest,
 	}
 }
@@ -50,9 +52,9 @@ func certSelfSignCommand() *cli.Command {
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags: append([]cli.Flag{
-			subjectFlag, publicFlag, forceFlag,
+			subjectFlag(), publicFlag(), forceFlag(),
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` it is valid for"},
-		}, administrationFlags...),
+		}, administrationFlags()...),
 		Action: certSelfSign,
 	}
 }

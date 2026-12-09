@@ -11,10 +11,12 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-// pinFlags choose the PIN a command is about, where the card has two.
-var pinFlags = []cli.Flag{
-	&cli.BoolFlag{Name: "global", Usage: "the Global PIN, rather than the one the card puts first"},
-	&cli.BoolFlag{Name: "application", Usage: "the application PIN, rather than the one the card puts first"},
+// pinFlags() choose the PIN a command is about, where the card has two.
+func pinFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.BoolFlag{Name: "global", Usage: "the Global PIN, rather than the one the card puts first"},
+		&cli.BoolFlag{Name: "application", Usage: "the application PIN, rather than the one the card puts first"},
+	}
 }
 
 func pinCommand() *cli.Command {
@@ -26,8 +28,8 @@ func pinCommand() *cli.Command {
 			"PIV_PIN, and a new one from PIV_NEW_PIN.",
 		Commands: []*cli.Command{
 			{Name: "status", Usage: "show whether each PIN is verified, and the tries left", Action: pinStatus},
-			{Name: "verify", Usage: "present a PIN to the card", Flags: pinFlags, Action: pinVerify},
-			{Name: "change", Usage: "change a PIN, given the current one", Flags: pinFlags, Action: pinChange},
+			{Name: "verify", Usage: "present a PIN to the card", Flags: pinFlags(), Action: pinVerify},
+			{Name: "change", Usage: "change a PIN, given the current one", Flags: pinFlags(), Action: pinChange},
 			{
 				Name:   "unblock",
 				Usage:  "set a new application PIN with the PUK (PIV_PUK), unblocking it",

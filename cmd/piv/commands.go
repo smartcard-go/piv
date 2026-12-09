@@ -36,8 +36,8 @@ func certCommand() *cli.Command {
 				ShellComplete: completeArgs(slots, files),
 				Flags: append([]cli.Flag{
 					&cli.BoolFlag{Name: "compress", Usage: "compress it with gzip, for a certificate too large for the card"},
-					forceFlag,
-				}, administrationFlags...),
+					forceFlag(),
+				}, administrationFlags()...),
 				Action: certPut,
 			},
 			{
@@ -46,7 +46,7 @@ func certCommand() *cli.Command {
 				ArgsUsage:     "SLOT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 				ShellComplete: completeArgs(slots),
-				Flags:         append([]cli.Flag{forceFlag}, administrationFlags...),
+				Flags:         append([]cli.Flag{forceFlag()}, administrationFlags()...),
 				Action:        certDelete,
 			},
 			{

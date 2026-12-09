@@ -41,21 +41,32 @@ func hashNames() string {
 	return strings.Join(names, ", ")
 }
 
-var (
-	publicFlag = &cli.StringFlag{
+// The flags several commands share. Each command gets flags of its own, made
+// by these functions: urfave/cli keeps whether a flag was set in the flag
+// itself, and a flag shared between commands, or between apps, would carry
+// it from one run to the next.
+
+func publicFlag() cli.Flag {
+	return &cli.StringFlag{
 		Name:  "public",
 		Usage: "the key's public key or certificate, as PEM in `FILE`, for a slot without a certificate",
 	}
-	outFlag = &cli.StringFlag{
+}
+
+func outFlag() cli.Flag {
+	return &cli.StringFlag{
 		Name:  "out",
 		Usage: "write to `FILE` rather than to standard output",
 	}
-	hashFlag = &cli.StringFlag{
+}
+
+func hashFlag() cli.Flag {
+	return &cli.StringFlag{
 		Name:  "hash",
 		Value: "sha256",
 		Usage: "the `HASH`: " + hashNames(),
 	}
-)
+}
 
 const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authentication, " +
 	"signature, key-management, card-authentication, or retired-1 to retired-20. " +
@@ -77,7 +88,7 @@ func keyCommand() *cli.Command {
 					"DER, RSA as PKCS #1 v1.5 or, with --pss, PSS with a salt the hash's size.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(signingSlots, files),
-				Flags:         []cli.Flag{hashFlag, &cli.BoolFlag{Name: "pss", Usage: "sign with RSA PSS"}, publicFlag, outFlag},
+				Flags:         []cli.Flag{hashFlag(), &cli.BoolFlag{Name: "pss", Usage: "sign with RSA PSS"}, publicFlag(), outFlag()},
 				Action:        keySign,
 			},
 			{
@@ -88,7 +99,7 @@ func keyCommand() *cli.Command {
 					"--hash for both the label and MGF1.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(establishingSlots, files),
-				Flags:         []cli.Flag{&cli.BoolFlag{Name: "oaep", Usage: "decrypt RSA OAEP"}, hashFlag, publicFlag, outFlag},
+				Flags:         []cli.Flag{&cli.BoolFlag{Name: "oaep", Usage: "decrypt RSA OAEP"}, hashFlag(), publicFlag(), outFlag()},
 				Action:        keyDecrypt,
 			},
 			{
@@ -99,7 +110,7 @@ func keyCommand() *cli.Command {
 					"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "peer"}},
 				ShellComplete: completeArgs(establishingSlots, files),
-				Flags:         []cli.Flag{publicFlag, outFlag},
+				Flags:         []cli.Flag{publicFlag(), outFlag()},
 				Action:        keyAgree,
 			},
 		},
@@ -298,7 +309,7 @@ func cardCommand() *cli.Command {
 				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
 				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
 				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
-			}, revocationFlags...),
+			}, revocationFlags()...),
 			Action: cardAuthenticate,
 		}, {
 			Name:  "verify",
@@ -308,7 +319,7 @@ func cardCommand() *cli.Command {
 			Flags: append([]cli.Flag{
 				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
 				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
-			}, revocationFlags...),
+			}, revocationFlags()...),
 			Action: cardVerify,
 		}},
 	}

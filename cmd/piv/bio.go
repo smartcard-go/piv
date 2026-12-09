@@ -104,7 +104,7 @@ func bioCommand() *cli.Command {
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "modality"}},
 				ShellComplete: completeArgs(modalityNames),
 				Flags: []cli.Flag{
-					outFlag,
+					outFlag(),
 					&cli.IntFlag{Name: "index", Usage: "the image's `INDEX`, from 0"},
 					&cli.BoolFlag{Name: "png", Usage: "decode the image and write it as PNG"},
 				},

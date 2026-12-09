@@ -75,7 +75,7 @@ func newApp() *cli.Command {
 			},
 			&cli.BoolFlag{Name: "json", Usage: "write what the command reports as JSON"},
 			&cli.BoolFlag{Name: "trace", Usage: "write each command sent to the card, and its answer, to standard error, secrets left out"},
-		}, secureFlags...),
+		}, secureFlags()...),
 		Commands: slices.Concat(
 			category(categoryOverview, listCommand(), infoCommand()),
 			category(categoryCardholder, pinCommand(), pukCommand(), bioCommand(), occCommand()),

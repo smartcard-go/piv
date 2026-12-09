@@ -47,14 +47,16 @@ func names[V any](m map[string]V) string {
 	return strings.Join(keys, ", ")
 }
 
-var administrationFlags = []cli.Flag{
-	&cli.StringFlag{
-		Name: "admin-algorithm",
-		Usage: "the administration key's `ALGORITHM`: " + names(administrationAlgorithms) +
-			"; by default, the one its length says, AES-192 then 3DES for 24 bytes",
-	},
-	// The name other tools give it, taken still.
-	&cli.StringFlag{Name: "management-algorithm", Hidden: true},
+func administrationFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{
+			Name: "admin-algorithm",
+			Usage: "the administration key's `ALGORITHM`: " + names(administrationAlgorithms) +
+				"; by default, the one its length says, AES-192 then 3DES for 24 bytes",
+		},
+		// The name other tools give it, taken still.
+		&cli.StringFlag{Name: "management-algorithm", Hidden: true},
+	}
 }
 
 // adminAlgorithmName is the algorithm --admin-algorithm names, or its older
@@ -277,8 +279,8 @@ func keyGenerateCommand() *cli.Command {
 			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
 			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
-			outFlag, forceFlag,
-		}, administrationFlags...),
+			outFlag(), forceFlag(),
+		}, administrationFlags()...),
 		Action: keyGenerate,
 	}
 }
@@ -342,7 +344,7 @@ func objectCommand() *cli.Command {
 				ArgsUsage:     "OBJECT",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
 				ShellComplete: completeArgs(objectNames),
-				Flags:         []cli.Flag{outFlag},
+				Flags:         []cli.Flag{outFlag()},
 				Action:        objectGet,
 			},
 			{
@@ -354,8 +356,8 @@ func objectCommand() *cli.Command {
 				ShellComplete: completeArgs(objectNames, files),
 				Flags: append([]cli.Flag{
 					&cli.StringFlag{Name: "from-json", Usage: "write the object as `FILE`'s JSON has it, as show writes it"},
-					forceFlag,
-				}, administrationFlags...),
+					forceFlag(),
+				}, administrationFlags()...),
 				Action: objectPut,
 			},
 		},

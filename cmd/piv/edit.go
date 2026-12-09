@@ -26,7 +26,7 @@ func objectEditCommand() *cli.Command {
 			"checked against SP 800-73-5 part 1 before the administration key is asked for and it is written.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
 		ShellComplete: completeArgs(objectNames),
-		Flags:         administrationFlags,
+		Flags:         administrationFlags(),
 		Action:        objectEdit,
 	}
 }

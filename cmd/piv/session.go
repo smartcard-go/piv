@@ -258,8 +258,10 @@ func outputBinary(cmd *cli.Command, b []byte) error {
 	return output(cmd, b)
 }
 
-// forceFlag lets a command replace what it would otherwise ask about.
-var forceFlag = &cli.BoolFlag{Name: "force", Usage: "replace what is there without asking"}
+// forceFlag() lets a command replace what it would otherwise ask about.
+func forceFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "force", Usage: "replace what is there without asking"}
+}
 
 // confirm asks whether to go on with what cannot be undone: yes with --force,
 // the answer on a terminal, and no otherwise.

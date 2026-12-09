@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"uuid"
 
 	"github.com/smartcard-go/pcsc/pcsctest"
+	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/pivtest"
@@ -174,4 +176,26 @@ func TestNoReaders(t *testing.T) {
 	if err != nil || out != "no readers attached\n" {
 		t.Errorf("list = %q, %v", out, err)
 	}
+}
+
+// No flag is shared, between commands or between apps: urfave/cli keeps
+// whether a flag was set in the flag, so a shared one would report a later
+// run's flag set and pass over its environment variable.
+func TestFlagsAreNotShared(t *testing.T) {
+	seen := map[cli.Flag]string{}
+	var walk func(app int, path string, cmd *cli.Command)
+	walk = func(app int, path string, cmd *cli.Command) {
+		for _, f := range cmd.Flags {
+			at := fmt.Sprintf("app %d: %s --%s", app, path, f.Names()[0])
+			if first, ok := seen[f]; ok {
+				t.Errorf("%s is the flag of %s too", at, first)
+			}
+			seen[f] = at
+		}
+		for _, sub := range cmd.Commands {
+			walk(app, path+" "+sub.Name, sub)
+		}
+	}
+	walk(1, "piv", newApp())
+	walk(2, "piv", newApp())
 }

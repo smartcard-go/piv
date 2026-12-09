@@ -16,17 +16,19 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// revocationFlags check the path a command validated for revoked
+// revocationFlags() check the path a command validated for revoked
 // certificates, which FIPS 201-3 leaves to the relying party.
-var revocationFlags = []cli.Flag{
-	&cli.StringSliceFlag{
-		Name:  "crl",
-		Usage: "check that no certificate in the path is revoked, against the CRL in `FILE`, DER or PEM: one for each CA",
-	},
-	&cli.BoolFlag{
-		Name:  "fetch-crls",
-		Usage: "check that no certificate in the path is revoked, against the CRLs its distribution points name, fetched over HTTP",
-	},
+func revocationFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringSliceFlag{
+			Name:  "crl",
+			Usage: "check that no certificate in the path is revoked, against the CRL in `FILE`, DER or PEM: one for each CA",
+		},
+		&cli.BoolFlag{
+			Name:  "fetch-crls",
+			Usage: "check that no certificate in the path is revoked, against the CRLs its distribution points name, fetched over HTTP",
+		},
+	}
 }
 
 // errRevoked is a certificate in the path that its issuer revoked.

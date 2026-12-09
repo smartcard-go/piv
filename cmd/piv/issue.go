@@ -11,10 +11,12 @@ import (
 
 // The flags of the signer of what an issuer writes: here, a card's secure
 // messaging CVC.
-var signerFlags = []cli.Flag{
-	&cli.StringFlag{Name: "signer-cert", Required: true, Usage: "the content signing certificate, PEM in `FILE`"},
-	&cli.StringFlag{Name: "signer-key", Required: true, Usage: "its private key, PEM in `FILE`: PKCS #8, or an EC or RSA key"},
-	&cli.StringFlag{Name: "digest", Value: "sha256", Usage: "the signature's `HASH`: sha256, sha384 or sha512"},
+func signerFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "signer-cert", Required: true, Usage: "the content signing certificate, PEM in `FILE`"},
+		&cli.StringFlag{Name: "signer-key", Required: true, Usage: "its private key, PEM in `FILE`: PKCS #8, or an EC or RSA key"},
+		&cli.StringFlag{Name: "digest", Value: "sha256", Usage: "the signature's `HASH`: sha256, sha384 or sha512"},
+	}
 }
 
 // contentSigner is the signer the flags name.

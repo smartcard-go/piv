@@ -28,7 +28,7 @@ func keyPublicCommand() *cli.Command {
 		Description:   slotHelp + " SP 800-73 has no command that reads a key's public key; its certificate holds it.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(slots),
-		Flags:         []cli.Flag{outFlag},
+		Flags:         []cli.Flag{outFlag()},
 		Action:        keyPublic,
 	}
 }
@@ -61,7 +61,7 @@ func keyVerifyCommand() *cli.Command {
 		Description:   slotHelp + " --hash and --pss are as key sign took them. No PIN is needed.",
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}, &cli.StringArg{Name: "signature"}},
 		ShellComplete: completeArgs(signingSlots, files, files),
-		Flags:         []cli.Flag{hashFlag, &cli.BoolFlag{Name: "pss", Usage: "a signature of RSA PSS"}, publicFlag},
+		Flags:         []cli.Flag{hashFlag(), &cli.BoolFlag{Name: "pss", Usage: "a signature of RSA PSS"}, publicFlag()},
 		Action:        keyVerify,
 	}
 }
@@ -151,7 +151,7 @@ func pinForgetCommand() *cli.Command {
 		Usage: "have the card forget that a PIN was verified, so that it is asked for again",
 		Description: "VERIFY with P1 FF, SP 800-73-5 part 2 §3.2.1: the PIN's security status is reset, its tries " +
 			"left as they are.",
-		Flags:  pinFlags,
+		Flags:  pinFlags(),
 		Action: pinForget,
 	}
 }
@@ -181,7 +181,7 @@ func adminCommand() *cli.Command {
 				"which does not authenticate the card. The key is read, in hex, from PIV_ADMIN_KEY or asked for.",
 			Flags: append([]cli.Flag{
 				&cli.BoolFlag{Name: "one-way", Usage: "authenticate to the card only, as Appendix A.1 has it"},
-			}, administrationFlags...),
+			}, administrationFlags()...),
 			Action: adminAuthenticate,
 		}},
 	}

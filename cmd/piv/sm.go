@@ -23,26 +23,28 @@ import (
 	"github.com/smartcard-go/piv/biometric"
 )
 
-// secureFlags are the global flags of secure messaging and the virtual
+// secureFlags() are the global flags of secure messaging and the virtual
 // contact interface.
-var secureFlags = []cli.Flag{
-	&cli.BoolFlag{
-		Name:    "secure",
-		Aliases: []string{"s"},
-		Usage: "speak to the card under secure messaging, SP 800-73-5 part 2 §4: encrypted and MACed, its CVC " +
-			"checked against the signer the card holds (piv card authenticate --sm checks that signer too)",
-		Sources: cli.EnvVars("PIV_SECURE"),
-	},
-	&cli.BoolFlag{
-		Name: "pair",
-		Usage: "open the virtual contact interface: secure messaging, then the pairing code, read from " +
-			"PIV_PAIRING_CODE or asked for; over it, a contactless card takes the PIN and the keys",
-	},
-	&cli.BoolFlag{
-		Name:    "extended",
-		Usage:   "send long commands as extended APDUs, not chained, for a card and reader that take them",
-		Sources: cli.EnvVars("PIV_EXTENDED"),
-	},
+func secureFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.BoolFlag{
+			Name:    "secure",
+			Aliases: []string{"s"},
+			Usage: "speak to the card under secure messaging, SP 800-73-5 part 2 §4: encrypted and MACed, its CVC " +
+				"checked against the signer the card holds (piv card authenticate --sm checks that signer too)",
+			Sources: cli.EnvVars("PIV_SECURE"),
+		},
+		&cli.BoolFlag{
+			Name: "pair",
+			Usage: "open the virtual contact interface: secure messaging, then the pairing code, read from " +
+				"PIV_PAIRING_CODE or asked for; over it, a contactless card takes the PIN and the keys",
+		},
+		&cli.BoolFlag{
+			Name:    "extended",
+			Usage:   "send long commands as extended APDUs, not chained, for a card and reader that take them",
+			Sources: cli.EnvVars("PIV_EXTENDED"),
+		},
+	}
 }
 
 // secure is c under secure messaging, where --secure or --pair asks, and with
@@ -304,7 +306,7 @@ func issueCVCCommand() *cli.Command {
 			&cli.StringFlag{Name: "intermediate", Usage: "the intermediate CVC that signs it, in `FILE`, as the Secure Messaging Certificate Signer holds it"},
 			&cli.StringFlag{Name: "intermediate-key", Usage: "the intermediate CVC's private key, PEM in `FILE`"},
 			&cli.StringFlag{Name: "out", Usage: "write the CVC to `FILE`"},
-		}, append(slicesWithout(signerFlags, "digest"), administrationFlags...)...),
+		}, append(slicesWithout(signerFlags(), "digest"), administrationFlags()...)...),
 		Action: issueCVC,
 	}
 }
