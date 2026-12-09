@@ -60,6 +60,16 @@ func withFASCN(t *testing.T, key crypto.Signer, fascn []byte) *x509.Certificate 
 	return cert
 }
 
+// TestACertificateIsShownByCertificates is cert-9a, which objects show does
+// not take: it points at certificates show.
+func TestACertificateIsShownByCertificates(t *testing.T) {
+	readers(t)
+	_, err := execute(t, "objects", "show", "-r", "Reader 0", "cert-9a")
+	if exitCode(err) != exitUsage || reason(err) != "a slot's certificate is shown by piv certificates show 9a" {
+		t.Errorf("cert-9a: %v", err)
+	}
+}
+
 func TestObjectsAreBrokenDown(t *testing.T) {
 	card := readers(t)
 	fascn, _ := hex.DecodeString(fascnPIVI)
@@ -107,7 +117,7 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 		{[]string{"objects", "show", "discovery"}, []string{"access rules satisfied by the application PIN", "asked for first the application PIN"}},
 		{[]string{"objects", "show", "key-history"}, []string{"retired slots 82 to 84 hold their certificates"}},
 		{[]string{"objects", "show", "5fc102"}, []string{"card UUID"}},
-		{[]string{"objects", "show", "cert-9a"}, []string{
+		{[]string{"objects", "show", "5fc105"}, []string{ // the certificate of 9A, by its tag
 			"slot 9A (PIV authentication)",
 			"key usage digital signature",
 			"extended key usage client authentication",
@@ -133,7 +143,7 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 			}
 		}
 	}
-	if _, err := execute(t, "objects", "show", "cert-9c"); exitCode(err) != exitEmpty {
+	if _, err := execute(t, "objects", "show", "5fc10a"); exitCode(err) != exitEmpty {
 		t.Errorf("an empty slot: %v", err)
 	}
 }

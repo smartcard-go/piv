@@ -45,7 +45,7 @@ var examples = map[string]string{
 	"certificates request":   "piv certificates request 9a --subject \"CN=A. Person,O=Agency,C=US\" --out 9a.csr",
 	"certificates selfsign":  "piv certificates selfsign 9e --subject \"CN=Card Authentication\" --days 1825",
 	"objects list":           "piv objects list\npiv --json objects list",
-	"objects show":           "piv objects show chuid\npiv objects show security-object\npiv objects show cert-9e\npiv --json objects show discovery",
+	"objects show":           "piv objects show chuid\npiv objects show security-object\npiv --json objects show discovery",
 	"objects export":         "piv objects export chuid --out chuid.bin",
 	"objects import":         "piv objects import chuid chuid.bin\npiv objects import key-history --from-json key-history.json",
 	"biometrics show":        "piv biometrics show face\npiv --json biometrics show fingerprints",

@@ -39,7 +39,7 @@ func objectCommand() *cli.Command {
 				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
 					"it, or reads PIV_PIN.",
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
-				ShellComplete: completeArgs(shownObjects),
+				ShellComplete: completeArgs(objectNames),
 				Action:        objectShow,
 			},
 			{
@@ -220,11 +220,10 @@ func objectShow(ctx context.Context, cmd *cli.Command) error {
 	if t, ok := typedObjects[name]; ok {
 		return showTyped(ctx, cmd, t)
 	}
-	var s piv.Slot // cert- and a slot, as Slot.UnmarshalText reads one: cert-9a, cert-authentication
-	if slot, ok := strings.CutPrefix(name, "cert-"); ok && s.UnmarshalText([]byte(slot)) == nil {
-		return showCertificateObject(ctx, cmd, s)
+	if slot, ok := strings.CutPrefix(name, "cert-"); ok {
+		return usage("a slot's certificate is shown by piv certificates show %s", slot)
 	}
-	return usage("%q is not an object: one of %s, or cert-9a and the like for a certificate", cmd.StringArg("object"), names(typedObjects))
+	return usage("%q is not an object: one of %s", cmd.StringArg("object"), names(typedObjects))
 }
 
 // typed is how the command reads and writes one of package piv's data
