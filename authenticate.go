@@ -2,7 +2,9 @@ package piv
 
 import (
 	"context"
+	"crypto"
 	"errors"
+	"time"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -48,11 +50,46 @@ func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wi
 	return answer.Response, nil
 }
 
-// KeyOption is an option of an operation with a key.
+// KeyOption is an option of an operation with a key, or of a key made with
+// [NewSigner] or [NewDecrypter]. Each says which it is for; the others pass
+// it over.
 type KeyOption func(*options)
 
 type options struct {
-	pin func(Reference) ([]byte, error)
+	pin     func(Reference) ([]byte, error)
+	public  crypto.PublicKey
+	timeout time.Duration
+	channel []ChannelOption
+}
+
+func optionsOf(o []KeyOption) options {
+	var opts options
+	for _, f := range o {
+		f(&opts)
+	}
+	return opts
+}
+
+// WithPublicKey gives [NewSigner] or [NewDecrypter] the key's public key, an
+// *rsa.PublicKey or *ecdsa.PublicKey, such as [Card.GenerateKey] returned,
+// so that it need not read the slot's certificate: it then reaches the card
+// first when the key is used.
+func WithPublicKey(public crypto.PublicKey) KeyOption {
+	return func(o *options) { o.public = public }
+}
+
+// WithTimeout bounds each operation of a key made with [NewSigner] or
+// [NewDecrypter] that its caller gives no context of its own, such as a
+// crypto.Signer's Sign: waiting for the card, a PIN, and the card's work
+// included. Zero, the default, sets no bound.
+func WithTimeout(d time.Duration) KeyOption {
+	return func(o *options) { o.timeout = d }
+}
+
+// WithChannel gives [NewSigner] and [NewDecrypter] the options [Select] takes
+// in each transaction, such as [WithExtendedLength].
+func WithChannel(opts ...ChannelOption) KeyOption {
+	return func(o *options) { o.channel = append(o.channel, opts...) }
 }
 
 // WithPIN gives the PIN when the card wants it for a key: pin is called with
@@ -69,10 +106,7 @@ func WithPIN(pin func(Reference) ([]byte, error)) KeyOption {
 // withPIN runs op and, where the card wants a PIN that WithPIN can give,
 // verifies it and runs op again.
 func (c *Card) withPIN(ctx context.Context, o []KeyOption, op func() ([]byte, error)) ([]byte, error) {
-	var opts options
-	for _, f := range o {
-		f(&opts)
-	}
+	opts := optionsOf(o)
 	out, err := op()
 	if opts.pin == nil || !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		return out, err

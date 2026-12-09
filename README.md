@@ -23,34 +23,45 @@ needs Go 1.27, for generic methods.
 
 ## Use
 
-### Read a certificate
+### Reach a card
+
+Everything goes through one interface, `piv.Transport`: a way to a card that
+holds it for one transaction. A PC/SC reader's connection is one, a card in
+memory (`pivtest.Card`) is another, and so is anything else that carries
+commands to a card, across a relay or a network.
 
 ```go
-cert, err := pcscpiv.Do(ctx, func(card *piv.Card) (*x509.Certificate, error) {
+type Transport[T piv.Transmitter] interface {
+	Transact(ctx context.Context, fn func(T) error) error
+}
+```
+
+`piv.Do` runs work in one transaction, with the PIV application selected:
+
+```go
+cert, err := piv.Do(ctx, t, func(card *piv.Card) (*x509.Certificate, error) {
 	return card.Certificate(ctx, piv.SlotAuthentication)
 })
 ```
 
-Package `pcscpiv` connects to the first reader whose card has a PIV
-application (or the one `pcscpiv.WithReader` names), holds the card for one
-transaction, and selects the application. Over any other transport, select it
-yourself:
+Keep everything that must happen together in one `Do`: no other program
+reaches the card between its steps, and a PIN verified in it stays verified
+for them. The `Card` is good only inside it, and is not safe for concurrent
+use. A slot without a certificate is `piv.ErrNotFound`, as the card answers; a
+compressed certificate (CertInfo's compression bit) is inflated.
+
+Over PC/SC, until package `pcsc`'s connection has a `Transact` of its own, a
+few lines make one a Transport; shared by default, or
+`pcsc.WithShareMode(pcsc.Exclusive)` to keep other programs out:
 
 ```go
-cert, err := conn.Do(ctx, func(tx *pcsc.Tx) (*x509.Certificate, error) {
-	card, err := piv.Select(ctx, tx) // tx, or any piv.Transmitter
-	if err != nil {
-		return nil, err
-	}
-	return card.Certificate(ctx, piv.SlotAuthentication)
-})
-```
+type reader struct{ conn *pcsc.Conn }
 
-Keep every call on a `Card` inside the transaction it was selected in, so that
-no other application changes the card between them. A `Card` is not safe for
-concurrent use. A slot without a
-certificate is `piv.ErrNotFound`, as the card answers; a compressed
-certificate (CertInfo's compression bit) is inflated.
+func (r reader) Transact(ctx context.Context, fn func(*pcsc.Tx) error) error {
+	_, err := r.conn.Do(ctx, func(tx *pcsc.Tx) (struct{}, error) { return struct{}{}, fn(tx) })
+	return err
+}
+```
 
 ### Every certificate on the card
 
@@ -115,8 +126,26 @@ sig, err = key.Sign(ctx, digest, &rsa.PSSOptions{Hash: crypto.SHA256}, ask)
 pt, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256}, ask)
 z, err := key.ECDH(ctx, peer, ask)                                     // SP 800-56A's Z
 
-tlsCert := tls.Certificate{Certificate: …, PrivateKey: key.Signer(ctx, ask)} // a crypto.Signer
 ```
+
+A `Key` is good for the transaction it came from. A key for as long as the
+program runs is `piv.NewSigner` (9A, 9C, 9E) or `piv.NewDecrypter` (9D and the
+retired slots): each operation is a transaction of its own, so the card is
+free for other programs between them, and goroutines may share one.
+
+```go
+s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, ask) // reads the certificate once
+tlsCert := tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: s}
+
+d, err := piv.NewDecrypter(ctx, t, piv.SlotKeyManagement, ask,
+	piv.WithPublicKey(pub),          // no card needed until it is used
+	piv.WithTimeout(30*time.Second)) // for Decrypt, which takes no context
+```
+
+The PIN is asked for only when the card refuses without it, so once for a key
+whose PIN stays verified, and again only where another program reset the
+card. Inside one transaction, `key.Signer(ctx, ask)` is the `Key` as a
+`crypto.MessageSigner`.
 
 Each slot does what SP 800-73-5 §3.2.4 gives it: 9A, 9C and 9E sign; 9D and
 the retired 82 to 95 decrypt and agree. Every signature is checked against
@@ -395,7 +424,6 @@ commands, flags, slots, objects and readers complete, each with what it is.
 biometric      SP 800-76-2: CBEFF records, minutiae, facial and iris images, BITs
 internal/wire  the card command interface: instructions, and each data object as a struct
 internal/pkcs1 RSA's padding, RFC 8017, which crypto/rsa does not export
-pcscpiv        a PIV card in a PC/SC reader, in one transaction
 pivtest        a PIV card in memory
 cmd/piv        the command
 tools          the code-generation, license and release tools, with a go.mod of their own

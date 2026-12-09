@@ -1,0 +1,256 @@
+package piv_test
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/smartcard-go/piv"
+	"github.com/smartcard-go/piv/pivtest"
+)
+
+// counting is a card reached through a Transport that counts what it is
+// asked: transactions, and the reads of the Discovery Object.
+type counting struct {
+	card         *pivtest.Card
+	transactions atomic.Int32
+	discovery    atomic.Int32
+}
+
+func (c *counting) Transact(ctx context.Context, fn func(*countingTx) error) error {
+	return c.card.Transact(ctx, func(card *pivtest.Card) error {
+		c.transactions.Add(1)
+		return fn(&countingTx{card: card, discovery: &c.discovery})
+	})
+}
+
+// countingTx is a transaction of counting's, fresh where the card's is.
+type countingTx struct {
+	card      *pivtest.Card
+	discovery *atomic.Int32
+}
+
+func (t *countingTx) Fresh() bool { return t.card.Fresh() }
+
+func (t *countingTx) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+	if len(command) > 7 && command[1] == piv.INSGetData && command[7] == 0x7E { // 5C 01 7E
+		t.discovery.Add(1)
+	}
+	return t.card.Transmit(ctx, command)
+}
+
+// Do runs its work in one transaction, and returns what the work does: Go
+// infers the transmitter from the Transport.
+func TestDoRunsWorkInOneTransaction(t *testing.T) {
+	ctx := t.Context()
+	card := pivtest.NewCard()
+	tr := &counting{card: card}
+	public, err := piv.Do(ctx, tr, func(c *piv.Card) (crypto.PublicKey, error) {
+		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
+			return nil, err
+		}
+		key, err := c.GenerateKey(ctx, piv.SlotSignature, piv.ECCP256)
+		if err != nil {
+			return nil, err
+		}
+		return key.Public(), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := public.(*ecdsa.PublicKey); !ok || tr.transactions.Load() != 1 {
+		t.Errorf("Do = %T, in %d transactions", public, tr.transactions.Load())
+	}
+	// A pivtest.Card is a Transport itself.
+	if _, err := piv.Do(ctx, card, func(c *piv.Card) (struct{}, error) { return struct{}{}, nil }); err != nil {
+		t.Errorf("Do on a pivtest.Card: %v", err)
+	}
+}
+
+// transmitter is a Transport over one Transmitter, whose transactions are its
+// caller's to keep.
+type transmitter struct{ piv.Transmitter }
+
+func (t transmitter) Transact(_ context.Context, fn func(piv.Transmitter) error) error {
+	return fn(t.Transmitter)
+}
+
+func TestDoOnACardWithoutPIV(t *testing.T) {
+	notPIV := transmitFunc(func(context.Context, []byte) ([]byte, error) { return []byte{0x6A, 0x82}, nil })
+	_, err := piv.Do(t.Context(), transmitter{notPIV}, func(*piv.Card) (struct{}, error) {
+		t.Error("fn ran")
+		return struct{}{}, nil
+	})
+	if !errors.Is(err, piv.ErrNotFound) {
+		t.Errorf("Do = %v, want ErrNotFound", err)
+	}
+}
+
+// A Signer reaches the card only when it signs, a transaction each time; it
+// remembers which PIN comes first until the card is reset.
+func TestSignerSignsInATransactionOfItsOwn(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	priv, cert := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
+	tr := &counting{card: card}
+	asked := 0
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, pin(&asked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := tr.transactions.Load(); n != 1 || !cert.PublicKey.(*ecdsa.PublicKey).Equal(s.Public()) {
+		t.Fatalf("NewSigner took %d transactions, and has key %v", n, s.Public())
+	}
+	digest := sha256.Sum256([]byte("message"))
+	for range 3 {
+		sig, err := s.Sign(rand.Reader, digest[:], crypto.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ecdsa.VerifyASN1(&priv.(*ecdsa.PrivateKey).PublicKey, digest[:], sig) {
+			t.Fatal("the signature does not verify")
+		}
+	}
+	if n, d := tr.transactions.Load(), tr.discovery.Load(); n != 4 || asked != 1 || d != 1 {
+		t.Errorf("3 signatures took %d transactions in all, %d PINs and %d Discovery reads; want 4, 1, 1", n, asked, d)
+	}
+
+	card.Reset() // as another program may: the PIN is no longer verified
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	if d := tr.discovery.Load(); asked != 2 || d != 2 {
+		t.Errorf("after a reset: %d PINs and %d Discovery reads; want 2, 2", asked, d)
+	}
+}
+
+func TestSignerWithItsPublicKeyNeedsNoCardToBeMade(t *testing.T) {
+	card := pivtest.NewCard()
+	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP384)
+	tr := &counting{card: card}
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	if err != nil || tr.transactions.Load() != 0 {
+		t.Fatalf("NewSigner = %v, in %d transactions", err, tr.transactions.Load())
+	}
+	// As crypto/x509 uses it: a certificate signed through the card.
+	if c := issue(t, s.Public(), nil, s); c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) != nil {
+		t.Error("the certificate's signature does not verify")
+	}
+	if _, err := crypto.SignMessage(s, rand.Reader, []byte("message"), crypto.SHA384); err != nil {
+		t.Errorf("SignMessage: %v", err)
+	}
+}
+
+// Goroutines share a Signer; their signatures take turns on the card.
+func TestSignerIsSafeForConcurrentUse(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	priv, _ := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, piv.WithPublicKey(priv.Public()),
+		piv.WithPIN(func(piv.Reference) ([]byte, error) { return []byte("123456"), nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			digest := sha256.Sum256([]byte("message"))
+			if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// An operation that waits for the card longer than WithTimeout gives up.
+func TestSignerTimesOut(t *testing.T) {
+	card := pivtest.NewCard()
+	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotCardAuthentication,
+		piv.WithPublicKey(priv.Public()), piv.WithTimeout(50*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = card.Transact(context.Background(), func(*pivtest.Card) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	defer close(release)
+	digest := sha256.Sum256([]byte("message"))
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Sign while another holds the card = %v, want DeadlineExceeded", err)
+	}
+}
+
+func TestSignerAndDecrypterKeepToTheirSlots(t *testing.T) {
+	card := pivtest.NewCard()
+	if _, err := piv.NewSigner(t.Context(), card, piv.SlotKeyManagement); !errors.Is(err, piv.ErrNotForSlot) {
+		t.Errorf("NewSigner of 9D = %v", err)
+	}
+	if _, err := piv.NewDecrypter(t.Context(), card, piv.SlotSignature); !errors.Is(err, piv.ErrNotForSlot) {
+		t.Errorf("NewDecrypter of 9C = %v", err)
+	}
+	if _, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication); !errors.Is(err, piv.ErrNotFound) {
+		t.Errorf("NewSigner of an empty slot = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDecrypter(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	asked := 0
+
+	rsaPriv, _ := card.GenerateKey(piv.SlotKeyManagement, piv.RSA2048)
+	d, err := piv.NewDecrypter(t.Context(), card, piv.SlotKeyManagement, pin(&asked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := rsaPriv.Public().(*rsa.PublicKey)
+	ct, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, []byte("a session key"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dec crypto.Decrypter = d
+	if pt, err := dec.Decrypt(rand.Reader, ct, &rsa.OAEPOptions{Hash: crypto.SHA256}); err != nil || string(pt) != "a session key" {
+		t.Errorf("Decrypt = %q, %v", pt, err)
+	}
+
+	retired, _ := piv.RetiredSlot(1)
+	ecPriv, _ := card.GenerateKey(retired, piv.ECCP256)
+	e, err := piv.NewDecrypter(t.Context(), card, retired, pin(&asked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := ecPriv.(*ecdsa.PrivateKey).ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := own.Curve().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := e.ECDH(t.Context(), other.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := other.ECDH(own.PublicKey()); string(z) != string(want) {
+		t.Error("the shared secret is not the peer's")
+	}
+	if _, err := e.Decrypt(rand.Reader, ct, nil); err == nil {
+		t.Error("an ECC key decrypted")
+	}
+}

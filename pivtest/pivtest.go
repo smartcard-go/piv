@@ -55,6 +55,8 @@ var _ iso7816.Transmitter = (*Card)(nil)
 
 // Card is a PIV card. It is safe for concurrent use.
 type Card struct {
+	tx chan struct{} // holds a token for the length of a Transact
+
 	mu       sync.Mutex
 	objects  map[tlv.Tag][]byte // each object as GET DATA answers it, wrapper included
 	template []byte             // the application property template SELECT answers with
@@ -97,6 +99,10 @@ type Card struct {
 	fingers            map[piv.Reference]*finger
 
 	contactless bool
+
+	// fresh reports that no transaction has begun since the card was made
+	// or reset; freshTx, that the one under way is the first.
+	fresh, freshTx bool
 }
 
 // secret is reference data: a PIN or the PUK, as the card command interface
@@ -135,6 +141,8 @@ func NewCard() *Card {
 		adminKey: bytes.Clone(DefaultAdministrationKey),
 		pin:      newSecret(padPIN("123456"), 3),
 		puk:      newSecret([]byte("12345678"), 3),
+		fresh:    true,
+		tx:       make(chan struct{}, 1),
 	}
 	c.SetAlgorithms()
 	c.setDiscovery()
@@ -332,6 +340,55 @@ func marshal(v any) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// Transact runs fn with the card in one transaction, as a reader holds a
+// card for one: no other Transact runs meanwhile, and one that waits for
+// another stops waiting when ctx ends. It makes the card a
+// piv.Transport, for piv.Do and piv.NewSigner.
+func (c *Card) Transact(ctx context.Context, fn func(*Card) error) error {
+	select { // wait for any other transaction, as long as ctx lets
+	case c.tx <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.tx }()
+	c.mu.Lock()
+	c.freshTx, c.fresh = c.fresh, false
+	c.mu.Unlock()
+	return fn(c)
+}
+
+// Fresh reports whether the transaction under way is the first since the
+// card was made or [Card.Reset], as pcsc's Tx.Fresh does.
+func (c *Card) Fresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.freshTx
+}
+
+// Reset resets the card, as another program or the reader may between
+// transactions: no application is selected, no PIN, finger or pairing code
+// is verified, the administrator is not authenticated, and a secure
+// messaging session is over. What the card holds, and its retry counters,
+// are kept. The next transaction is Fresh.
+func (c *Card) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.selected, c.administrator = false, false
+	c.pending, c.chained = nil, nil
+	c.adminWitness, c.adminChallenge = nil, nil
+	c.justVerified, c.verifiedNow = false, false
+	c.session, c.secure = nil, false
+	for _, s := range []*secret{c.pin, c.puk, c.globalPIN, c.pairing} {
+		if s != nil {
+			s.verified = false
+		}
+	}
+	for _, f := range c.fingers {
+		f.verified = false
+	}
+	c.fresh = true
 }
 
 // Transmit answers command, as a card would.

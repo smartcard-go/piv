@@ -14,12 +14,15 @@
 //   - secure messaging and the virtual contact interface
 //     ([Card.SecureMessaging]).
 //
-// A [Card] is selected over any [Transmitter]; package
-// [github.com/smartcard-go/piv/pcscpiv] finds one in a PC/SC reader:
+// Every way to a card is a [Transport]: a PC/SC reader, a card in memory, or
+// any other that holds a card for one transaction. [Do] runs work in one
+// transaction; [NewSigner] and [NewDecrypter] are keys for as long as a
+// program likes, a transaction for each operation:
 //
-//	cert, err := pcscpiv.Do(ctx, func(card *piv.Card) (*x509.Certificate, error) {
+//	cert, err := piv.Do(ctx, t, func(card *piv.Card) (*x509.Certificate, error) {
 //		return card.Certificate(ctx, piv.SlotAuthentication)
 //	})
+//	s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, piv.WithPIN(ask))
 //
 // A Card lives as long as the transaction it was selected in: keep every call
 // inside one, so that no other application changes the card between them.

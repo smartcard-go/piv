@@ -19,7 +19,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/smartcard-go/piv"
-	"github.com/smartcard-go/piv/pcscpiv"
 )
 
 // The exit codes a script can tell failures apart by.
@@ -92,16 +91,21 @@ func blocked(err error) bool {
 // With --trace, each command and answer is written to standard error.
 func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn func(*piv.Card) (T, error)) (T, error) {
 	var zero T
-	opts := []pcscpiv.Option{pcscpiv.WithReader(r)}
+	conn, err := r.Connect(ctx)
+	if err != nil {
+		return zero, explained{msg: fmt.Sprintf("%s: %s", r, explain(err)), err: err}
+	}
+	t := transport{conn: conn}
 	if cmd.Root().Bool("trace") {
 		w := cmd.Root().ErrWriter
-		opts = append(opts, pcscpiv.WithTransmitter(func(t piv.Transmitter) piv.Transmitter { return &tracer{t: t, w: w} }))
+		t.wrap = func(tx piv.Transmitter) piv.Transmitter { return &tracer{t: tx, w: w} }
 	}
+	var opts []piv.ChannelOption
 	if cmd.Root().Bool("extended") {
-		opts = append(opts, pcscpiv.WithExtendedLength())
+		opts = append(opts, piv.WithExtendedLength())
 	}
 	ran := false
-	v, err := pcscpiv.Do(ctx, func(card *piv.Card) (T, error) {
+	v, err := piv.Do(ctx, t, func(card *piv.Card) (T, error) {
 		ran = true
 		card, err := secure(ctx, cmd, card)
 		if err != nil {
@@ -109,15 +113,29 @@ func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn fu
 		}
 		return fn(card)
 	}, opts...)
-	if err != nil && !ran { // the card, or its PIV application, was not reached
-		switch why := explain(err); {
-		case errors.Is(err, piv.ErrNotFound):
-			return zero, explained{msg: fmt.Sprintf("%s: no PIV application", r), err: errNoCard}
-		case why != err.Error():
-			return zero, explained{msg: fmt.Sprintf("%s: %s", r, why), err: err}
-		}
+	if err != nil && !ran && errors.Is(err, piv.ErrNotFound) { // the card has no PIV application
+		err = explained{msg: fmt.Sprintf("%s: no PIV application", r), err: errNoCard}
 	}
-	return v, err
+	return v, errors.Join(err, conn.Close())
+}
+
+// transport is a reader's card as a piv.Transport: each Transact a
+// transaction of conn's, its transmitter wrapped, to trace it, where wrap is
+// set.
+type transport struct {
+	conn *pcsc.Conn
+	wrap func(piv.Transmitter) piv.Transmitter
+}
+
+func (t transport) Transact(ctx context.Context, fn func(piv.Transmitter) error) error {
+	_, err := t.conn.Do(ctx, func(tx *pcsc.Tx) (struct{}, error) {
+		var tr piv.Transmitter = tx
+		if t.wrap != nil {
+			tr = t.wrap(tr)
+		}
+		return struct{}{}, fn(tr)
+	})
+	return err
 }
 
 // onCard runs fn on the PIV application of the reader the command picks, in
