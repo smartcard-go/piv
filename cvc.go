@@ -112,36 +112,46 @@ func ParseCVC(b []byte) (*CVC, error) {
 		return nil, errorf("%w: %d bytes after it", ErrCVC, len(rest))
 	}
 	c := &CVC{Raw: bytes.Clone(b)}
-	body := outer.Value
-	next := func(want Tag) ([]byte, error) {
-		t, after, err := tlv.Decode(body)
-		if err != nil {
-			return nil, err
-		}
-		if t.Tag != want {
-			return nil, errorf("a %v where %v comes", t.Tag, want)
-		}
-		body = after
-		return t.Value, nil
-	}
-	if err := c.parse(next, func() { c.signed = bytes.Clone(outer.Value[:len(outer.Value)-len(body)]) }); err != nil {
+	e := &cvcElements{all: outer.Value, rest: outer.Value}
+	if err := c.parse(e); err != nil {
 		return nil, errorf("%w: %w", ErrCVC, err)
 	}
-	if len(body) > 0 {
-		return nil, errorf("%w: %d bytes after its signature", ErrCVC, len(body))
+	if len(e.rest) > 0 {
+		return nil, errorf("%w: %d bytes after its signature", ErrCVC, len(e.rest))
 	}
 	return c, nil
 }
 
-func (c *CVC) parse(next func(Tag) ([]byte, error), signedEnd func()) error {
-	profile, err := next(tagCVCProfile)
+// cvcElements are a CVC's elements, read one after another.
+type cvcElements struct{ all, rest []byte }
+
+// next reads the next element, whose tag is want.
+func (e *cvcElements) next(want Tag) ([]byte, error) {
+	t, rest, err := tlv.Decode(e.rest)
+	if err != nil {
+		return nil, err
+	}
+	if t.Tag != want {
+		return nil, errorf("a %v where %v comes", t.Tag, want)
+	}
+	e.rest = rest
+	return t.Value, nil
+}
+
+// read is the elements next has read.
+func (e *cvcElements) read() []byte { return e.all[:len(e.all)-len(e.rest)] }
+
+// parse reads c's elements from e: those the signature is over, then the
+// signature.
+func (c *CVC) parse(e *cvcElements) error {
+	profile, err := e.next(tagCVCProfile)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(profile, []byte{cvcProfile}) {
 		return errorf("a credential profile identifier of %X, not 80", profile)
 	}
-	issuer, err := next(tagCVCIssuer)
+	issuer, err := e.next(tagCVCIssuer)
 	if err != nil {
 		return err
 	}
@@ -149,18 +159,18 @@ func (c *CVC) parse(next func(Tag) ([]byte, error), signedEnd func()) error {
 		return errorf("an issuer identification number of %d bytes, not 8", len(issuer))
 	}
 	c.IssuerID = [8]byte(issuer)
-	if c.SubjectID, err = next(tagCVCSubject); err != nil {
+	if c.SubjectID, err = e.next(tagCVCSubject); err != nil {
 		return err
 	}
 	c.SubjectID = bytes.Clone(c.SubjectID)
-	key, err := next(tagCVCPublicKey)
+	key, err := e.next(tagCVCPublicKey)
 	if err != nil {
 		return err
 	}
 	if c.PublicKey, err = parseCVCKey(key); err != nil {
 		return err
 	}
-	role, err := next(tagCVCRole)
+	role, err := e.next(tagCVCRole)
 	if err != nil {
 		return err
 	}
@@ -176,8 +186,8 @@ func (c *CVC) parse(next func(Tag) ([]byte, error), signedEnd func()) error {
 	case c.Role != CVCRoleCard && c.Role != CVCRoleRoot:
 		return errorf("a role identifier of %02X, not 00 or 12", c.Role)
 	}
-	signedEnd()
-	sig, err := next(tagCVCSignature)
+	c.signed = bytes.Clone(e.read())
+	sig, err := e.next(tagCVCSignature)
 	if err != nil {
 		return err
 	}
