@@ -31,11 +31,13 @@ var (
 	_ crypto.Decrypter     = (*Decrypter)(nil)
 )
 
-// NewSigner is the key in slot s of the card t reaches, a signing slot. Its
-// public key is the slot's certificate's, read in one transaction now, or
-// [WithPublicKey]'s, and then t is not used until the key is. The options
-// are [WithPIN], [WithPublicKey], [WithChannel], and [WithSecureChannel] or
-// [WithSecureMessaging] to speak to the card through a secure channel.
+// NewSigner is the key in slot s of the card t reaches, a signing slot, whose
+// public key is public: an *rsa.PublicKey or *ecdsa.PublicKey, such as
+// [Card.GenerateKey] returned, or one of a registered algorithm's. Nil reads
+// the slot's certificate, in one transaction now; given, t is not used until
+// the key is. The options are [WithPIN], [WithChannel], and
+// [WithSecureChannel] or [WithSecureMessaging] to speak to the card through a
+// secure channel.
 //
 // ctx bounds the Signer's life, not only its making: once it is done, an
 // operation under way gives up, whether waiting for the card, for a PIN or
@@ -43,11 +45,11 @@ var (
 // lasts as long as the key is wanted, such as the program's, and cancel it
 // to stop. An operation bounded more closely takes a context of its own,
 // with [Signer.SignContext].
-func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...Option) (*Signer, error) {
+func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, public crypto.PublicKey, o ...Option) (*Signer, error) {
 	if !s.Signing() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, s)
 	}
-	r, err := newRemote(ctx, t, s, o)
+	r, err := newRemote(ctx, t, s, public, o)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +58,11 @@ func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...
 
 // NewDecrypter is the key in slot s of the card t reaches, a key management
 // slot, as [NewSigner] makes a signing one's: ctx bounds its life.
-func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...Option) (*Decrypter, error) {
+func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, public crypto.PublicKey, o ...Option) (*Decrypter, error) {
 	if !s.KeyEstablishment() {
 		return nil, errorf("%w: %v establishes no keys", ErrNotForSlot, s)
 	}
-	r, err := newRemote(ctx, t, s, o)
+	r, err := newRemote(ctx, t, s, public, o)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +85,7 @@ func (s *Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 // done.
 func (s *Signer) SignContext(ctx context.Context, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	return s.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
-		return k.Sign(ctx, digest, opts, s.r.pin...)
+		return k.Sign(ctx, digest, opts)
 	})
 }
 
@@ -96,7 +98,7 @@ func (s *Signer) SignMessage(_ io.Reader, message []byte, opts crypto.SignerOpts
 // SignMessageContext is SignMessage, bounded by ctx as well.
 func (s *Signer) SignMessageContext(ctx context.Context, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	return s.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
-		return k.SignMessage(ctx, message, opts, s.r.pin...)
+		return k.SignMessage(ctx, message, opts)
 	})
 }
 
@@ -117,7 +119,7 @@ func (d *Decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.Decrypte
 // is done.
 func (d *Decrypter) DecryptContext(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts) ([]byte, error) {
 	return d.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
-		return k.Decrypt(ctx, ciphertext, opts, d.r.pin...)
+		return k.Decrypt(ctx, ciphertext, opts)
 	})
 }
 
@@ -126,7 +128,7 @@ func (d *Decrypter) DecryptContext(ctx context.Context, ciphertext []byte, opts 
 // made with.
 func (d *Decrypter) ECDH(ctx context.Context, peer *ecdh.PublicKey) ([]byte, error) {
 	return d.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
-		return k.ECDH(ctx, peer, d.r.pin...)
+		return k.ECDH(ctx, peer)
 	})
 }
 
@@ -139,17 +141,16 @@ type remote struct {
 
 	slot   Slot
 	public crypto.PublicKey
-	pin    []Option
 
 	primary *primaryPIN // kept from one transaction to the next until the card is fresh
 }
 
-func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []Option) (*remote, error) {
-	opts := optionsOf(o)
-	r := &remote{transact: transact(t, opts), life: ctx, turn: make(chan struct{}, 1), slot: s, public: opts.public, primary: &primaryPIN{}}
-	if opts.pin != nil {
-		r.pin = []Option{WithPIN(opts.pin)}
+func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, public crypto.PublicKey, o []Option) (*remote, error) {
+	opts, err := optionsOf(o)
+	if err != nil {
+		return nil, err
 	}
+	r := &remote{transact: transact(t, opts), life: ctx, turn: make(chan struct{}, 1), slot: s, public: public, primary: &primaryPIN{}}
 	if r.public == nil {
 		err := r.transact(ctx, func(c *Card, _ bool) error {
 			cert, err := c.Certificate(ctx, s)

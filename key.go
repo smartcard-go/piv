@@ -108,11 +108,11 @@ func (k *Key) Public() crypto.PublicKey { return k.public }
 // §3.2.4, challenge in its dynamic authentication template (81) and a
 // response asked for (82), and returns the response: the card applying the
 // private key to challenge, as Appendix A.4 and A.5.1 sign and decrypt with
-// it. With [WithPIN], a PIN the card wants first is asked for, verified, and
-// the command sent again. [Key.Sign] and [Key.Decrypt] are built on it, and
+// it. With the Card's [PINPrompt], a PIN the card wants first is asked for,
+// verified, and the command sent again. [Key.Sign] and [Key.Decrypt] are built on it, and
 // so is a registered [KeyAlgorithm].
-func (k *Key) Challenge(ctx context.Context, challenge []byte, o ...Option) ([]byte, error) {
-	return k.respond(ctx, wire.KeyTemplate{Challenge: challenge}, o)
+func (k *Key) Challenge(ctx context.Context, challenge []byte) ([]byte, error) {
+	return k.respond(ctx, wire.KeyTemplate{Challenge: challenge})
 }
 
 // Exponentiate sends GENERAL AUTHENTICATE for the key, point in its dynamic
@@ -120,16 +120,16 @@ func (k *Key) Challenge(ctx context.Context, challenge []byte, o ...Option) ([]b
 // the response: the card combining the private key with the other party's
 // public key, as SP 800-73-5 part 2 Appendix A.5.2 agrees a secret with it.
 // [Key.ECDH] is built on it.
-func (k *Key) Exponentiate(ctx context.Context, point []byte, o ...Option) ([]byte, error) {
-	return k.respond(ctx, wire.KeyTemplate{Exponentiation: point}, o)
+func (k *Key) Exponentiate(ctx context.Context, point []byte) ([]byte, error) {
+	return k.respond(ctx, wire.KeyTemplate{Exponentiation: point})
 }
 
 // respond sends GENERAL AUTHENTICATE for the key with request, asking for
-// the response (82), and returns the response: WithPIN's PIN verified first
-// where the card wants one.
-func (k *Key) respond(ctx context.Context, request wire.KeyTemplate, o []Option) ([]byte, error) {
+// the response (82), and returns the response: the PIN the Card's PINPrompt
+// gives verified first where the card wants one.
+func (k *Key) respond(ctx context.Context, request wire.KeyTemplate) ([]byte, error) {
 	request.Response = wire.Request
-	out, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
+	out, err := k.card.withPIN(ctx, func() ([]byte, error) {
 		answer, err := k.card.generalAuthenticate(ctx, k.alg, byte(k.slot), request)
 		if err != nil {
 			return nil, err

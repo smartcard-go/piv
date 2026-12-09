@@ -255,10 +255,10 @@ func TestThePrimaryPINIsReadOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
+	c.SetPINPrompt(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
 	digest := sha256.Sum256([]byte("message"))
 	for range 3 {
-		if _, err := key.Sign(t.Context(), digest[:], crypto.SHA256, ask); err != nil {
+		if _, err := key.Sign(t.Context(), digest[:], crypto.SHA256); err != nil {
 			t.Fatal(err)
 		}
 	}

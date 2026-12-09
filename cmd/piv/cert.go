@@ -79,7 +79,8 @@ func certRequest(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		der, err = x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: subject}, key.Signer(ctx, prompt.option()))
+		c.SetPINPrompt(prompt.ask)
+		der, err = x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: subject}, key.Signer(ctx))
 		return err
 	})
 	if err != nil {
@@ -113,7 +114,8 @@ func certSelfSign(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		cert, err := selfSigned(ctx, key, &subject, cmd.Int("days"), prompt.option())
+		c.SetPINPrompt(prompt.ask)
+		cert, err := selfSigned(ctx, key, &subject, cmd.Int("days"))
 		if err != nil {
 			return prompt.explain(err)
 		}

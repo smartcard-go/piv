@@ -64,7 +64,7 @@ func ExampleNewSigner() {
 	askPIN := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) {
 		return []byte("123456"), nil // ask the cardholder for the PIN the Reference names
 	})
-	s, err := piv.NewSigner(ctx, card, piv.SlotAuthentication, askPIN)
+	s, err := piv.NewSigner(ctx, card, piv.SlotAuthentication, nil, askPIN)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func ExampleNewDecrypter() {
 	card.GenerateKey(piv.SlotKeyManagement, piv.RSA2048)
 
 	askPIN := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
-	d, err := piv.NewDecrypter(ctx, card, piv.SlotKeyManagement, askPIN)
+	d, err := piv.NewDecrypter(ctx, card, piv.SlotKeyManagement, nil, askPIN)
 	if err != nil {
 		log.Fatal(err)
 	}

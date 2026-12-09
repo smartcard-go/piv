@@ -33,11 +33,11 @@ type KeyAlgorithm struct {
 	ParsePublicKey func(t PublicKeyTemplate) (crypto.PublicKey, error)
 
 	// Sign, Decrypt and ECDH do what [Key.Sign], [Key.Decrypt] and
-	// [Key.ECDH] do, for a key of the algorithm. o is the operation's
-	// options, for Key.Challenge and Key.Exponentiate.
-	Sign    func(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error)
-	Decrypt func(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error)
-	ECDH    func(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error)
+	// [Key.ECDH] do, for a key of the algorithm, through Key.Challenge and
+	// Key.Exponentiate.
+	Sign    func(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts) ([]byte, error)
+	Decrypt func(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts) ([]byte, error)
+	ECDH    func(ctx context.Context, k *Key, peer *ecdh.PublicKey) ([]byte, error)
 }
 
 // PublicKeyTemplate is a public key encoded as SP 800-73-5 part 2 table 12

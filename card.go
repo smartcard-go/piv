@@ -22,6 +22,7 @@ type Card struct {
 	session *sm.Session         // the session ch speaks under, or nil
 
 	primary *primaryPIN // which PIN comes first, shared by the Cards that speak to one card
+	pin     PINPrompt   // asks for the PIN a key wants, or nil
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
@@ -47,6 +48,11 @@ func (c *Card) Application() Application {
 	app.AID, app.Algorithms = bytes.Clone(app.AID), slices.Clone(app.Algorithms)
 	return app
 }
+
+// SetPINPrompt has the Card ask pin for the PIN where a key's operation
+// wants one, rather than fail with [ErrSecurityNotSatisfied]: see
+// [PINPrompt]. Nil asks for none.
+func (c *Card) SetPINPrompt(pin PINPrompt) { c.pin = pin }
 
 // Channel is the channel the card is spoken to over, for commands this package
 // does not send itself, such as a vendor's.

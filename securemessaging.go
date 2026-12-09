@@ -121,9 +121,12 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // on speaking to it as it did. Keys are established in the clear, even from a
 // SecureSession's Card, and the card's new keys replace its old. The card destroys the session keys when it
 // is reset, when secure messaging fails, and when keys are established again.
-func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) {
+func (c *Card) SecureMessaging(ctx context.Context, opts *SecureMessagingOptions) (*SecureSession, error) {
+	if opts == nil {
+		opts = &SecureMessagingOptions{}
+	}
 	if c.session != nil { // keys are established in the clear, and replace the session's
-		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw, primary: c.primary}
+		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw, primary: c.primary, pin: c.pin}
 	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
@@ -182,7 +185,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	if err != nil {
 		return nil, err
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session, primary: c.primary}
+	s.Card = &Card{ch: iso7816.NewChannel(session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: session, primary: c.primary, pin: c.pin}
 	return s, nil
 }
 
@@ -216,7 +219,7 @@ func readAnswer(suite *sm.Suite, b []byte, x *sm.Exchange) (cvc *CVC, cryptogram
 // by the intermediate CVC's key where there is one, the intermediate CVC's
 // by the content signing certificate's key, each issuer identification
 // number its signer's, and the certificate's path.
-func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) {
+func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts *SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) {
 	if s == nil || s.Certificate == nil {
 		return nil, nil, errorf("%w: no content signing certificate vouches for the card's CVC", ErrSecureMessaging)
 	}

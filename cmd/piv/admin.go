@@ -252,7 +252,8 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 		if subject == nil {
 			return nil
 		}
-		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days"), prompt.option()); err != nil {
+		c.SetPINPrompt(prompt.ask)
+		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days")); err != nil {
 			return prompt.explain(err)
 		}
 		return c.PutCertificate(ctx, slot, cert)

@@ -20,7 +20,7 @@ import (
 // random challenge and checks the signature with the certificate's public
 // key, as SP 800-73-5 part 2 Appendix A.3 has it. It returns the certificate
 // and its chains. Revocation is the caller's to check, with the chains.
-func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptions, o ...Option) (cert *x509.Certificate, chains [][]*x509.Certificate, err error) {
+func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptions) (cert *x509.Certificate, chains [][]*x509.Certificate, err error) {
 	if s != SlotAuthentication && s != SlotCardAuthentication {
 		return nil, nil, errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
 	}
@@ -46,7 +46,7 @@ func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptio
 	if key.registered != nil {
 		opts = crypto.Hash(0)
 	}
-	if _, err := key.Sign(ctx, challenge, opts, o...); err != nil {
+	if _, err := key.Sign(ctx, challenge, opts); err != nil {
 		return nil, nil, err
 	}
 	return cert, chains, nil

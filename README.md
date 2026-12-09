@@ -119,12 +119,13 @@ slot's certificate, or from the caller:
 key, err := card.Key(ctx, piv.SlotSignature)       // from the slot's certificate
 key, err = card.KeyFor(piv.SlotKeyManagement, pub) // from wherever you keep it
 
-ask := piv.WithPIN(func(ctx context.Context, ref piv.Reference) ([]byte, error) { … }) // only when the card wants it
+ask := func(ctx context.Context, ref piv.Reference) ([]byte, error) { … } // a piv.PINPrompt
+card.SetPINPrompt(ask) // asked only when the card wants the PIN
 
-sig, err := key.Sign(ctx, digest, crypto.SHA256, ask)                  // ECDSA, or RSA PKCS #1 v1.5
-sig, err = key.Sign(ctx, digest, &rsa.PSSOptions{Hash: crypto.SHA256}, ask)
-pt, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256}, ask)
-z, err := key.ECDH(ctx, peer, ask)                                     // SP 800-56A's Z
+sig, err := key.Sign(ctx, digest, crypto.SHA256)                  // ECDSA, or RSA PKCS #1 v1.5
+sig, err = key.Sign(ctx, digest, &rsa.PSSOptions{Hash: crypto.SHA256})
+pt, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
+z, err := key.ECDH(ctx, peer)                                     // SP 800-56A's Z
 
 ```
 
@@ -134,11 +135,10 @@ retired slots): each operation is a transaction of its own, so the card is
 free for other programs between them, and goroutines may share one.
 
 ```go
-s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, ask) // reads the certificate once
+s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, nil, piv.WithPIN(ask)) // nil: read the certificate once
 tlsCert := tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: s}
 
-d, err := piv.NewDecrypter(ctx, t, piv.SlotKeyManagement, ask,
-	piv.WithPublicKey(pub)) // no card needed until it is used
+d, err := piv.NewDecrypter(ctx, t, piv.SlotKeyManagement, pub, piv.WithPIN(ask)) // no card needed until it is used
 opCtx, cancel := context.WithTimeout(ctx, 30*time.Second) // this decryption alone
 defer cancel()
 pt, err := d.DecryptContext(opCtx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
@@ -153,7 +153,7 @@ operation's context, to give up with it.
 
 The PIN is asked for only when the card refuses without it, so once for a key
 whose PIN stays verified, and again only where another program reset the
-card. Inside one transaction, `key.Signer(ctx, ask)` is the `Key` as a
+card. Inside one transaction, `key.Signer(ctx)` is the `Key` as a
 `crypto.MessageSigner`.
 
 Each slot does what SP 800-73-5 §3.2.4 gives it: 9A, 9C and 9E sign; 9D and
@@ -277,7 +277,7 @@ session's `Card` sends then goes encrypted and MACed. It is also FIPS 201-3's
 SM-AUTH: the card proved it holds the key its CVC names it by.
 
 ```go
-s, err := card.SecureMessaging(ctx, piv.SecureMessagingOptions{
+s, err := card.SecureMessaging(ctx, &piv.SecureMessagingOptions{
 	Verify: x509.VerifyOptions{Roots: pivRoots},
 })
 id := s.CardUUID()                                            // SM-AUTH: the CVC's subject
@@ -291,8 +291,8 @@ A key for as long as the program runs, or work in `Do`, takes it as an
 option, established afresh in each transaction once PIV is selected:
 
 ```go
-sm := piv.WithSecureMessaging(piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: pivRoots}})
-s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, ask, sm) // over the contactless interface too
+sm := piv.WithSecureMessaging(&piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: pivRoots}})
+s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, nil, piv.WithPIN(ask), sm) // over the contactless interface too
 ```
 
 Secure messaging is not a `Transport`, but a layer over one: the Transport is
@@ -332,7 +332,7 @@ built on it from outside, without a change here:
 - **A secure channel of the maker's**, such as GlobalPlatform's SCP03 or
   SCP11: `piv.WithSecureChannel`.
 - **Elements of the maker's in GENERATE ASYMMETRIC KEY PAIR**, such as a
-  PIN or touch policy: `piv.WithGenerationElements`.
+  PIN or touch policy: `card.GenerateKeyWithElements`.
 - **A public key a maker's command answers with**, such as a slot's
   metadata, encoded as part 2 table 12 encodes one: `piv.ParsePublicKey`.
 - **Key algorithms SP 800-78 does not list**, a maker's: the maker's
@@ -350,13 +350,13 @@ piv.RegisterKeyAlgorithm(piv.KeyAlgorithm{
 	ParsePublicKey: func(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
 		return ed25519.PublicKey(t.Point), nil
 	},
-	Sign: func(ctx context.Context, k *piv.Key, msg []byte, _ crypto.SignerOpts, o []piv.Option) ([]byte, error) {
-		sig, err := k.Challenge(ctx, msg, o...) // the card signs; check it before returning it
+	Sign: func(ctx context.Context, k *piv.Key, msg []byte, _ crypto.SignerOpts) ([]byte, error) {
+		sig, err := k.Challenge(ctx, msg) // the card signs; check it before returning it
 		…
 	},
 })
 
-s, err := piv.NewSigner(ctx, t, piv.SlotSignature)
+s, err := piv.NewSigner(ctx, t, piv.SlotSignature, nil)
 sig, err := crypto.SignMessage(s, rand.Reader, msg, crypto.Hash(0)) // Ed25519 signs the message itself
 ```
 

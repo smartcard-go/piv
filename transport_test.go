@@ -102,7 +102,7 @@ func TestSignerSignsInATransactionOfItsOwn(t *testing.T) {
 	priv, cert := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
 	tr := &counting{card: card}
 	asked := 0
-	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, pin(&asked))
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, nil, piv.WithPIN(pin(&asked)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestSignerWithItsPublicKeyNeedsNoCardToBeMade(t *testing.T) {
 	card := pivtest.NewCard()
 	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP384)
 	tr := &counting{card: card}
-	s, err := piv.NewSigner(t.Context(), tr, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotCardAuthentication, priv.Public())
 	if err != nil || tr.transactions.Load() != 0 {
 		t.Fatalf("NewSigner = %v, in %d transactions", err, tr.transactions.Load())
 	}
@@ -154,7 +154,7 @@ func TestSignerIsSafeForConcurrentUse(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetPIN("123456", 3)
 	priv, _ := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
-	s, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, piv.WithPublicKey(priv.Public()),
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, priv.Public(),
 		piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func holdCard(t *testing.T, card *pivtest.Card) {
 func TestSignContextGivesUpWithItsContext(t *testing.T) {
 	card := pivtest.NewCard()
 	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
-	s, err := piv.NewSigner(t.Context(), card, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotCardAuthentication, priv.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestASignersContextEndsIt(t *testing.T) {
 	card := pivtest.NewCard()
 	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
 	life, stop := context.WithCancel(t.Context())
-	s, err := piv.NewSigner(life, card, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	s, err := piv.NewSigner(life, card, piv.SlotCardAuthentication, priv.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestThePINPromptHasTheOperationsContext(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	s, err := piv.NewSigner(life, card, piv.SlotAuthentication, prompt)
+	s, err := piv.NewSigner(life, card, piv.SlotAuthentication, nil, prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,13 +259,13 @@ func TestThePINPromptHasTheOperationsContext(t *testing.T) {
 
 func TestSignerAndDecrypterKeepToTheirSlots(t *testing.T) {
 	card := pivtest.NewCard()
-	if _, err := piv.NewSigner(t.Context(), card, piv.SlotKeyManagement); !errors.Is(err, piv.ErrNotForSlot) {
+	if _, err := piv.NewSigner(t.Context(), card, piv.SlotKeyManagement, nil); !errors.Is(err, piv.ErrNotForSlot) {
 		t.Errorf("NewSigner of 9D = %v", err)
 	}
-	if _, err := piv.NewDecrypter(t.Context(), card, piv.SlotSignature); !errors.Is(err, piv.ErrNotForSlot) {
+	if _, err := piv.NewDecrypter(t.Context(), card, piv.SlotSignature, nil); !errors.Is(err, piv.ErrNotForSlot) {
 		t.Errorf("NewDecrypter of 9C = %v", err)
 	}
-	if _, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication); !errors.Is(err, piv.ErrNotFound) {
+	if _, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, nil); !errors.Is(err, piv.ErrNotFound) {
 		t.Errorf("NewSigner of an empty slot = %v, want ErrNotFound", err)
 	}
 }
@@ -276,7 +276,7 @@ func TestDecrypter(t *testing.T) {
 	asked := 0
 
 	rsaPriv, _ := card.GenerateKey(piv.SlotKeyManagement, piv.RSA2048)
-	d, err := piv.NewDecrypter(t.Context(), card, piv.SlotKeyManagement, pin(&asked))
+	d, err := piv.NewDecrypter(t.Context(), card, piv.SlotKeyManagement, nil, piv.WithPIN(pin(&asked)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestDecrypter(t *testing.T) {
 
 	retired, _ := piv.RetiredSlot(1)
 	ecPriv, _ := card.GenerateKey(retired, piv.ECCP256)
-	e, err := piv.NewDecrypter(t.Context(), card, retired, pin(&asked))
+	e, err := piv.NewDecrypter(t.Context(), card, retired, nil, piv.WithPIN(pin(&asked)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestASignerOverTheContactlessInterface(t *testing.T) {
 	ask := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
 	digest := sha256.Sum256([]byte("message"))
 
-	plain, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, ask, piv.WithPublicKey(priv.Public()))
+	plain, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, priv.Public(), ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestASignerOverTheContactlessInterface(t *testing.T) {
 	}
 
 	tr := &counting{card: card}
-	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, ask, piv.WithSecureMessaging(trusting(root)))
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, nil, ask, piv.WithSecureMessaging(trusting(root)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,5 +398,24 @@ func TestWithSecureChannel(t *testing.T) {
 	}, failing)
 	if err == nil {
 		t.Error("Do went on without the secure channel it was given")
+	}
+}
+
+// One secure channel is set up: WithSecureChannel and WithSecureMessaging
+// together are refused, rather than the one given last taking the other's
+// place.
+func TestTwoSecureChannelsAreRefused(t *testing.T) {
+	card := pivtest.NewCard()
+	open := piv.WithSecureChannel(func(_ context.Context, tx piv.Transmitter) (piv.Transmitter, error) { return tx, nil })
+	sm := piv.WithSecureMessaging(nil)
+	_, err := piv.Do(t.Context(), card, func(*piv.Card) (struct{}, error) {
+		t.Error("fn ran")
+		return struct{}{}, nil
+	}, open, sm)
+	if err == nil {
+		t.Error("Do with two secure channels ran")
+	}
+	if _, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, nil, sm, open); err == nil {
+		t.Error("NewSigner with two secure channels made a key")
 	}
 }

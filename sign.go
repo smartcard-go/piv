@@ -29,8 +29,8 @@ import (
 // The signature is checked against the key's public key before it is
 // returned, so a slot whose key is not the one its certificate names fails
 // rather than signing wrongly. A key the card wants a PIN for fails with
-// [ErrSecurityNotSatisfied], unless [WithPIN] gives it.
-func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
+// [ErrSecurityNotSatisfied], unless the Card's [PINPrompt] gives it.
+func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if !k.slot.Signing() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)
 	}
@@ -46,14 +46,14 @@ func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o
 	)
 	switch pub := k.public.(type) {
 	case *ecdsa.PublicKey:
-		sig, err = k.signECDSA(ctx, pub, digest, opts, o)
+		sig, err = k.signECDSA(ctx, pub, digest, opts)
 	case *rsa.PublicKey:
-		sig, err = k.signRSA(ctx, pub, digest, opts, o)
+		sig, err = k.signRSA(ctx, pub, digest, opts)
 	default:
 		if k.registered.Sign == nil {
 			return nil, errorf("sign with %v: %v keys do not sign", k.slot, k.alg)
 		}
-		sig, err = k.registered.Sign(ctx, k, digest, opts, o)
+		sig, err = k.registered.Sign(ctx, k, digest, opts)
 	}
 	if err != nil {
 		return nil, errorf("sign with %v: %w", k.slot, err)
@@ -61,11 +61,11 @@ func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o
 	return sig, nil
 }
 
-func (k *Key) signECDSA(ctx context.Context, pub *ecdsa.PublicKey, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
+func (k *Key) signECDSA(ctx context.Context, pub *ecdsa.PublicKey, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if _, ok := opts.(*rsa.PSSOptions); ok {
 		return nil, errors.New("PSS is RSA's, and the key is ECC")
 	}
-	sig, err := k.Challenge(ctx, fitDigest(digest, (pub.Curve.Params().BitSize+7)/8), o...)
+	sig, err := k.Challenge(ctx, fitDigest(digest, (pub.Curve.Params().BitSize+7)/8))
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func fitDigest(digest []byte, size int) []byte {
 	return append(make([]byte, size-len(digest), size), digest...)
 }
 
-func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
+func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	var (
 		em  []byte
 		err error
@@ -103,7 +103,7 @@ func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, op
 		return nil, err
 	}
 	em = leftPad(em, pub.Size()) // EMSA-PSS's is a byte shorter where the modulus is 8n+1 bits
-	sig, err := k.Challenge(ctx, em, o...)
+	sig, err := k.Challenge(ctx, em)
 	if err != nil {
 		return nil, err
 	}
@@ -148,14 +148,14 @@ func leftPad(b []byte, size int) []byte {
 // SignMessage signs message as [Key.Sign] does: hashed first with opts' hash
 // or, where that is zero, as it is, for a registered algorithm that signs a
 // message itself.
-func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
+func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil {
 		return nil, errorf("sign a message: no options; give the hash, such as crypto.SHA256")
 	}
 	h := opts.HashFunc()
 	switch {
 	case h == 0 && k.registered != nil:
-		return k.Sign(ctx, message, opts, o...)
+		return k.Sign(ctx, message, opts)
 	case h == 0:
 		return nil, errorf("sign a message: no hash; give one, such as crypto.SHA256")
 	}
@@ -164,30 +164,29 @@ func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.Signe
 	}
 	hh := h.New()
 	hh.Write(message)
-	return k.Sign(ctx, hh.Sum(nil), opts, o...)
+	return k.Sign(ctx, hh.Sum(nil), opts)
 }
 
 // Signer is the key as a [crypto.MessageSigner], for code that takes a
 // [crypto.Signer], such as crypto/tls and crypto/x509, or a message to hash
-// and sign, as [crypto.SignMessage] does: its Sign calls [Key.Sign] with ctx
-// and o, and its SignMessage [Key.SignMessage]. The random source it is
+// and sign, as [crypto.SignMessage] does: its Sign calls [Key.Sign] with ctx,
+// and its SignMessage [Key.SignMessage]. The random source it is
 // given is not used; PSS salts come from crypto/rand.
-func (k *Key) Signer(ctx context.Context, o ...Option) crypto.MessageSigner {
-	return signer{key: k, ctx: ctx, opts: o}
+func (k *Key) Signer(ctx context.Context) crypto.MessageSigner {
+	return signer{key: k, ctx: ctx}
 }
 
 type signer struct {
-	key  *Key
-	ctx  context.Context //nolint:containedctx // a crypto.Signer's Sign takes none, so the view carries it
-	opts []Option
+	key *Key
+	ctx context.Context //nolint:containedctx // a crypto.Signer's Sign takes none, so the view carries it
 }
 
 func (s signer) Public() crypto.PublicKey { return s.key.public }
 
 func (s signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
-	return s.key.Sign(s.ctx, digest, opts, s.opts...)
+	return s.key.Sign(s.ctx, digest, opts)
 }
 
 func (s signer) SignMessage(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
-	return s.key.SignMessage(s.ctx, message, opts, s.opts...)
+	return s.key.SignMessage(s.ctx, message, opts)
 }

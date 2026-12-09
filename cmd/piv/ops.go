@@ -125,7 +125,7 @@ func verifySignature(public crypto.PublicKey, h crypto.Hash, digest, sig []byte,
 
 // selfSigned is a certificate for key, signed by it, with subject, valid for
 // days.
-func selfSigned(ctx context.Context, key *piv.Key, subject *pkix.Name, days int, o piv.Option) (*x509.Certificate, error) {
+func selfSigned(ctx context.Context, key *piv.Key, subject *pkix.Name, days int) (*x509.Certificate, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func selfSigned(ctx context.Context, key *piv.Key, subject *pkix.Name, days int,
 		NotAfter:     now.AddDate(0, 0, days),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key.Signer(ctx, o))
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key.Signer(ctx))
 	if err != nil {
 		return nil, err
 	}

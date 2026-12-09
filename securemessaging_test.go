@@ -19,10 +19,10 @@ import (
 	"github.com/smartcard-go/piv/pivtest"
 )
 
-func trusting(root *x509.Certificate) piv.SecureMessagingOptions {
+func trusting(root *x509.Certificate) *piv.SecureMessagingOptions {
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	return piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: roots}}
+	return &piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: roots}}
 }
 
 func secured(t *testing.T, card *pivtest.Card, root *x509.Certificate) *piv.SecureSession {
@@ -95,7 +95,7 @@ func TestSecureMessagingChecksTheSigner(t *testing.T) {
 	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok || !errors.Is(err, piv.ErrSecureMessaging) {
 		t.Errorf("a signer under another root: %v, want ErrSecureMessaging and x509's UnknownAuthorityError", err)
 	}
-	s, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{SignerTrusted: true})
+	s, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{SignerTrusted: true})
 	if err != nil {
 		t.Fatalf("a signer trusted: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestSecureMessagingChecksTheCVC(t *testing.T) {
 }
 
 func TestSecureMessagingNeedsASuite(t *testing.T) {
-	if _, err := selected(t, pivtest.NewCard()).SecureMessaging(t.Context(), piv.SecureMessagingOptions{}); !errors.Is(err, piv.ErrSecureMessaging) {
+	if _, err := selected(t, pivtest.NewCard()).SecureMessaging(t.Context(), nil); !errors.Is(err, piv.ErrSecureMessaging) {
 		t.Errorf("a card without a cipher suite: %v", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestGenerateTheSecureMessagingKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{SignerTrusted: true}); err == nil {
+	if _, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{SignerTrusted: true}); err == nil {
 		t.Error("a key without its CVC established a session")
 	}
 
@@ -163,7 +163,7 @@ func TestGenerateTheSecureMessagingKey(t *testing.T) {
 	cert := certificate(t, "content signer")
 	cert.PublicKey, cert.SubjectKeyId = &signer.PublicKey, ski[:]
 	_ = root
-	s, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{
+	s, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{
 		Suite: piv.CipherSuite7, Signer: &piv.SecureMessagingSigner{Certificate: cert}, SignerTrusted: true,
 	})
 	if err != nil {

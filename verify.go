@@ -70,8 +70,8 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 }
 
 // VerificationStatusOf is what err says of a reference the card refused, from
-// [Card.VerifyPIN], [Card.VerifyFinger], or an operation given a PIN with
-// [WithPIN]: the tries left where the value was wrong, or that the reference
+// [Card.VerifyPIN], [Card.VerifyFinger], or an operation given a PIN by a
+// [PINPrompt]: the tries left where the value was wrong, or that the reference
 // is blocked. ok is false where err is not such a refusal.
 func VerificationStatusOf(err error) (s VerificationStatus, ok bool) {
 	if errors.Is(err, ErrBlocked) {
@@ -182,19 +182,18 @@ type primaryPIN struct {
 	known bool
 }
 
-// withPIN runs op and, where the card wants a PIN that WithPIN can give,
-// verifies it and runs op again.
-func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
-	opts := optionsOf(o)
+// withPIN runs op and, where the card wants a PIN that the Card's PINPrompt
+// can give, verifies it and runs op again.
+func (c *Card) withPIN(ctx context.Context, op func() ([]byte, error)) ([]byte, error) {
 	out, err := op()
-	if opts.pin == nil || !errors.Is(err, ErrSecurityNotSatisfied) {
+	if c.pin == nil || !errors.Is(err, ErrSecurityNotSatisfied) {
 		return out, err
 	}
 	ref, err := c.PrimaryPIN(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pin, err := opts.pin(ctx, ref)
+	pin, err := c.pin(ctx, ref)
 	defer clear(pin)
 	if err != nil {
 		return nil, errorf("the %v: %w", ref, err)

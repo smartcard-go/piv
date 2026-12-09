@@ -21,20 +21,27 @@ import (
 // ASYMMETRIC KEY PAIR, as SP 800-73-5 part 2 §3.3.2 has it, replacing any key
 // the slot held, and returns the new key, its public key as the card answered.
 // alg is one of [RSA1024], [RSA2048], [RSA3072], [ECCP256] and [ECCP384], or
-// one registered with [RegisterKeyAlgorithm]. [WithGenerationElements] adds
-// elements of a card maker's to the command.
+// one registered with [RegisterKeyAlgorithm].
 //
 // The card wants the administrator authenticated, with
 // [Card.AuthenticateAdministrator]. The slot's certificate is left as it was:
 // put a new one with [Card.PutCertificate].
-func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm, o ...Option) (*Key, error) {
+func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm) (*Key, error) {
+	return c.GenerateKeyWithElements(ctx, s, alg, nil)
+}
+
+// GenerateKeyWithElements is [Card.GenerateKey], elements of a card maker's,
+// BER-TLV encoded, added to the control reference template (AC) after the
+// algorithm: such as a policy for the new key, which SP 800-73-5 does not
+// define and the package does not look into.
+func (c *Card) GenerateKeyWithElements(ctx context.Context, s Slot, alg Algorithm, elements []byte) (*Key, error) {
 	if !s.Generation() {
 		return nil, errorf("%w: a key is generated in 9A, 9C, 9D or 9E, not %v", ErrNotForSlot, s)
 	}
 	if !asymmetric(alg) {
 		return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
-	elements, err := c.generateKeyPair(ctx, byte(s), alg, optionsOf(o).generation)
+	elements, err := c.generateKeyPair(ctx, byte(s), alg, elements)
 	if err != nil {
 		return nil, errorf("generate a key in %v: %w", s, err)
 	}

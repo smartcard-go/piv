@@ -134,8 +134,8 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("pss") {
 		opts = &rsa.PSSOptions{Hash: h, SaltLength: rsa.PSSSaltLengthEqualsHash}
 	}
-	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
-		return k.Sign(ctx, digest, opts, o)
+	return useKey(ctx, cmd, true, func(k *piv.Key) ([]byte, error) {
+		return k.Sign(ctx, digest, opts)
 	})
 }
 
@@ -152,8 +152,8 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("oaep") {
 		opts = &rsa.OAEPOptions{Hash: h}
 	}
-	return useKey(ctx, cmd, true, func(k *piv.Key, o piv.Option) ([]byte, error) {
-		return k.Decrypt(ctx, ciphertext, opts, o)
+	return useKey(ctx, cmd, true, func(k *piv.Key) ([]byte, error) {
+		return k.Decrypt(ctx, ciphertext, opts)
 	})
 }
 
@@ -166,8 +166,8 @@ func keyAgree(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return useKey(ctx, cmd, false, func(k *piv.Key, o piv.Option) ([]byte, error) {
-		z, err := k.ECDH(ctx, peer, o)
+	return useKey(ctx, cmd, false, func(k *piv.Key) ([]byte, error) {
+		z, err := k.ECDH(ctx, peer)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +193,7 @@ func ecdhKey(public crypto.PublicKey) (*ecdh.PublicKey, error) {
 
 // useKey runs fn with the key in the command's slot, asking for the PIN where
 // the card wants it, and writes what fn returns to --out or standard output.
-func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.Key, piv.Option) ([]byte, error)) error {
+func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.Key) ([]byte, error)) error {
 	slot, err := slotArg(cmd)
 	if err != nil {
 		return err
@@ -215,7 +215,8 @@ func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.
 		if err != nil {
 			return nil, err
 		}
-		return fn(key, prompt.option())
+		c.SetPINPrompt(prompt.ask)
+		return fn(key)
 	})
 	defer clear(out)
 	if err != nil {
@@ -234,11 +235,10 @@ type pinPrompt struct {
 	asked bool
 }
 
-func (p *pinPrompt) option() piv.Option {
-	return piv.WithPIN(func(_ context.Context, ref piv.Reference) ([]byte, error) {
-		p.ref, p.asked = ref, true
-		return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
-	})
+// ask is a piv.PINPrompt: it asks for ref, without echo, or reads PIV_PIN.
+func (p *pinPrompt) ask(_ context.Context, ref piv.Reference) ([]byte, error) {
+	p.ref, p.asked = ref, true
+	return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
 }
 
 func (p *pinPrompt) explain(err error) error {
@@ -413,7 +413,8 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 	var prompt pinPrompt
 	var chains [][]*x509.Certificate
 	cert, err := withCard(ctx, cmd, r, func(c *piv.Card) (*x509.Certificate, error) {
-		cert, cs, err := c.Authenticate(ctx, slot, verify, prompt.option())
+		c.SetPINPrompt(prompt.ask)
+		cert, cs, err := c.Authenticate(ctx, slot, verify)
 		chains = cs
 		return cert, err
 	})

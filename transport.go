@@ -32,14 +32,18 @@ type Transport[T Transmitter] interface {
 // such as authenticating the administrator, generating a key and putting its
 // certificate, with no other program between the steps, and a PIN verified
 // once for all of them. The [Card], and any [Key] taken from it, is good only
-// while fn runs; [NewSigner] is a key for longer. The options are
+// while fn runs; [NewSigner] is a key for longer. The options are [WithPIN],
 // [WithChannel], and [WithSecureChannel] or [WithSecureMessaging] to speak to
 // the card through a secure channel.
 //
 // A card without a PIV application fails with [ErrNotFound], before fn runs.
-func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card) (R, error), opts ...Option) (R, error) {
+func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card) (R, error), o ...Option) (R, error) {
 	var v R
-	err := transact(t, optionsOf(opts))(ctx, func(c *Card, _ bool) error {
+	opts, err := optionsOf(o)
+	if err != nil {
+		return v, err
+	}
+	err = transact(t, opts)(ctx, func(c *Card, _ bool) error {
 		var err error
 		v, err = fn(c)
 		return err
@@ -70,10 +74,9 @@ func transact[T Transmitter](t Transport[T], opts options) func(context.Context,
 			}
 			f, ok := any(tx).(freshTransmitter)
 			fresh := ok && f.Fresh()
-			if opts.secure != nil {
-				if card, err = opts.secure(ctx, card, opts.channel); err != nil {
-					return err
-				}
+			card.pin = opts.pin
+			if card, err = opts.secure(ctx, card); err != nil {
+				return err
 			}
 			return fn(card, fresh)
 		})

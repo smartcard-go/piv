@@ -50,22 +50,26 @@ func ecKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 	return k
 }
 
-// pin is a WithPIN that gives the default PIN and counts how often it was
+// pin is a PINPrompt that gives the default PIN and counts how often it was
 // asked for.
-func pin(asked *int) piv.Option {
-	return piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) {
+func pin(asked *int) piv.PINPrompt {
+	return func(context.Context, piv.Reference) ([]byte, error) {
 		*asked++
 		return []byte("123456"), nil
-	})
+	}
 }
 
 // keyIn puts priv in slot s of a new card and returns the card and the key as
-// the card's client sees it.
-func keyIn(t *testing.T, s piv.Slot, priv crypto.Signer) (*pivtest.Card, *piv.Key) {
+// the card's client sees it, its Card given prompt where there is one.
+func keyIn(t *testing.T, s piv.Slot, priv crypto.Signer, prompt ...piv.PINPrompt) (*pivtest.Card, *piv.Key) {
 	t.Helper()
 	card := pivtest.NewCard()
 	card.SetKey(s, priv)
-	key, err := selected(t, card).KeyFor(s, priv.Public())
+	c := selected(t, card)
+	if len(prompt) > 0 {
+		c.SetPINPrompt(prompt[0])
+	}
+	key, err := c.KeyFor(s, priv.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,10 +260,10 @@ func TestThePINIsAskedForOnlyWhenTheCardWantsIt(t *testing.T) {
 		{piv.SlotCardAuthentication, 0},
 	} {
 		t.Run(tc.slot.String(), func(t *testing.T) {
-			_, key := keyIn(t, tc.slot, ecKey(t, elliptic.P256()))
 			asked := 0
+			_, key := keyIn(t, tc.slot, ecKey(t, elliptic.P256()), pin(&asked))
 			for range 2 {
-				if _, err := key.Sign(t.Context(), d, crypto.SHA256, pin(&asked)); err != nil {
+				if _, err := key.Sign(t.Context(), d, crypto.SHA256); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -278,19 +282,19 @@ func TestWithoutThePINTheCardRefuses(t *testing.T) {
 }
 
 func TestAWrongPINFromTheCallbackIsTheVerifyError(t *testing.T) {
-	_, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()))
-	wrong := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("000000"), nil })
-	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256, wrong); !errors.Is(err, iso7816.ErrVerificationFailed) {
+	wrong := func(context.Context, piv.Reference) ([]byte, error) { return []byte("000000"), nil }
+	_, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()), wrong)
+	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256); !errors.Is(err, iso7816.ErrVerificationFailed) {
 		t.Errorf("Sign = %v, want ErrVerificationFailed", err)
 	}
 }
 
 func TestTheCallbackIsAskedForThePrimaryPIN(t *testing.T) {
-	card, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()))
-	card.SetGlobalPIN("112233", 3, true)
 	var got piv.Reference = 0xFF
-	o := piv.WithPIN(func(_ context.Context, ref piv.Reference) ([]byte, error) { got = ref; return []byte("112233"), nil })
-	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256, o); err != nil {
+	prompt := func(_ context.Context, ref piv.Reference) ([]byte, error) { got = ref; return []byte("112233"), nil }
+	card, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()), prompt)
+	card.SetGlobalPIN("112233", 3, true)
+	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	if got != piv.GlobalPIN {
@@ -305,9 +309,9 @@ var (
 
 func TestSignerIsACryptoSigner(t *testing.T) {
 	priv := ecKey(t, elliptic.P256())
-	_, key := keyIn(t, piv.SlotAuthentication, priv)
 	asked := 0
-	s := key.Signer(t.Context(), pin(&asked))
+	_, key := keyIn(t, piv.SlotAuthentication, priv, pin(&asked))
+	s := key.Signer(t.Context())
 	cert := issue(t, s.Public(), nil, s)
 	if err := cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature); err != nil {
 		t.Errorf("the self-signed certificate: %v", err)
@@ -318,10 +322,10 @@ func TestSignerIsACryptoSigner(t *testing.T) {
 // MessageSigner do.
 func TestSignAMessage(t *testing.T) {
 	priv := ecKey(t, elliptic.P256())
-	_, key := keyIn(t, piv.SlotAuthentication, priv)
 	asked := 0
+	_, key := keyIn(t, piv.SlotAuthentication, priv, pin(&asked))
 	message := []byte("a message, not its digest")
-	sig, err := crypto.SignMessage(key.Signer(t.Context(), pin(&asked)), rand.Reader, message, crypto.SHA256)
+	sig, err := crypto.SignMessage(key.Signer(t.Context()), rand.Reader, message, crypto.SHA256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,13 +341,13 @@ func TestSignAMessage(t *testing.T) {
 func TestDecryptPKCS1v15(t *testing.T) {
 	for bits, priv := range rsaKeys() {
 		t.Run(strconv.Itoa(bits), func(t *testing.T) {
-			_, key := keyIn(t, piv.SlotKeyManagement, priv)
+			asked := 0
+			_, key := keyIn(t, piv.SlotKeyManagement, priv, pin(&asked))
 			ct, err := rsa.EncryptPKCS1v15(rand.Reader, &priv.PublicKey, []byte("a session key"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			asked := 0
-			pt, err := key.Decrypt(t.Context(), ct, nil, pin(&asked))
+			pt, err := key.Decrypt(t.Context(), ct, nil)
 			if err != nil || string(pt) != "a session key" {
 				t.Errorf("Decrypt = %q, %v", pt, err)
 			}
@@ -354,7 +358,8 @@ func TestDecryptPKCS1v15(t *testing.T) {
 func TestDecryptOAEP(t *testing.T) {
 	priv := rsaKeys()[2048]
 	retired, _ := piv.RetiredSlot(20)
-	_, key := keyIn(t, retired, priv)
+	asked := 0
+	_, key := keyIn(t, retired, priv, pin(&asked))
 	for _, opts := range []*rsa.OAEPOptions{
 		{Hash: crypto.SHA256},
 		{Hash: crypto.SHA256, Label: []byte("label")},
@@ -368,8 +373,7 @@ func TestDecryptOAEP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		asked := 0
-		pt, err := key.Decrypt(t.Context(), ct, opts, pin(&asked))
+		pt, err := key.Decrypt(t.Context(), ct, opts)
 		if err != nil || string(pt) != "secret" {
 			t.Errorf("%v/%v: Decrypt = %q, %v", opts.Hash, mgf, pt, err)
 		}
@@ -381,9 +385,9 @@ func TestDecryptOAEP(t *testing.T) {
 
 func TestADecrypterIsACryptoDecrypter(t *testing.T) {
 	priv := rsaKeys()[3072]
-	_, key := keyIn(t, piv.SlotKeyManagement, priv)
 	asked := 0
-	d := key.Decrypter(t.Context(), pin(&asked))
+	_, key := keyIn(t, piv.SlotKeyManagement, priv, pin(&asked))
+	d := key.Decrypter(t.Context())
 	ct, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &priv.PublicKey, []byte("secret"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -396,15 +400,15 @@ func TestADecrypterIsACryptoDecrypter(t *testing.T) {
 // Bleichenbacher: a bad padding is a random key, not an error.
 func TestASessionKeyIsRandomWhereThePaddingIsBad(t *testing.T) {
 	priv := rsaKeys()[2048]
-	_, key := keyIn(t, piv.SlotKeyManagement, priv)
 	asked := 0
+	_, key := keyIn(t, piv.SlotKeyManagement, priv, pin(&asked))
 	sessionKey := []byte("0123456789abcdef")
 	ct, err := rsa.EncryptPKCS1v15(rand.Reader, &priv.PublicKey, sessionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opts := &rsa.PKCS1v15DecryptOptions{SessionKeyLen: 16}
-	if got, err := key.Decrypt(t.Context(), ct, opts, pin(&asked)); err != nil || string(got) != string(sessionKey) {
+	if got, err := key.Decrypt(t.Context(), ct, opts); err != nil || string(got) != string(sessionKey) {
 		t.Errorf("a good ciphertext: %q, %v", got, err)
 	}
 	bad, err := rsa.EncryptOAEP(sha512.New(), rand.Reader, &priv.PublicKey, sessionKey, nil)
@@ -434,13 +438,13 @@ func TestECDH(t *testing.T) {
 	}{{elliptic.P256(), ecdh.P256()}, {elliptic.P384(), ecdh.P384()}} {
 		t.Run(tc.curve.Params().Name, func(t *testing.T) {
 			priv := ecKey(t, tc.curve)
-			_, key := keyIn(t, piv.SlotKeyManagement, priv)
+			asked := 0
+			_, key := keyIn(t, piv.SlotKeyManagement, priv, pin(&asked))
 			peer, err := tc.ecdh.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
-			asked := 0
-			z, err := key.ECDH(t.Context(), peer.PublicKey(), pin(&asked))
+			z, err := key.ECDH(t.Context(), peer.PublicKey())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -469,7 +473,10 @@ func TestGeneratedKeyIsTheCertificates(t *testing.T) {
 		if !cert.PublicKey.(*ecdsa.PublicKey).Equal(priv.Public()) || cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
 			t.Fatalf("%v: the certificate is not the key's, signed by it", alg)
 		}
-		key, err := selected(t, card).Key(t.Context(), retired)
+		asked := 0
+		c := selected(t, card)
+		c.SetPINPrompt(pin(&asked))
+		key, err := c.Key(t.Context(), retired)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -477,8 +484,7 @@ func TestGeneratedKeyIsTheCertificates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		asked := 0
-		z, err := key.ECDH(t.Context(), own.PublicKey(), pin(&asked))
+		z, err := key.ECDH(t.Context(), own.PublicKey())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -602,7 +608,9 @@ func TestAuthenticate(t *testing.T) {
 			card.SetKey(tc.slot, tc.priv)
 			card.SetCertificate(tc.slot, issue(t, tc.priv.Public(), ca, caKey))
 			asked := 0
-			cert, chains, err := selected(t, card).Authenticate(t.Context(), tc.slot, verify, pin(&asked))
+			c := selected(t, card)
+			c.SetPINPrompt(pin(&asked))
+			cert, chains, err := c.Authenticate(t.Context(), tc.slot, verify)
 			if err != nil {
 				t.Fatal(err)
 			}

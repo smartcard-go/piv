@@ -43,11 +43,11 @@ var registerEd25519 = sync.OnceFunc(func() {
 		},
 		// The card signs the message itself, as Ed25519 does, and the
 		// signature is checked before it is returned.
-		Sign: func(ctx context.Context, k *piv.Key, message []byte, opts crypto.SignerOpts, o []piv.Option) ([]byte, error) {
+		Sign: func(ctx context.Context, k *piv.Key, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 			if opts.HashFunc() != 0 {
 				return nil, errors.New("Ed25519 signs a message: give crypto.Hash(0)")
 			}
-			sig, err := k.Challenge(ctx, message, o...)
+			sig, err := k.Challenge(ctx, message)
 			if err != nil {
 				return nil, err
 			}
@@ -153,7 +153,7 @@ func TestAnAlgorithmFromOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := piv.NewSigner(ctx, card, piv.SlotSignature, piv.WithPublicKey(public))
+	s, err := piv.NewSigner(ctx, card, piv.SlotSignature, public)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestGenerationElements(t *testing.T) {
 		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
 			return nil, err
 		}
-		return c.GenerateKey(ctx, piv.SlotAuthentication, piv.ECCP256, piv.WithGenerationElements(policy))
+		return c.GenerateKeyWithElements(ctx, piv.SlotAuthentication, piv.ECCP256, policy)
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -73,8 +73,11 @@ func TestErrorsSayPIVOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte("message"))
-	pin := func(s string) piv.Option {
-		return piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte(s), nil })
+	signWithPIN := func(pin string) error {
+		c.SetPINPrompt(func(context.Context, piv.Reference) ([]byte, error) { return []byte(pin), nil })
+		defer c.SetPINPrompt(nil)
+		_, err := key.Sign(ctx, digest[:], crypto.SHA256)
+		return err
 	}
 	unsigned := piv.CHUID{FASCN: make([]byte, 25), Expiry: time.Now()}
 	for _, tc := range []struct {
@@ -83,14 +86,14 @@ func TestErrorsSayPIVOnce(t *testing.T) {
 	}{
 		{"an empty slot", second(c.Certificate(ctx, piv.SlotAuthentication))},
 		{"an empty object", second(c.Get[piv.KeyHistory](ctx))},
-		{"a wrong PIN to sign", second(key.Sign(ctx, digest[:], crypto.SHA256, pin("654321")))},
-		{"a malformed PIN to sign", second(key.Sign(ctx, digest[:], crypto.SHA256, pin("1")))},
+		{"a wrong PIN to sign", signWithPIN("654321")},
+		{"a malformed PIN to sign", signWithPIN("1")},
 		{"a malformed PIN", c.VerifyPIN(ctx, piv.ApplicationPIN, []byte("1"))},
 		{"an element too long to put", c.Put(ctx, &piv.PrintedInformation{Name: strings.Repeat("x", 200), Expiry: time.Now()})},
 		{"a finger with no BIT", c.VerifyFinger(ctx, piv.PrimaryFingerOCC, []byte{1, 2, 3})},
 		{"an unsigned CHUID", second2(unsigned.VerifySignature(x509.VerifyOptions{}))},
 		{"a biometric of an unsigned CHUID", second(piv.FacialImage{}.VerifySignature(unsigned, x509.VerifyOptions{}))},
-		{"secure messaging with no signer", second(c.SecureMessaging(ctx, piv.SecureMessagingOptions{}))},
+		{"secure messaging with no signer", second(c.SecureMessaging(ctx, nil))},
 		{"a wrong administration key", c.AuthenticateAdministrator(ctx, piv.AES128, make([]byte, 16))},
 		{"a slot that is none", second(c.KeyFor(0x01, priv.Public()))},
 	} {

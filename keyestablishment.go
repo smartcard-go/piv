@@ -25,7 +25,7 @@ import (
 // PKCS1v15DecryptOptions.SessionKeyLen set, a padding failure is not an error
 // at all but a random key of that length, as [rsa.DecryptPKCS1v15SessionKey]
 // recommends against Bleichenbacher's attack.
-func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts, o ...Option) ([]byte, error) {
+func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
 		return nil, errorf("%w: %v decrypts nothing", ErrNotForSlot, k.slot)
 	}
@@ -35,14 +35,14 @@ func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.Decryp
 	)
 	switch pub := k.public.(type) {
 	case *rsa.PublicKey:
-		pt, err = k.decryptRSA(ctx, pub, ciphertext, opts, o)
+		pt, err = k.decryptRSA(ctx, pub, ciphertext, opts)
 	case *ecdsa.PublicKey:
 		return nil, errorf("decrypt with %v: the key is ECC; agree a secret with ECDH", k.slot)
 	default:
 		if k.registered.Decrypt == nil {
 			return nil, errorf("decrypt with %v: %v keys do not decrypt", k.slot, k.alg)
 		}
-		pt, err = k.registered.Decrypt(ctx, k, ciphertext, opts, o)
+		pt, err = k.registered.Decrypt(ctx, k, ciphertext, opts)
 	}
 	if err != nil {
 		return nil, errorf("decrypt with %v: %w", k.slot, err)
@@ -50,11 +50,11 @@ func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.Decryp
 	return pt, nil
 }
 
-func (k *Key) decryptRSA(ctx context.Context, pub *rsa.PublicKey, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error) {
+func (k *Key) decryptRSA(ctx context.Context, pub *rsa.PublicKey, ciphertext []byte, opts crypto.DecrypterOpts) ([]byte, error) {
 	if len(ciphertext) != pub.Size() {
 		return nil, rsa.ErrDecryption
 	}
-	em, err := k.Challenge(ctx, ciphertext, o...)
+	em, err := k.Challenge(ctx, ciphertext)
 	defer clear(em)
 	if err != nil {
 		return nil, err
@@ -86,21 +86,20 @@ func (k *Key) decryptRSA(ctx context.Context, pub *rsa.PublicKey, ciphertext []b
 }
 
 // Decrypter is the key as a [crypto.Decrypter], for code that takes one: its
-// Decrypt calls [Key.Decrypt] with ctx and o.
-func (k *Key) Decrypter(ctx context.Context, o ...Option) crypto.Decrypter {
-	return decrypter{key: k, ctx: ctx, opts: o}
+// Decrypt calls [Key.Decrypt] with ctx.
+func (k *Key) Decrypter(ctx context.Context) crypto.Decrypter {
+	return decrypter{key: k, ctx: ctx}
 }
 
 type decrypter struct {
-	key  *Key
-	ctx  context.Context //nolint:containedctx // a crypto.Decrypter's Decrypt takes none, so the view carries it
-	opts []Option
+	key *Key
+	ctx context.Context //nolint:containedctx // a crypto.Decrypter's Decrypt takes none, so the view carries it
 }
 
 func (d decrypter) Public() crypto.PublicKey { return d.key.public }
 
 func (d decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.DecrypterOpts) ([]byte, error) {
-	return d.key.Decrypt(d.ctx, ciphertext, opts, d.opts...)
+	return d.key.Decrypt(d.ctx, ciphertext, opts)
 }
 
 // ECDH is the shared secret Z of the key and peer, a public key on the key's
@@ -108,7 +107,7 @@ func (d decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.Decrypter
 // ECC CDH primitive of SP 800-56A §5.7.1.2 with its private key. A key of a
 // registered algorithm agrees as it has it. What a key agreement scheme
 // derives from Z is the caller's; Z is theirs to clear.
-func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]byte, error) {
+func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
 		return nil, errorf("%w: exponentiation is not allowed on %v", ErrNotForSlot, k.slot)
 	}
@@ -118,14 +117,14 @@ func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]by
 	)
 	switch pub := k.public.(type) {
 	case *ecdsa.PublicKey:
-		z, err = k.agreeECDH(ctx, pub, peer, o)
+		z, err = k.agreeECDH(ctx, pub, peer)
 	case *rsa.PublicKey:
 		return nil, errorf("ECDH with %v: the key is RSA; decrypt with it", k.slot)
 	default:
 		if k.registered.ECDH == nil {
 			return nil, errorf("ECDH with %v: %v keys do not agree secrets", k.slot, k.alg)
 		}
-		z, err = k.registered.ECDH(ctx, k, peer, o)
+		z, err = k.registered.ECDH(ctx, k, peer)
 	}
 	if err != nil {
 		return nil, errorf("ECDH with %v: %w", k.slot, err)
@@ -133,7 +132,7 @@ func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]by
 	return z, nil
 }
 
-func (k *Key) agreeECDH(ctx context.Context, pub *ecdsa.PublicKey, peer *ecdh.PublicKey, o []Option) ([]byte, error) {
+func (k *Key) agreeECDH(ctx context.Context, pub *ecdsa.PublicKey, peer *ecdh.PublicKey) ([]byte, error) {
 	own, err := pub.ECDH()
 	if err != nil {
 		return nil, err
@@ -141,7 +140,7 @@ func (k *Key) agreeECDH(ctx context.Context, pub *ecdsa.PublicKey, peer *ecdh.Pu
 	if own.Curve() != peer.Curve() {
 		return nil, errors.New("the peer's key is on another curve")
 	}
-	z, err := k.Exponentiate(ctx, peer.Bytes(), o...)
+	z, err := k.Exponentiate(ctx, peer.Bytes())
 	if err != nil {
 		return nil, err
 	}

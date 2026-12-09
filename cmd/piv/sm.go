@@ -54,7 +54,7 @@ func secure(ctx context.Context, cmd *cli.Command, c *piv.Card) (*piv.Card, erro
 	if !root.Bool("secure") && !root.Bool("pair") {
 		return c, nil
 	}
-	s, err := c.SecureMessaging(ctx, piv.SecureMessagingOptions{SignerTrusted: true})
+	s, err := c.SecureMessaging(ctx, &piv.SecureMessagingOptions{SignerTrusted: true})
 	if err != nil {
 		return nil, explained{msg: "secure messaging: " + strings.TrimPrefix(explain(err), "piv: secure messaging: "), err: err}
 	}
@@ -94,7 +94,7 @@ func cardAuthenticateSM(ctx context.Context, cmd *cli.Command, verify x509.Verif
 		return err
 	}
 	s, err := withCard(ctx, cmd, r, func(c *piv.Card) (*piv.SecureSession, error) {
-		return c.SecureMessaging(ctx, piv.SecureMessagingOptions{Verify: verify})
+		return c.SecureMessaging(ctx, &piv.SecureMessagingOptions{Verify: verify})
 	})
 	if err != nil {
 		return err

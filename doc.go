@@ -22,7 +22,7 @@
 //	cert, err := piv.Do(ctx, t, func(card *piv.Card) (*x509.Certificate, error) {
 //		return card.Certificate(ctx, piv.SlotAuthentication)
 //	})
-//	s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, piv.WithPIN(ask))
+//	s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, nil, piv.WithPIN(ask))
 //
 // A Card lives as long as the transaction it was selected in: keep every call
 // inside one, so that no other application changes the card between them.
