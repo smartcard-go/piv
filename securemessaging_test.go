@@ -2,6 +2,7 @@ package piv_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -336,5 +337,33 @@ func TestSecureMessagingAgainReplacesTheSession(t *testing.T) {
 	}
 	if _, err := first.Discovery(t.Context()); err == nil {
 		t.Error("the old session goes on, its keys replaced")
+	}
+}
+
+// transmitFunc is a Transmitter of a type Go cannot compare.
+type transmitFunc func(context.Context, []byte) ([]byte, error)
+
+func (f transmitFunc) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+	return f(ctx, command)
+}
+
+// A Transmitter need not be comparable: a func type is one.
+func TestSecureMessagingOverAFuncTransmitter(t *testing.T) {
+	card := pivtest.NewCard()
+	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
+	c, err := piv.Select(t.Context(), transmitFunc(card.Transmit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.SecureMessaging(t.Context(), trusting(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SecureMessaging(t.Context(), trusting(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Discovery(t.Context()); err != nil {
+		t.Errorf("the session: %v", err)
 	}
 }

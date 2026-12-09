@@ -121,8 +121,8 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // SecureSession's Card, and the card's new keys replace its old. The card destroys the session keys when it
 // is reset, when secure messaging fails, and when keys are established again.
 func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) { //nolint:gocritic // options, passed once
-	if c.t != c.raw { // keys are established in the clear, and replace the session's
-		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, t: c.raw, raw: c.raw}
+	if c.session != nil { // keys are established in the clear, and replace the session's
+		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw}
 	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
@@ -177,10 +177,10 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	if subtle.ConstantTimeCompare(want, cryptogram) != 1 {
 		return nil, fmt.Errorf("%w: the card's key confirmation cryptogram is wrong", ErrSecureMessaging)
 	}
-	if s.session, err = sm.NewSession(c.t, keys); err != nil {
+	if s.session, err = sm.NewSession(c.raw, keys); err != nil {
 		return nil, err
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, t: s.session, raw: c.raw}
+	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, raw: c.raw, session: s.session}
 	return s, nil
 }
 

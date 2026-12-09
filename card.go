@@ -7,15 +7,16 @@ import (
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 
+	"github.com/smartcard-go/piv/internal/sm"
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // Card is the PIV application of a card, selected within one transaction.
 type Card struct {
-	ch  *iso7816.Channel
-	app Application
-	t   iso7816.Transmitter // the channel's
-	raw iso7816.Transmitter // the card's own, beneath any secure messaging session
+	ch      *iso7816.Channel
+	app     Application
+	raw     iso7816.Transmitter // the card's own, beneath any secure messaging session
+	session *sm.Session         // the session ch speaks under, or nil
 }
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
@@ -32,7 +33,7 @@ func Select(ctx context.Context, t iso7816.Transmitter, opts ...iso7816.Option) 
 	if err != nil {
 		return nil, err
 	}
-	return &Card{ch: ch, app: app, t: t, raw: t}, nil
+	return &Card{ch: ch, app: app, raw: t}, nil
 }
 
 // Application is what the PIV application reported when it was selected.
