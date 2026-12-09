@@ -195,41 +195,17 @@ func adminAuthenticate(ctx context.Context, cmd *cli.Command) error {
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		if cmd.Bool("one-way") {
-			alg, err := administrationAlgorithm(cmd, key)
+			alg, err := administer(ctx, cmd, c, key, true)
 			if err != nil {
-				return err
-			}
-			if err := explainAdministration(c.AuthenticateAdministratorOneWay(ctx, alg, key)); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.Root().Writer, "the card takes the administration key (%v); the card was not authenticated\n", alg)
 			return err
 		}
-		if err := administer(ctx, cmd, c, key); err != nil {
+		if _, err := administer(ctx, cmd, c, key, false); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(cmd.Root().Writer, "the card takes the administration key, and proved it holds it")
 		return err
 	})
-}
-
-// administrationAlgorithm is the algorithm --admin-algorithm names, or
-// the one key's length says, AES-192 for 24 bytes.
-func administrationAlgorithm(cmd *cli.Command, key []byte) (piv.Algorithm, error) {
-	if name := adminAlgorithmName(cmd); name != "" {
-		alg, ok := administrationAlgorithms[name]
-		if !ok {
-			return 0, usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
-		}
-		return alg, nil
-	}
-	switch len(key) {
-	case 16:
-		return piv.AES128, nil
-	case 24:
-		return piv.AES192, nil
-	case 32:
-		return piv.AES256, nil
-	}
-	return 0, usage("a administration key of %d bytes: 16, 24 or 32", len(key))
 }

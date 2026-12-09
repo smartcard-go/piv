@@ -185,3 +185,26 @@ func TestTheOlderNamesAreTaken(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A 24-byte key is AES-192's or 3DES's: authentication tries both, one-way
+// as mutual does, and a key of another length is a mistake of usage either
+// way.
+func TestTheAdministrationKeysAlgorithmFromItsLength(t *testing.T) {
+	key := bytes.Repeat([]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}, 3)
+	for _, oneWay := range []bool{false, true} {
+		card := readers(t)
+		card.SetAdministrationKey(piv.TripleDES, key)
+		t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(key))
+		args := []string{"admin", "authenticate"}
+		if oneWay {
+			args = append(args, "--one-way")
+		}
+		if out, err := execute(t, args...); err != nil {
+			t.Errorf("one-way %v, a 3DES key: %v\n%s", oneWay, err, out)
+		}
+		t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 20))
+		if _, err := execute(t, args...); exitCode(err) != exitUsage {
+			t.Errorf("one-way %v, a key of 20 bytes: %v, exit %d, want %d", oneWay, err, exitCode(err), exitUsage)
+		}
+	}
+}

@@ -409,7 +409,7 @@ func generateSecureMessagingKey(ctx context.Context, cmd *cli.Command, c *piv.Ca
 	if err != nil {
 		return nil, err
 	}
-	if err := administer(ctx, cmd, c, key); err != nil {
+	if _, err := administer(ctx, cmd, c, key, false); err != nil {
 		return nil, err
 	}
 	return c.GenerateSecureMessagingKey(ctx, alg)

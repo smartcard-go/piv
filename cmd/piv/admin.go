@@ -95,38 +95,51 @@ func administrationKey() ([]byte, error) {
 	return key, nil
 }
 
-// administer authenticates the administrator with key: with the algorithm
-// --admin-algorithm names, or the one key's length says.
-func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte) error {
+// adminAlgorithms are the algorithms to try the administration key with:
+// the one --admin-algorithm names, or those key's length allows, AES-192
+// before 3DES for 24 bytes.
+func adminAlgorithms(cmd *cli.Command, key []byte) ([]piv.Algorithm, error) {
 	if name := adminAlgorithmName(cmd); name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
+			return nil, usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
 		}
-		return explainAdministration(c.AuthenticateAdministrator(ctx, alg, key))
+		return []piv.Algorithm{alg}, nil
 	}
-	var tries []piv.Algorithm
 	switch len(key) {
 	case 16:
-		tries = []piv.Algorithm{piv.AES128}
+		return []piv.Algorithm{piv.AES128}, nil
 	case 24:
-		tries = []piv.Algorithm{piv.AES192, piv.TripleDES}
+		return []piv.Algorithm{piv.AES192, piv.TripleDES}, nil
 	case 32:
-		tries = []piv.Algorithm{piv.AES256}
-	default:
-		return fmt.Errorf("a administration key of %d bytes: 16, 24 or 32", len(key))
+		return []piv.Algorithm{piv.AES256}, nil
 	}
-	var err error
-	for _, alg := range tries {
+	return nil, usage("an administration key of %d bytes: 16, 24 or 32", len(key))
+}
+
+// administer authenticates the administrator with key, mutually or, with
+// oneWay, as Appendix A.1 has it, and returns the algorithm the card took it
+// as: the first of adminAlgorithms the card does not refuse as another than
+// its own.
+func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte, oneWay bool) (piv.Algorithm, error) {
+	algs, err := adminAlgorithms(cmd, key)
+	if err != nil {
+		return 0, err
+	}
+	authenticate := c.AuthenticateAdministrator
+	if oneWay {
+		authenticate = c.AuthenticateAdministratorOneWay
+	}
+	for _, alg := range algs {
 		// Another algorithm than the card's is refused at the first exchange,
 		// before any key is tried: with 6A86, as SP 800-73-5 §3.2.4 has it, or
 		// 6A80, as some cards answer. A wrong key fails later, with 6982.
-		err = c.AuthenticateAdministrator(ctx, alg, key)
-		if !errors.Is(err, iso7816.ErrIncorrectP1P2) && !errors.Is(err, iso7816.ErrIncorrectData) {
-			break
+		err = authenticate(ctx, alg, key)
+		if !errors.Is(err, piv.ErrIncorrectP1P2) && !errors.Is(err, piv.ErrIncorrectData) {
+			return alg, explainAdministration(err)
 		}
 	}
-	return explainAdministration(err)
+	return 0, explainAdministration(err)
 }
 
 func explainAdministration(err error) error {
@@ -150,7 +163,7 @@ func administered(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) erro
 		return err
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		if err := administer(ctx, cmd, c, key); err != nil {
+		if _, err := administer(ctx, cmd, c, key, false); err != nil {
 			return err
 		}
 		return fn(c)
