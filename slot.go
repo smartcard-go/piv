@@ -16,6 +16,15 @@ const (
 	SlotSignature          Slot = 0x9C // digital signature
 	SlotKeyManagement      Slot = 0x9D // key management
 	SlotCardAuthentication Slot = 0x9E // card authentication
+
+	// SlotAdministration is the PIV Card Application Administration Key's,
+	// a symmetric key: [Card.AuthenticateAdministrator] uses it. It holds
+	// no certificate.
+	SlotAdministration Slot = 0x9B
+
+	// SlotSecureMessaging is the secure messaging key's, whose CVC stands
+	// for a certificate: [Card.SecureMessaging] uses it.
+	SlotSecureMessaging Slot = 0x04
 )
 
 // The retired key management slots, 1 to 20.
@@ -97,6 +106,10 @@ func (s Slot) String() string {
 		return "9D (key management)"
 	case SlotCardAuthentication:
 		return "9E (card authentication)"
+	case SlotAdministration:
+		return "9B (card application administration)"
+	case SlotSecureMessaging:
+		return "04 (secure messaging)"
 	}
 	if s >= firstRetired && s <= lastRetired {
 		return fmt.Sprintf("%02X (retired key management %d)", byte(s), s-firstRetired+1)

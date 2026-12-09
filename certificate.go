@@ -56,25 +56,63 @@ func (c *Card) Certificates(ctx context.Context) iter.Seq2[SlotCertificate, erro
 	}
 }
 
-// parseCertificate reads a certificate object: the certificate, and its
-// CertInfo, which says whether it is gzip-compressed.
-func parseCertificate(value []byte) (*x509.Certificate, error) {
+// StoredCertificate is a certificate object as the card holds it, SP
+// 800-73-5 part 1 table 10 and the like: the certificate, compressed or not,
+// and the MSCUID a card may keep beside it. [Card.Certificate] reads the
+// certificate itself; this is for a program that shows how it is stored.
+type StoredCertificate struct {
+	Data       []byte // 70: the certificate's DER, gzip-compressed where Compressed
+	Compressed bool   // 71: CertInfo's compression bit
+	MSCUID     []byte // 72: where the card has one
+}
+
+// ParseStoredCertificate reads a certificate object's value, as
+// [Card.Object] returns it. One without a certificate fails with
+// [ErrEmpty].
+func ParseStoredCertificate(value []byte) (*StoredCertificate, error) {
 	var w wire.Certificate
 	if err := tlv.Unmarshal(value, &w); errors.Is(err, tlv.ErrMissing) {
 		return nil, ErrEmpty
 	} else if err != nil {
-		return nil, err
+		return nil, errorf("a certificate object: %w", err)
 	}
-	return certificateOf(w.Certificate, w.CertInfo)
+	if len(w.Certificate) == 0 {
+		return nil, ErrEmpty
+	}
+	return &StoredCertificate{
+		Data:       clone(w.Certificate),
+		Compressed: w.CertInfo&wire.CertInfoCompressed != 0,
+		MSCUID:     clone(w.MSCUID),
+	}, nil
 }
 
-// certificateOf is the certificate in der, inflated where its CertInfo says it
-// is compressed, SP 800-73-5 part 1 Appendix A.
-func certificateOf(der []byte, info byte) (*x509.Certificate, error) {
+// Certificate is the certificate, inflated where it is compressed, SP
+// 800-73-5 part 1 Appendix A.
+func (s *StoredCertificate) Certificate() (*x509.Certificate, error) {
+	cert, err := certificateOf(s.Data, s.Compressed)
+	if err != nil {
+		return nil, errorf("%w", err)
+	}
+	return cert, nil
+}
+
+// parseCertificate reads a certificate object: the certificate, and its
+// CertInfo, which says whether it is gzip-compressed.
+func parseCertificate(value []byte) (*x509.Certificate, error) {
+	s, err := ParseStoredCertificate(value)
+	if err != nil {
+		return nil, err
+	}
+	return s.Certificate()
+}
+
+// certificateOf is the certificate in der, inflated where compressed, SP
+// 800-73-5 part 1 Appendix A.
+func certificateOf(der []byte, compressed bool) (*x509.Certificate, error) {
 	if len(der) == 0 {
 		return nil, ErrEmpty
 	}
-	if info&wire.CertInfoCompressed != 0 {
+	if compressed {
 		var err error
 		if der, err = gunzip(der); err != nil {
 			return nil, errorf("the compressed certificate: %w", err)

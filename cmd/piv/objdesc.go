@@ -11,7 +11,6 @@ import (
 	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv"
-	"github.com/smartcard-go/piv/internal/wire"
 )
 
 // describeObject breaks one of package piv's objects down, every element in
@@ -230,13 +229,13 @@ func slotOfObject(tag tlv.Tag) (piv.Slot, bool) {
 // describeCertificateObject breaks a certificate object down: the
 // certificate, and how the card holds it.
 func describeCertificateObject(s piv.Slot, value []byte, cert *x509.Certificate, certErr error) []node {
-	var w wire.Certificate
-	if err := tlv.Unmarshal(value, &w); err != nil {
+	w, err := piv.ParseStoredCertificate(value)
+	if err != nil {
 		return []node{leaf("certificate object", err.Error())}
 	}
 	stored := "uncompressed"
-	if w.CertInfo&wire.CertInfoCompressed != 0 {
-		stored = fmt.Sprintf("gzip-compressed, %d bytes", len(w.Certificate))
+	if w.Compressed {
+		stored = fmt.Sprintf("gzip-compressed, %d bytes", len(w.Data))
 	}
 	out := []node{leaf("slot", s.String()), leaf("stored", stored)}
 	if len(w.MSCUID) > 0 {

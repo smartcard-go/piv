@@ -250,3 +250,32 @@ func TestPrintedInformationWithoutAnExpiryFails(t *testing.T) {
 		t.Errorf("MarshalBinary = %q, want an error", b)
 	}
 }
+
+// How the card stores a certificate: compressed or not.
+func TestAStoredCertificate(t *testing.T) {
+	cert := certificate(t, "stored")
+	card := pivtest.NewCard()
+	card.SetCertificate(piv.SlotAuthentication, cert)
+	card.SetCompressedCertificate(piv.SlotSignature, cert)
+	c := selected(t, card)
+	for _, tc := range []struct {
+		slot       piv.Slot
+		compressed bool
+	}{{piv.SlotAuthentication, false}, {piv.SlotSignature, true}} {
+		tag, _ := tc.slot.CertificateObject()
+		value, err := c.Object(t.Context(), tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := piv.ParseStoredCertificate(value)
+		if err != nil || s.Compressed != tc.compressed {
+			t.Fatalf("%v: %+v, %v", tc.slot, s, err)
+		}
+		if got, err := s.Certificate(); err != nil || !got.Equal(cert) {
+			t.Errorf("%v: the certificate: %v", tc.slot, err)
+		}
+	}
+	if _, err := piv.ParseStoredCertificate(nil); !errors.Is(err, piv.ErrEmpty) {
+		t.Errorf("an empty object: %v", err)
+	}
+}

@@ -392,7 +392,7 @@ func (s *SecureMessagingSigner) UnmarshalBinary(value []byte) error {
 	if err := tlv.Unmarshal(value, &w); err != nil {
 		return err
 	}
-	cert, err := certificateOf(w.Certificate, w.CertInfo)
+	cert, err := certificateOf(w.Certificate, w.CertInfo&wire.CertInfoCompressed != 0)
 	if err != nil {
 		return err
 	}

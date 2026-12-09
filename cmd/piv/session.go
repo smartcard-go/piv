@@ -19,7 +19,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/smartcard-go/piv"
-	"github.com/smartcard-go/piv/internal/wire"
 	"github.com/smartcard-go/piv/pcscpiv"
 )
 
@@ -280,7 +279,7 @@ func (tr *tracer) Transmit(ctx context.Context, command []byte) ([]byte, error) 
 	c, err := iso7816.ParseCommand(command)
 	if err == nil {
 		hideCommand, hideAnswer := secrets(c)
-		if c.INS != wire.INSGetResponse {
+		if c.INS != piv.INSGetResponse {
 			tr.secret = hideAnswer
 		}
 		data := traceData(c.Data, hideCommand)
@@ -321,13 +320,13 @@ func describeStatusWord(s iso7816.Status) string {
 // secrets reports whether c's data, and its answer, are secret.
 func secrets(c iso7816.Command) (command, answer bool) {
 	switch c.INS {
-	case wire.INSVerify, wire.INSChangeReference, wire.INSResetRetryCounter:
+	case piv.INSVerify, piv.INSChangeReference, piv.INSResetRetryCounter:
 		return true, false
-	case wire.INSGeneralAuthenticate:
+	case piv.INSGeneralAuthenticate:
 		switch s := piv.Slot(c.P2); {
-		case c.P2 == wire.AdministrationKey:
+		case s == piv.SlotAdministration:
 			return true, true
-		case s == piv.SlotKeyManagement || (s >= 0x82 && s <= 0x95):
+		case s.KeyEstablishment():
 			return false, true // a decrypted key or agreed secret
 		}
 	}
