@@ -98,6 +98,7 @@ func exitCode(err error) int {
 	case errors.Is(err, piv.ErrNotFound), errors.Is(err, piv.ErrEmpty):
 		return exitEmpty
 	case errors.Is(err, piv.ErrSignature), errors.Is(err, cms.ErrVerification), errors.Is(err, piv.ErrAdministratorNotAuthenticated),
+		errors.Is(err, piv.ErrCardNotAuthenticated),
 		errors.Is(err, errRevoked), errors.Is(err, piv.ErrSecureMessaging):
 		return exitNotVerified
 	}

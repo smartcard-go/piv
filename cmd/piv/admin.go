@@ -84,8 +84,12 @@ func adminKeyEnv() string {
 
 // administrationKey reads the administration key, in hex, from
 // PIV_ADMIN_KEY or the terminal. The caller clears it.
-func administrationKey() ([]byte, error) {
-	text, err := secret(adminKeyEnv(), "administration key (hex): ")
+func administrationKey() ([]byte, error) { return hexKey(adminKeyEnv(), "administration key") }
+
+// hexKey reads a symmetric key, what, in hex, from env or the terminal. The
+// caller clears it.
+func hexKey(env, what string) ([]byte, error) {
+	text, err := secret(env, what+" (hex): ")
 	defer clear(text)
 	if err != nil {
 		return nil, err
@@ -93,19 +97,25 @@ func administrationKey() ([]byte, error) {
 	key := make([]byte, hex.DecodedLen(len(text)))
 	if _, err := hex.Decode(key, text); err != nil {
 		clear(key)
-		return nil, fmt.Errorf("the administration key is not hex: %w", err)
+		return nil, fmt.Errorf("the %s is not hex: %w", what, err)
 	}
 	return key, nil
 }
 
 // adminAlgorithms are the algorithms to try the administration key with:
-// the one --admin-algorithm names, or those key's length allows, AES-192
-// before 3DES for 24 bytes.
+// the one --admin-algorithm names, or those key's length allows.
 func adminAlgorithms(cmd *cli.Command, key []byte) ([]piv.Algorithm, error) {
-	if name := adminAlgorithmName(cmd); name != "" {
+	return symmetricAlgorithms("--admin-algorithm", adminAlgorithmName(cmd), "administration key", key)
+}
+
+// symmetricAlgorithms are the algorithms to try a symmetric key, what, with:
+// the one name, given as flag, names, or those key's length allows, AES-192
+// before 3DES for 24 bytes.
+func symmetricAlgorithms(flag, name, what string, key []byte) ([]piv.Algorithm, error) {
+	if name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return nil, usage("--admin-algorithm %q: one of %s", name, names(administrationAlgorithms))
+			return nil, usage("%s %q: one of %s", flag, name, names(administrationAlgorithms))
 		}
 		return []piv.Algorithm{alg}, nil
 	}
@@ -117,7 +127,23 @@ func adminAlgorithms(cmd *cli.Command, key []byte) ([]piv.Algorithm, error) {
 	case 32:
 		return []piv.Algorithm{piv.AES256}, nil
 	}
-	return nil, usage("an administration key of %d bytes: 16, 24 or 32", len(key))
+	return nil, usage("the %s is %d bytes, not 16, 24 or 32", what, len(key))
+}
+
+// tryAlgorithms runs try with each of algs until the card does not refuse
+// one as another than its key's, and returns that one. Another algorithm
+// than the card's is refused at the first exchange, before any key is
+// tried: with 6A86, as SP 800-73-5 §3.2.4 has it, or 6A80, as some cards
+// answer.
+func tryAlgorithms(algs []piv.Algorithm, try func(piv.Algorithm) error) (piv.Algorithm, error) {
+	var err error
+	for _, alg := range algs {
+		err = try(alg)
+		if !errors.Is(err, piv.ErrIncorrectP1P2) && !errors.Is(err, piv.ErrIncorrectData) {
+			return alg, err
+		}
+	}
+	return 0, err
 }
 
 // administer authenticates the administrator with key, mutually or, with
@@ -133,16 +159,8 @@ func administer(ctx context.Context, cmd *cli.Command, c *piv.Card, key []byte, 
 	if oneWay {
 		authenticate = c.AuthenticateAdministratorOneWay
 	}
-	for _, alg := range algs {
-		// Another algorithm than the card's is refused at the first exchange,
-		// before any key is tried: with 6A86, as SP 800-73-5 §3.2.4 has it, or
-		// 6A80, as some cards answer. A wrong key fails later, with 6982.
-		err = authenticate(ctx, alg, key)
-		if !errors.Is(err, piv.ErrIncorrectP1P2) && !errors.Is(err, piv.ErrIncorrectData) {
-			return alg, explainAdministration(err)
-		}
-	}
-	return 0, explainAdministration(err)
+	alg, err := tryAlgorithms(algs, func(alg piv.Algorithm) error { return authenticate(ctx, alg, key) })
+	return alg, explainAdministration(err)
 }
 
 func explainAdministration(err error) error {

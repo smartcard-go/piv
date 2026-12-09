@@ -9,6 +9,8 @@
 //     [crypto.MessageSigner] too, RSA decryption and ECDH;
 //   - card management: the administrator ([Card.AuthenticateAdministrator]),
 //     generating keys, and writing objects and certificates;
+//   - authenticating the card: PKI-AUTH and PKI-CAK ([Card.Authenticate]),
+//     and the deprecated SYM-CAK ([Card.AuthenticateSymmetric]);
 //   - the issuer's signatures on the CHUID, the Security Object and the
 //     biometrics, checked and made;
 //   - secure messaging and the virtual contact interface
@@ -62,7 +64,8 @@
 //     as a struct, its tags as the standard prints them, internal/wire.
 //   - RFC 8017, RSA's padding, which the card does not apply: internal/pkcs1.
 //   - SP 800-73-5 part 2 Appendix A, the keys used: the administrator (A.1
-//     and A.2), admin.go; authentication (A.3), authenticate.go; signing
+//     and A.2), admin.go; authentication (A.3, and part 1 Appendix B.1.3's
+//     symmetric card authentication key), authenticate.go; signing
 //     (A.4), sign.go; key establishment (A.5), keyestablishment.go.
 //   - SP 800-78-5, the algorithms: algorithm.go, and its keys, key.go.
 //

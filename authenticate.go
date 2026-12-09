@@ -6,8 +6,17 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/x509"
+	"errors"
+
+	"github.com/smartcard-go/piv/internal/wire"
 )
+
+// ErrCardNotAuthenticated is a card that failed SYM-CAK: its answer to the
+// challenge was not the challenge encrypted with the symmetric card
+// authentication key.
+var ErrCardNotAuthenticated = errors.New("the card's answer to the challenge is not the card authentication key's")
 
 // Authenticate authenticates the card as FIPS 201-3 §6.2.3 does with a key
 // that has a certificate: PKI-AUTH with the PIV authentication key (9A), for
@@ -59,4 +68,39 @@ func challengeHash(public crypto.PublicKey) crypto.Hash {
 		return crypto.SHA384
 	}
 	return crypto.SHA256
+}
+
+// AuthenticateSymmetric authenticates the card with the symmetric card
+// authentication key (9E), FIPS 201-3's SYM-CAK, as SP 800-73-5 part 1
+// Appendix B.1.3 figure 5 has it: the card encrypts a random challenge with
+// the key, in GENERAL AUTHENTICATE's dynamic authentication template, and
+// the answer is checked with key. It needs no PIN. alg is the key's,
+// [TripleDES] or AES; key is the caller's to clear.
+//
+// FIPS 201-3 deprecates the symmetric card authentication key, and a future
+// version may remove it. A card that has one has the asymmetric card
+// authentication key too, in the same key reference, which
+// [Card.Authenticate] uses with its certificate: prefer it.
+//
+// A card without a symmetric key of alg fails with [ErrIncorrectP1P2]; one
+// whose answer is not the challenge encrypted with key, with
+// [ErrCardNotAuthenticated].
+func (c *Card) AuthenticateSymmetric(ctx context.Context, alg Algorithm, key []byte) error {
+	block, err := symmetricCipher(alg, key)
+	if err != nil {
+		return err
+	}
+	challenge := make([]byte, block.BlockSize())
+	_, _ = rand.Read(challenge)
+	answer, err := c.generalAuthenticate(ctx, alg, byte(SlotCardAuthentication),
+		wire.KeyTemplate{Challenge: challenge, Response: wire.Request})
+	if err != nil {
+		return errorf("authenticate the card with %v: %w", SlotCardAuthentication, err)
+	}
+	want := make([]byte, block.BlockSize())
+	block.Encrypt(want, challenge)
+	if subtle.ConstantTimeCompare(answer.Response, want) != 1 {
+		return errorf("authenticate the card with %v: %w", SlotCardAuthentication, ErrCardNotAuthenticated)
+	}
+	return nil
 }

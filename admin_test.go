@@ -285,3 +285,39 @@ func TestObjectCapacity(t *testing.T) {
 type publicKey interface {
 	Equal(other crypto.PublicKey) bool
 }
+
+// SYM-CAK: the card encrypts a random challenge with the symmetric card
+// authentication key, and the answer is checked with the key the relying
+// party holds.
+func TestSymmetricCardAuthentication(t *testing.T) {
+	ctx := t.Context()
+	aesKey := bytes.Repeat([]byte{0x42}, 16)
+	desKey := bytes.Repeat([]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF}, 3)
+	for _, tc := range []struct {
+		alg piv.Algorithm
+		key []byte
+	}{{piv.AES128, aesKey}, {piv.TripleDES, desKey}} {
+		card := pivtest.NewCard()
+		card.SetSymmetricCardAuthenticationKey(tc.alg, tc.key)
+		c := selected(t, card)
+		if err := c.AuthenticateSymmetric(ctx, tc.alg, tc.key); err != nil {
+			t.Errorf("%v: %v", tc.alg, err)
+		}
+		other := bytes.Clone(tc.key)
+		other[0] ^= 0xFF
+		if err := c.AuthenticateSymmetric(ctx, tc.alg, other); !errors.Is(err, piv.ErrCardNotAuthenticated) {
+			t.Errorf("%v with another key: %v, want ErrCardNotAuthenticated", tc.alg, err)
+		}
+	}
+
+	c := selected(t, pivtest.NewCard()) // no symmetric key in 9E
+	if err := c.AuthenticateSymmetric(ctx, piv.AES128, aesKey); !errors.Is(err, piv.ErrIncorrectP1P2) {
+		t.Errorf("a card without the key: %v, want ErrIncorrectP1P2", err)
+	}
+	if err := c.AuthenticateSymmetric(ctx, piv.AES256, aesKey); !errors.Is(err, piv.ErrUnsupportedKey) {
+		t.Errorf("an AES-256 key of 16 bytes: %v, want ErrUnsupportedKey", err)
+	}
+	if err := c.AuthenticateSymmetric(ctx, piv.ECCP256, aesKey); !errors.Is(err, piv.ErrUnsupportedKey) {
+		t.Errorf("an asymmetric algorithm: %v, want ErrUnsupportedKey", err)
+	}
+}

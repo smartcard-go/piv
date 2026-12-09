@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -14,6 +15,7 @@ import (
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -186,6 +188,41 @@ func TestCardAuthenticate(t *testing.T) {
 	if _, err := execute(t, "check", "card", "--reader", "Reader 0", "--cak", "--roots",
 		file(t, "other.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Raw}))); err == nil {
 		t.Error("a card outside the roots was authenticated")
+	}
+}
+
+// SYM-CAK: the key read in hex, its algorithm from its length, no
+// certificate or --roots; another key is a card not authenticated, and a
+// card without the key says so.
+func TestCardAuthenticateSymmetric(t *testing.T) {
+	card := readers(t)
+	key := bytes.Repeat([]byte{0x42}, 24)
+	card.SetSymmetricCardAuthenticationKey(piv.TripleDES, key)
+
+	t.Setenv("PIV_CARD_AUTH_KEY", hex.EncodeToString(key))
+	out, err := execute(t, "check", "card", "-r", "Reader 0", "--sym")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "SYM-CAK: the card holds the symmetric card authentication key (3DES)") {
+		t.Errorf("out = %q", out)
+	}
+
+	t.Setenv("PIV_CARD_AUTH_KEY", hex.EncodeToString(bytes.Repeat([]byte{0x24}, 24)))
+	_, err = execute(t, "check", "card", "-r", "Reader 0", "--sym", "--sym-algorithm", "3des")
+	if !errors.Is(err, piv.ErrCardNotAuthenticated) || exitCode(err) != exitNotVerified {
+		t.Errorf("another key: %v", err)
+	}
+
+	t.Setenv("PIV_CARD_AUTH_KEY", hex.EncodeToString(bytes.Repeat([]byte{0x42}, 16)))
+	if _, err = execute(t, "check", "card", "-r", "Reader 0", "--sym"); err == nil || !strings.Contains(reason(err), "no symmetric card authentication key") {
+		t.Errorf("an AES-128 key the card does not have: %v", err)
+	}
+	if _, err = execute(t, "check", "card", "-r", "Reader 0", "--sym", "--cak"); exitCode(err) != exitUsage {
+		t.Errorf("--sym with --cak: %v", err)
+	}
+	if _, err = execute(t, "check", "card", "-r", "Reader 0"); exitCode(err) != exitUsage || !strings.Contains(reason(err), "--roots") {
+		t.Errorf("PKI-AUTH without --roots: %v", err)
 	}
 }
 

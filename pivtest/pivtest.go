@@ -75,6 +75,8 @@ type Card struct {
 	// witness or challenge it last gave.
 	adminAlg       piv.Algorithm
 	adminKey       []byte
+	symCAKAlg      piv.Algorithm // the symmetric card authentication key's, where the card has one
+	symCAK         []byte
 	administrator  bool
 	adminWitness   []byte
 	adminChallenge []byte

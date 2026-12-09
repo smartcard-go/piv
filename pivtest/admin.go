@@ -36,6 +36,39 @@ func (c *Card) SetAdministrationKey(alg piv.Algorithm, key []byte) {
 	c.adminAlg, c.adminKey = alg, bytes.Clone(key)
 }
 
+// SetSymmetricCardAuthenticationKey gives the card a symmetric card
+// authentication key, in 9E beside the asymmetric one: alg is 3DES or AES, and
+// key the right length for it. FIPS 201-3 deprecates it.
+func (c *Card) SetSymmetricCardAuthenticationKey(alg piv.Algorithm, key []byte) {
+	if _, err := blockCipher(alg, key); err != nil {
+		panic(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.symCAKAlg, c.symCAK = alg, bytes.Clone(key)
+}
+
+// authenticateCard answers SYM-CAK: GENERAL AUTHENTICATE for 9E with the
+// symmetric key's algorithm, the challenge (81) encrypted in the response
+// (82). It needs no PIN.
+func (c *Card) authenticateCard(cmd iso7816.Command) []byte {
+	block, err := blockCipher(c.symCAKAlg, c.symCAK)
+	if err != nil {
+		return status(iso7816.ErrConditionsNotSatisfied)
+	}
+	var req wire.Authentication[wire.AuthenticationTemplate]
+	if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
+		return status(iso7816.ErrIncorrectData)
+	}
+	t := req.Template
+	if len(t.Challenge) != block.BlockSize() || t.Response == nil || len(t.Response) != 0 {
+		return status(iso7816.ErrIncorrectData)
+	}
+	out := make([]byte, block.BlockSize())
+	block.Encrypt(out, t.Challenge)
+	return c.answer(marshal(wire.Authentication[wire.AuthenticationTemplate]{Template: wire.AuthenticationTemplate{Response: out}}))
+}
+
 // Administrator reports whether the administrator is authenticated, as a test
 // checks what the card was left with.
 func (c *Card) Administrator() bool {

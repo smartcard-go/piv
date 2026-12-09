@@ -30,10 +30,18 @@ func checkCommand() *cli.Command {
 			Description: "By default PKI-AUTH, FIPS 201-3 §6.2.3.1: the card signs a random challenge with the " +
 				"PIV authentication key, 9A, which needs the PIN. --cak is PKI-CAK, with the card authentication " +
 				"key, 9E, and --sm is SM-AUTH, with the secure messaging key, whose CVC is checked against the " +
-				"Secure Messaging Certificate Signer; neither needs the PIN.",
-			Flags: slices.Concat(trustFlags(), []cli.Flag{
+				"Secure Messaging Certificate Signer; neither needs the PIN. Each validates a certificate against " +
+				"--roots. --sym is SYM-CAK, which FIPS 201-3 deprecates: the card encrypts a challenge with its " +
+				"symmetric card authentication key, which you hold too, read in hex from PIV_CARD_AUTH_KEY or " +
+				"asked for; no certificate is involved.",
+			Flags: slices.Concat(trustFlags(false), []cli.Flag{
 				&cli.BoolFlag{Name: "cak", Usage: "PKI-CAK: the card authentication key, 9E, which needs no PIN"},
 				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH: the secure messaging key, which needs no PIN; shows the card's CVC"},
+				&cli.BoolFlag{Name: "sym", Usage: "SYM-CAK, deprecated: the symmetric card authentication key, 9E, which you hold"},
+				&cli.StringFlag{
+					Name:  "sym-algorithm",
+					Usage: "the symmetric key's `ALGORITHM`, with --sym: " + names(administrationAlgorithms) + "; by default, the one its length says",
+				},
 			}, revocationFlags()),
 			Action: cardAuthenticate,
 		}, {
@@ -42,7 +50,7 @@ func checkCommand() *cli.Command {
 			Description: "The Security Object's hashes are checked against the objects they hash, and each " +
 				"biometric record's signature against the CHUID's signer, SP 800-76-2 §9.3. Those objects are " +
 				"guarded by the PIN, which is asked for, or read from PIV_PIN.",
-			Flags:  append(trustFlags(), revocationFlags()...),
+			Flags:  append(trustFlags(true), revocationFlags()...),
 			Action: checkSignatures,
 		}},
 	}
@@ -143,6 +151,15 @@ func checkSignatures(ctx context.Context, cmd *cli.Command) error {
 }
 
 func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
+	if cmd.Bool("sym") {
+		if cmd.Bool("cak") || cmd.Bool("sm") {
+			return usage("--sym is a mechanism of its own, not with --cak or --sm")
+		}
+		return cardAuthenticateSymmetric(ctx, cmd)
+	}
+	if cmd.String("roots") == "" {
+		return usage("--roots is needed, to validate the card's certificate; see %s --help", cmd.FullName())
+	}
 	verify, err := verifyOptions(cmd)
 	if err != nil {
 		return err
@@ -180,11 +197,40 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 	return checkRevocation(ctx, cmd, chains)
 }
 
+// cardAuthenticateSymmetric is SYM-CAK, FIPS 201-3's deprecated mechanism:
+// the card encrypts a challenge with the symmetric card authentication key,
+// which the relying party holds too.
+func cardAuthenticateSymmetric(ctx context.Context, cmd *cli.Command) error {
+	key, err := hexKey("PIV_CARD_AUTH_KEY", "card authentication key")
+	defer clear(key)
+	if err != nil {
+		return err
+	}
+	algs, err := symmetricAlgorithms("--sym-algorithm", cmd.String("sym-algorithm"), "card authentication key", key)
+	if err != nil {
+		return err
+	}
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		alg, err := tryAlgorithms(algs, func(alg piv.Algorithm) error { return c.AuthenticateSymmetric(ctx, alg, key) })
+		switch {
+		case errors.Is(err, piv.ErrCardNotAuthenticated):
+			return explained{msg: "SYM-CAK: the card's answer does not check out with that key", err: err}
+		case errors.Is(err, piv.ErrIncorrectP1P2), errors.Is(err, piv.ErrIncorrectData):
+			return explained{msg: "the card has no symmetric card authentication key of that algorithm; set --sym-algorithm", err: err}
+		case err != nil:
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.Root().Writer, "SYM-CAK: the card holds the symmetric card authentication key (%v); FIPS 201-3 deprecates it\n", alg)
+		return err
+	})
+}
+
 // trustFlags are what a certificate's path is validated against: --roots,
-// required, and --intermediates.
-func trustFlags() []cli.Flag {
+// required where the command validates a certificate always, and
+// --intermediates.
+func trustFlags(required bool) []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
+		&cli.StringFlag{Name: "roots", Required: required, Usage: "the trust anchors, as PEM certificates in `FILE`"},
 		&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
 	}
 }

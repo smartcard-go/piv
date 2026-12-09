@@ -17,9 +17,10 @@ import (
 // not the challenge encrypted with the key.
 var ErrAdministratorNotAuthenticated = errors.New("the card's answer to the challenge is not the administration key's")
 
-// administrationCipher is the block cipher of the PIV Card Application
-// Administration Key: 3DES or AES, SP 800-78-5 table 8.
-func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
+// symmetricCipher is the block cipher of a symmetric PIV key: the PIV Card
+// Application Administration Key's, SP 800-78-5 table 8, or the deprecated
+// symmetric card authentication key's: 3DES or AES.
+func symmetricCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 	var n int
 	switch alg {
 	case TripleDES, AES192:
@@ -29,7 +30,7 @@ func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 	case AES256:
 		n = 32
 	default:
-		return nil, errorf("%w: %v is not an administration key's algorithm", ErrUnsupportedKey, alg)
+		return nil, errorf("%w: %v is not a symmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
 	switch {
 	case len(key) != n:
@@ -54,7 +55,7 @@ func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 // whose key is of another algorithm, with [ErrIncorrectP1P2]; one that
 // does not prove it knows the key, with [ErrAdministratorNotAuthenticated].
 func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key []byte) error {
-	block, err := administrationCipher(alg, key)
+	block, err := symmetricCipher(alg, key)
 	if err != nil {
 		return err
 	}
@@ -91,7 +92,7 @@ func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key
 // challenge is encrypted with key. The card is not authenticated to the
 // client: prefer [Card.AuthenticateAdministrator] where the card supports it.
 func (c *Card) AuthenticateAdministratorOneWay(ctx context.Context, alg Algorithm, key []byte) error {
-	block, err := administrationCipher(alg, key)
+	block, err := symmetricCipher(alg, key)
 	if err != nil {
 		return err
 	}
