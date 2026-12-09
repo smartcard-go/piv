@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +24,7 @@ type typed struct {
 	fresh func() piv.DataObject // a new, empty one, for JSON to fill
 }
 
-func typedOf[T any, P interface {
-	*T
-	piv.DataObject
-	encoding.BinaryUnmarshaler
-}]() typed {
+func typedOf[T any, P piv.DataObjectPtr[T]]() typed {
 	return typed{
 		get:   func(ctx context.Context, c *piv.Card) (any, error) { return c.Get[T, P](ctx) },
 		fresh: func() piv.DataObject { return P(new(T)) },

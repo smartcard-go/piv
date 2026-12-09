@@ -31,6 +31,8 @@ const DataModelPIV = 0x10
 // table 9. Its elements are as the card holds them; those of fixed size may
 // be of no value, which is the zero value here.
 type CapabilityContainer struct {
+	conformed // how it departs from part 1, as it was read
+
 	CardIdentifier         []byte // F0: 21 bytes, or none
 	ContainerVersion       []byte // F1: 1 byte, or none
 	GrammarVersion         []byte // F2: 1 byte, or none
@@ -38,8 +40,6 @@ type CapabilityContainer struct {
 	PKCS15                 []byte // F4: 1 byte, or none
 	DataModel              byte   // F5: DataModelPIV
 	AccessControlRuleTable []byte // F6: 17 bytes, or none
-
-	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Card Capability Container's.
@@ -120,6 +120,8 @@ func clone(b []byte) []byte {
 // PrintedInformation is what is printed on the card, SP 800-73-5 part 1 table
 // 15. The card releases it only after the PIN is verified.
 type PrintedInformation struct {
+	conformed // how it departs from part 1, as it was read
+
 	Name                     string    // 01: up to 125 bytes
 	EmployeeAffiliation      string    // 02: up to 20
 	Expiry                   time.Time // 04: the date, YYYYMMMDD on the card
@@ -127,8 +129,6 @@ type PrintedInformation struct {
 	IssuerIdentification     string    // 06: up to 15
 	OrganizationAffiliation1 string    // 07: up to 20, optional
 	OrganizationAffiliation2 string    // 08: up to 20, optional
-
-	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Printed Information's.
@@ -225,11 +225,11 @@ func parsePrintedDate(s string) (time.Time, error) {
 // retired key management keys the card holds, with their certificates on the
 // card or elsewhere.
 type KeyHistory struct {
+	conformed // how it departs from part 1, as it was read
+
 	OnCardCerts    int    // C1: keys whose certificates are on the card
 	OffCardCerts   int    // C2: keys whose certificates are not
 	OffCardCertURL string // F3: where those are; there if OffCardCerts is not 0
-
-	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Key History Object's.

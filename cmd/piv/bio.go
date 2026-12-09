@@ -241,9 +241,10 @@ func exportOf(r *biometric.Record, index int) ([]byte, error) {
 }
 
 type bioVerifyJSON struct {
+	signatureJSON
+
 	Modality string `json:"modality"`
 	Present  bool   `json:"present"`
-	signatureJSON
 }
 
 func bioVerify(ctx context.Context, cmd *cli.Command) error {

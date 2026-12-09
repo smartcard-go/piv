@@ -70,7 +70,7 @@ func TestDoRunsWorkInOneTransaction(t *testing.T) {
 		t.Errorf("Do = %T, in %d transactions", public, tr.transactions.Load())
 	}
 	// A pivtest.Card is a Transport itself.
-	if _, err := piv.Do(ctx, card, func(c *piv.Card) (struct{}, error) { return struct{}{}, nil }); err != nil {
+	if _, err := piv.Do(ctx, card, func(*piv.Card) (struct{}, error) { return struct{}{}, nil }); err != nil {
 		t.Errorf("Do on a pivtest.Card: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -59,11 +60,32 @@ type signatureJSON struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// fascnJSON is a FASC-N's fields, by the names --json has always given them.
+type fascnJSON struct {
+	piv.FASCN `json:"-"` // written by MarshalJSON
+}
+
+func (f *fascnJSON) String() string { return f.FASCN.String() }
+
+func (f *fascnJSON) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		AgencyCode       string `json:"AgencyCode"`
+		SystemCode       string `json:"SystemCode"`
+		CredentialNumber string `json:"CredentialNumber"`
+		CredentialSeries string `json:"CredentialSeries"`
+		CredentialIssue  string `json:"CredentialIssue"`
+		PersonIdentifier string `json:"PersonIdentifier"`
+		OrgCategory      string `json:"OrgCategory"`
+		OrgIdentifier    string `json:"OrgIdentifier"`
+		Association      string `json:"Association"`
+	}(f.FASCN))
+}
+
 type chuidJSON struct {
 	CardUUID       string         `json:"card_uuid"`
 	CardholderUUID string         `json:"cardholder_uuid,omitempty"`
 	FASCN          string         `json:"fascn,omitempty"`        // in hex
-	FASCNFields    *piv.FASCN     `json:"fascn_fields,omitempty"` // decoded
+	FASCNFields    *fascnJSON     `json:"fascn_fields,omitempty"` // decoded
 	Expiry         string         `json:"expiry"`
 	Signed         bool           `json:"signed"`
 	Signature      *signatureJSON `json:"signature,omitempty"` // with --roots
@@ -267,7 +289,7 @@ func describe(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Veri
 		if !slices.Equal(ch.FASCN, make([]byte, len(ch.FASCN))) {
 			in.CHUID.FASCN = hex.EncodeToString(ch.FASCN)
 			if f, err := piv.ParseFASCN(ch.FASCN); err == nil {
-				in.CHUID.FASCNFields = &f
+				in.CHUID.FASCNFields = &fascnJSON{f}
 			}
 		}
 		if ch.CardholderUUID != [16]byte{} {
@@ -330,7 +352,7 @@ func (in *infoJSON) write(w io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(tw, "PIN\t%s\n", strings.Join(pins, ", "))
 	if ch := in.CHUID; ch == nil {
-		_, _ = fmt.Fprintf(tw, "CHUID\tnone\n")
+		_, _ = fmt.Fprint(tw, "CHUID\tnone\n")
 	} else {
 		s := fmt.Sprintf("card %s, expires %s", ch.CardUUID, ch.Expiry)
 		if ch.Signed {
@@ -348,7 +370,7 @@ func (in *infoJSON) write(w io.Writer) error {
 		_, _ = fmt.Fprintf(tw, "Security Object\t%s\n", in.SecurityObject)
 	}
 	if len(in.Certificates) == 0 {
-		_, _ = fmt.Fprintf(tw, "certificates\tnone\n")
+		_, _ = fmt.Fprint(tw, "certificates\tnone\n")
 	}
 	if err := tw.Flush(); err != nil || len(in.Certificates) == 0 {
 		return err

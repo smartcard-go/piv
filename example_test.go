@@ -60,8 +60,8 @@ func ExampleNewSigner() {
 	card.SetPIN("123456", 3)
 	card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
 
-	askPIN := piv.WithPIN(func(ref piv.Reference) ([]byte, error) {
-		return []byte("123456"), nil // ask the cardholder for ref
+	askPIN := piv.WithPIN(func(piv.Reference) ([]byte, error) {
+		return []byte("123456"), nil // ask the cardholder for the PIN the Reference names
 	})
 	s, err := piv.NewSigner(ctx, card, piv.SlotAuthentication, askPIN)
 	if err != nil {

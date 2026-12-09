@@ -427,10 +427,7 @@ func readECDHKey(path string) (*ecdh.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	type ecdhKey interface {
-		ECDH() (*ecdh.PublicKey, error)
-	}
-	k, ok := key.(ecdhKey)
+	k, ok := key.(ecdhPublicKey)
 	if !ok {
 		return nil, usage("%s holds a %T, not an EC key", path, key)
 	}

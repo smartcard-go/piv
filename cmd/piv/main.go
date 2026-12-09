@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/urfave/cli/v3"
 
@@ -53,6 +54,7 @@ func category(name string, cmds ...*cli.Command) []*cli.Command {
 }
 
 func newApp() *cli.Command {
+	showCommandHelp()
 	app := &cli.Command{
 		Name:                  "piv",
 		Usage:                 "use the PIV application of a smart card or security key, as SP 800-73-5 defines it",
@@ -87,11 +89,11 @@ func newApp() *cli.Command {
 	return app
 }
 
-// ShowCommandHelp is urfave's, but a command's --help given after its
-// arguments, as in piv bio export face --help, shows the command's help: the
+// showCommandHelp makes urfave's ShowCommandHelp show a command's help for a
+// --help given after its arguments, as in piv bio export face --help: the
 // arguments are not help topics, as urfave takes them to be, unless they name
-// one of its commands.
-func init() {
+// one of its commands. It changes a variable of urfave's, once.
+var showCommandHelp = sync.OnceFunc(func() {
 	show := cli.ShowCommandHelp
 	cli.ShowCommandHelp = func(ctx context.Context, cmd *cli.Command, name string) error {
 		lineage := cmd.Lineage()
@@ -100,4 +102,4 @@ func init() {
 		}
 		return show(ctx, cmd, name)
 	}
-}
+})

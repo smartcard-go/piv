@@ -16,8 +16,10 @@ type DataObject interface {
 	encoding.BinaryMarshaler
 }
 
-// dataObject is what Get reads into: a *T that is a DataObject.
-type dataObject[T any] interface {
+// DataObjectPtr is what [Card.Get] reads into: a *T that is a [DataObject]
+// and reads itself. A generic function that wraps Get constrains its pointer
+// type with it, as Get does.
+type DataObjectPtr[T any] interface {
 	*T
 	DataObject
 	encoding.BinaryUnmarshaler
@@ -34,7 +36,7 @@ type dataObject[T any] interface {
 // An object that departs from part 1 but can still be read, such as one that
 // leaves a mandatory element out, is returned as far as it goes, with no
 // error: [Conformance] says how it departs.
-func (c *Card) Get[T any, P dataObject[T]](ctx context.Context) (*T, error) {
+func (c *Card) Get[T any, P DataObjectPtr[T]](ctx context.Context) (*T, error) {
 	var v T
 	tag := P(&v).Tag()
 	value, err := c.read(ctx, tag)
@@ -73,17 +75,23 @@ func (e *NonconformantError) Error() string {
 }
 
 // Is reports that e is an ErrNonconformant.
-func (e *NonconformantError) Is(target error) bool { return target == ErrNonconformant }
+func (*NonconformantError) Is(target error) bool { return target == ErrNonconformant }
 
 // Conformance reports how v, as its UnmarshalBinary read it, departs from
 // SP 800-73-5 part 1: a [*NonconformantError] that says how, or nil for an
 // object that is as part 1 has it, and for one made rather than read. What
 // v's fields have become since it was read does not change it.
 func Conformance(v DataObject) error {
-	if c, ok := v.(interface{ conformance() error }); ok {
+	if c, ok := v.(conformer); ok {
 		return c.conformance()
 	}
 	return nil
+}
+
+// conformer is an object that says how it departs from part 1, as it was
+// read.
+type conformer interface {
+	conformance() error
 }
 
 // conformed is what an object, as it was read, departs from part 1 in, for

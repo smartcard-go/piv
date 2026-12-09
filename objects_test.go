@@ -2,7 +2,6 @@ package piv_test
 
 import (
 	"bytes"
-	"encoding"
 	"errors"
 	"strings"
 	"testing"
@@ -17,11 +16,7 @@ import (
 
 // roundTrip puts v on a card, as the administrator, and reads it back with
 // Get, the PIN verified for the objects it guards.
-func roundTrip[T any, P interface {
-	*T
-	piv.DataObject
-	encoding.BinaryUnmarshaler
-}](t *testing.T, v P) *T {
+func roundTrip[T any, P piv.DataObjectPtr[T]](t *testing.T, v P) *T {
 	t.Helper()
 	c := administered(t, pivtest.NewCard())
 	if err := c.Put(t.Context(), v); err != nil {

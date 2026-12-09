@@ -214,6 +214,7 @@ func (c *Card) SetFinger(ref piv.Reference, minutiae []byte, retries int, least,
 // finger is the reference data of on-card comparison of a finger.
 type finger struct {
 	*secret
+
 	least, most byte
 }
 

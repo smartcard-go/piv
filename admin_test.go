@@ -204,7 +204,7 @@ func TestGenerateAKeyAndUseIt(t *testing.T) {
 			if key.Algorithm() != alg {
 				t.Errorf("Algorithm = %v", key.Algorithm())
 			}
-			want := card.Key(piv.SlotCardAuthentication).Public().(interface{ Equal(crypto.PublicKey) bool })
+			want := card.Key(piv.SlotCardAuthentication).Public().(publicKey)
 			if !want.Equal(key.Public()) {
 				t.Error("the public key is not the card's")
 			}
@@ -278,4 +278,10 @@ func TestObjectCapacity(t *testing.T) {
 	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{0x01}, 60)) {
 		t.Errorf("the object is now %x, %v", got, err)
 	}
+}
+
+// publicKey is a public key that compares itself with another, as every
+// public key of the standard library does.
+type publicKey interface {
+	Equal(other crypto.PublicKey) bool
 }

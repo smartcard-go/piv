@@ -46,6 +46,12 @@ func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card
 	return v, nil
 }
 
+// freshTransmitter is a transmitter that says whether the card was reset, or
+// replaced, since the transaction before, as *pcsc.Tx does.
+type freshTransmitter interface {
+	Fresh() bool
+}
+
 // transact is t as a function that selects the PIV application in each
 // transaction, and says whether the card is fresh: reset, or replaced, since
 // the transaction before, where the transmitter says so.
@@ -56,7 +62,7 @@ func transact[T Transmitter](t Transport[T], opts []ChannelOption) func(context.
 			if err != nil {
 				return err
 			}
-			f, ok := any(tx).(interface{ Fresh() bool })
+			f, ok := any(tx).(freshTransmitter)
 			return fn(card, ok && f.Fresh())
 		})
 	}

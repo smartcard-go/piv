@@ -49,7 +49,7 @@ func signerOf(cmd *cli.Command) (contentSigner, error) {
 	if err != nil {
 		return contentSigner{}, err
 	}
-	if pub, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(cert.PublicKey) {
+	if pub, ok := key.Public().(publicKey); !ok || !pub.Equal(cert.PublicKey) {
 		return contentSigner{}, usage("--signer-key is not the key of --signer-cert")
 	}
 	return contentSigner{cert: cert, key: key, hash: h}, nil
@@ -95,4 +95,10 @@ func issueCommand() *cli.Command {
 		Usage:    "write and sign what an issuer puts on a card: a secure messaging key's CVC",
 		Commands: []*cli.Command{issueCVCCommand()},
 	}
+}
+
+// publicKey is a public key that compares itself with another, as every
+// public key of the standard library does.
+type publicKey interface {
+	Equal(other crypto.PublicKey) bool
 }

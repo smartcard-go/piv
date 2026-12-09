@@ -218,7 +218,7 @@ func FuzzParse(f *testing.F) {
 	r := &biometric.Record{Data: []byte("data"), SignatureBlock: []byte("sig")}
 	b, _ := r.MarshalBinary()
 	f.Add(b)
-	f.Fuzz(func(t *testing.T, b []byte) {
+	f.Fuzz(func(_ *testing.T, b []byte) {
 		r, err := biometric.Parse(b)
 		if err != nil {
 			return
@@ -232,7 +232,7 @@ func FuzzParse(f *testing.F) {
 func FuzzParseRecords(f *testing.F) {
 	m, _ := minutiae().MarshalBinary()
 	f.Add(m)
-	f.Fuzz(func(t *testing.T, b []byte) {
+	f.Fuzz(func(_ *testing.T, b []byte) {
 		_, _ = biometric.ParseMinutiae(b)
 		_, _ = biometric.ParseFacial(b)
 		_, _ = biometric.ParseIris(b)

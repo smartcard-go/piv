@@ -67,7 +67,7 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK", "PIV_ADMIN_KEY", "PIV_MANAGEMENT_KEY", "PIV_PAIRING_CODE", "PIV_SECURE", "PIV_EXTENDED"} {
 		_ = os.Unsetenv(name)
 	}
-	os.Exit(m.Run())
+	m.Run()
 }
 
 // readers puts a PIV card in "Reader 0", an empty reader, and a card that is

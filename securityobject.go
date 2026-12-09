@@ -51,30 +51,30 @@ var securityHashes = map[crypto.Hash]asn1.ObjectIdentifier{
 
 // containers are the container IDs of SP 800-73-5 part 1 table 2, by the
 // tag the card names each object by.
-var containers = map[uint16]Tag{
-	0xDB00: ObjectCapability,
-	0x3000: ObjectCHUID,
-	0x0101: 0x5FC105, // X.509 Certificate for PIV Authentication
-	0x6010: ObjectFingerprints,
-	0x9000: ObjectSecurityObject,
-	0x6030: ObjectFacialImage,
-	0x0500: 0x5FC101, // X.509 Certificate for Card Authentication
-	0x0100: 0x5FC10A, // X.509 Certificate for Digital Signature
-	0x0102: 0x5FC10B, // X.509 Certificate for Key Management
-	0x3001: ObjectPrintedInformation,
-	0x6050: ObjectDiscovery,
-	0x6060: ObjectKeyHistory,
-	0x1015: ObjectIrisImages,
-	0x1016: ObjectBiometricGroup,
-	0x1017: ObjectSecureMessagingSigner,
-	0x1018: ObjectPairingCode,
-}
-
-func init() {
-	for n := range lastRetired - firstRetired + 1 {
-		containers[0x1001+uint16(n)] = 0x5FC10D + Tag(n) // the retired key management certificates
+var containers = func() map[uint16]Tag {
+	m := map[uint16]Tag{
+		0xDB00: ObjectCapability,
+		0x3000: ObjectCHUID,
+		0x0101: 0x5FC105, // X.509 Certificate for PIV Authentication
+		0x6010: ObjectFingerprints,
+		0x9000: ObjectSecurityObject,
+		0x6030: ObjectFacialImage,
+		0x0500: 0x5FC101, // X.509 Certificate for Card Authentication
+		0x0100: 0x5FC10A, // X.509 Certificate for Digital Signature
+		0x0102: 0x5FC10B, // X.509 Certificate for Key Management
+		0x3001: ObjectPrintedInformation,
+		0x6050: ObjectDiscovery,
+		0x6060: ObjectKeyHistory,
+		0x1015: ObjectIrisImages,
+		0x1016: ObjectBiometricGroup,
+		0x1017: ObjectSecureMessagingSigner,
+		0x1018: ObjectPairingCode,
 	}
-}
+	for n := range lastRetired - firstRetired + 1 {
+		m[0x1001+uint16(n)] = 0x5FC10D + Tag(n) // the retired key management certificates
+	}
+	return m
+}()
 
 // containerOf is the container ID of the object tagged t.
 func containerOf(t Tag) (uint16, bool) {

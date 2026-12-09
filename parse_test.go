@@ -47,20 +47,20 @@ func TestACHUIDNeedsAGUID(t *testing.T) {
 // What a card answers is not in the program's hands: no parser may panic on it.
 func FuzzParseApplication(f *testing.F) {
 	f.Add([]byte{0x61, 0x11, 0x4F, 0x06, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x79, 0x07, 0x4F, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08})
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = parseApplication(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseApplication(b) })
 }
 
 func FuzzParseCertificate(f *testing.F) {
 	f.Add(tlv.Append(tlv.Append(nil, 0x70, []byte{0x30, 0x00}), 0x71, []byte{0x01}))
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = parseCertificate(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseCertificate(b) })
 }
 
 func FuzzParseCHUID(f *testing.F) {
 	f.Add(tlv.Append(tlv.Append(nil, 0x34, make([]byte, 16)), 0x35, []byte("20300101")))
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = parseCHUID(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseCHUID(b) })
 }
 
 func FuzzParseDiscovery(f *testing.F) {
 	f.Add(tlv.Append(nil, 0x5F2F, []byte{0x40, 0x00}))
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = parseDiscovery(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseDiscovery(b) })
 }

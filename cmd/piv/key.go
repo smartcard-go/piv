@@ -165,11 +165,15 @@ func keyAgree(ctx context.Context, cmd *cli.Command) error {
 	})
 }
 
+// ecdhPublicKey is a public key crypto/ecdh can have, as an
+// *ecdsa.PublicKey is.
+type ecdhPublicKey interface {
+	ECDH() (*ecdh.PublicKey, error)
+}
+
 // ecdhKey is public as crypto/ecdh has it.
 func ecdhKey(public crypto.PublicKey) (*ecdh.PublicKey, error) {
-	k, ok := public.(interface {
-		ECDH() (*ecdh.PublicKey, error)
-	})
+	k, ok := public.(ecdhPublicKey)
 	if !ok {
 		return nil, fmt.Errorf("the peer's key is %T, not an ECC key", public)
 	}

@@ -604,7 +604,7 @@ func (c *Card) comparePairingCode(code []byte) []byte {
 // compare checks presented against against's reference data. A match sets
 // status's security status and resets against's counter; a mismatch clears the
 // status and costs against a try.
-func (c *Card) compare(against *secret, presented []byte, holder *secret) []byte {
+func (*Card) compare(against *secret, presented []byte, holder *secret) []byte {
 	if !bytes.Equal(presented, against.value) {
 		against.retries--
 		holder.verified = false

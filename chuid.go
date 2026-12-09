@@ -14,6 +14,8 @@ import (
 // CHUID is the card holder unique identifier: what names the card and when it
 // expires. Its issuer's signature is not checked here.
 type CHUID struct {
+	conformed // how it departs from part 1, as it was read
+
 	// FASCN is the Federal Agency Smart Credential Number, as the card stores
 	// it: 25 bytes of BCD with parity.
 	FASCN []byte
@@ -38,8 +40,6 @@ type CHUID struct {
 	// a CHUID as it was read, put Raw with [Card.PutObject].
 	// [CHUID.VerifySignature] checks Raw, and that the fields are its.
 	Raw []byte
-
-	conformed // how it departs from part 1, as it was read
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
