@@ -267,6 +267,34 @@ func TestKeyEstablishmentSlots(t *testing.T) {
 	}
 }
 
+// Part 2 §3.2.4 and §3.3.2: each of the 24 slots signs or establishes keys,
+// never both; and a key is generated in the four PIV slots alone.
+func TestSlotRules(t *testing.T) {
+	var signing, generation []piv.Slot
+	for s := range piv.Slots() {
+		if s.Signing() == s.KeyEstablishment() {
+			t.Errorf("%v signs %v, establishes keys %v", s, s.Signing(), s.KeyEstablishment())
+		}
+		if s.Signing() {
+			signing = append(signing, s)
+		}
+		if s.Generation() {
+			generation = append(generation, s)
+		}
+	}
+	if !slices.Equal(signing, []piv.Slot{piv.SlotAuthentication, piv.SlotSignature, piv.SlotCardAuthentication}) {
+		t.Errorf("the signing slots: %v", signing)
+	}
+	if !slices.Equal(generation, []piv.Slot{piv.SlotAuthentication, piv.SlotSignature, piv.SlotKeyManagement, piv.SlotCardAuthentication}) {
+		t.Errorf("the generation slots: %v", generation)
+	}
+	for _, s := range []piv.Slot{piv.SlotAdministration, piv.SlotSecureMessaging} {
+		if s.Signing() || s.KeyEstablishment() || s.Generation() {
+			t.Errorf("%v is given to a key operation", s)
+		}
+	}
+}
+
 func TestSlotText(t *testing.T) {
 	for text, want := range map[string]piv.Slot{
 		"9a": piv.SlotAuthentication, "9A": piv.SlotAuthentication, "0x9c": piv.SlotSignature,

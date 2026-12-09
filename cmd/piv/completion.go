@@ -59,29 +59,22 @@ func slots() []candidate {
 	return out
 }
 
-// slotsOf are the slots of SP 800-73-5 part 2 §3.2.4's operations, or
-// §3.3.2's generation: those that sign, those that decrypt and agree, those
-// that generate.
-func slotsOf(refs ...piv.Slot) candidates {
+// slotsWhere are the slots of SP 800-73-5 part 2 §3.2.4's operations, or
+// §3.3.2's generation, as is says: those that sign, those that decrypt and
+// agree, those that generate.
+func slotsWhere(is func(piv.Slot) bool) candidates {
 	return func() []candidate {
 		return slices.DeleteFunc(slots(), func(c candidate) bool {
 			var s piv.Slot
-			return s.UnmarshalText([]byte(c.value)) != nil || !slices.Contains(refs, s)
+			return s.UnmarshalText([]byte(c.value)) != nil || !is(s)
 		})
 	}
 }
 
 var (
-	signingSlots      = slotsOf(piv.SlotAuthentication, piv.SlotSignature, piv.SlotCardAuthentication)
-	generationSlots   = slotsOf(piv.SlotAuthentication, piv.SlotSignature, piv.SlotKeyManagement, piv.SlotCardAuthentication)
-	establishingSlots = func() []candidate {
-		refs := []piv.Slot{piv.SlotKeyManagement}
-		for n := 1; n <= 20; n++ {
-			r, _ := piv.RetiredSlot(n)
-			refs = append(refs, r)
-		}
-		return slotsOf(refs...)()
-	}
+	signingSlots      = slotsWhere(piv.Slot.Signing)
+	generationSlots   = slotsWhere(piv.Slot.Generation)
+	establishingSlots = slotsWhere(piv.Slot.KeyEstablishment)
 )
 
 // objectNames are the objects, by name.

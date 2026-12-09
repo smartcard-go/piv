@@ -58,6 +58,20 @@ func Slots() iter.Seq[Slot] {
 	}
 }
 
+// Signing reports whether SP 800-73-5 part 2 §3.2.4 gives the slot's key to
+// signing: the PIV authentication key, 9A, the digital signature key, 9C,
+// and the card authentication key, 9E.
+func (s Slot) Signing() bool {
+	return s == SlotAuthentication || s == SlotSignature || s == SlotCardAuthentication
+}
+
+// Generation reports whether SP 800-73-5 part 2 §3.3.2 lets a key be
+// generated in the slot with [Card.GenerateKey]: 9A, 9C, 9D and 9E. The
+// retired key management keys are not generated on the card.
+func (s Slot) Generation() bool {
+	return s == SlotAuthentication || s == SlotSignature || s == SlotKeyManagement || s == SlotCardAuthentication
+}
+
 // KeyEstablishment reports whether SP 800-73-5 part 2 §3.2.4 gives the slot's
 // key to key establishment, ECDH or RSA decryption: the key management key, 9D,
 // and the retired ones, 82 to 95. The other keys sign.

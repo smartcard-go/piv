@@ -15,13 +15,6 @@ import (
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
-// forGeneration reports whether SP 800-73-5 part 2 §3.3.2 lets a key be
-// generated in the slot: 9A, 9C, 9D and 9E. The retired key management keys
-// are not generated on the card.
-func (s Slot) forGeneration() bool {
-	return s == SlotAuthentication || s == SlotSignature || s == SlotKeyManagement || s == SlotCardAuthentication
-}
-
 // GenerateKey generates a key pair of algorithm alg in slot s with GENERATE
 // ASYMMETRIC KEY PAIR, as SP 800-73-5 part 2 §3.3.2 has it, replacing any key
 // the slot held, and returns the new key, its public key as the card answered.
@@ -31,7 +24,7 @@ func (s Slot) forGeneration() bool {
 // [Card.AuthenticateAdministrator]. The slot's certificate is left as it was:
 // put a new one with [Card.PutCertificate].
 func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm) (*Key, error) {
-	if !s.forGeneration() {
+	if !s.Generation() {
 		return nil, errorf("%w: a key is generated in 9A, 9C, 9D or 9E, not %v", ErrNotForSlot, s)
 	}
 	switch alg {

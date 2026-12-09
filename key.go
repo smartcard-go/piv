@@ -98,12 +98,6 @@ func (k *Key) Algorithm() Algorithm { return k.alg }
 // Public is the key's public key: an *rsa.PublicKey or an *ecdsa.PublicKey.
 func (k *Key) Public() crypto.PublicKey { return k.public }
 
-// forSigning reports whether §3.2.4 gives the slot's key signing: the PIV and
-// card authentication keys, and the digital signature key.
-func (s Slot) forSigning() bool {
-	return s == SlotAuthentication || s == SlotSignature || s == SlotCardAuthentication
-}
-
 // Sign signs digest, the hash of a message made off the card as opts says, as
 // SP 800-73-5 part 2 Appendix A.4 has it:
 //
@@ -119,7 +113,7 @@ func (s Slot) forSigning() bool {
 // rather than signing wrongly. A key the card wants a PIN for fails with
 // [ErrSecurityNotSatisfied], unless [WithPIN] gives it.
 func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...KeyOption) ([]byte, error) {
-	if !k.slot.forSigning() {
+	if !k.slot.Signing() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)
 	}
 	if opts == nil {
