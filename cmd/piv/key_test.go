@@ -120,7 +120,7 @@ func TestKeySignWithAWrongPIN(t *testing.T) {
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
 	data := file(t, "data", []byte("m"))
 	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "--public", public, "9c", data)
-	if err == nil || err.Error() != "wrong application PIN (80): 2 tries left" {
+	if err == nil || err.Error() != "wrong application PIN: 2 tries left" {
 		t.Errorf("err = %v", err)
 	}
 }

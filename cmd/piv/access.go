@@ -72,6 +72,11 @@ func accessCommand() *cli.Command {
 	}
 }
 
+// pinName is a PIN's name as piv says it to people: "application PIN",
+// without its key reference, 80, which no one types; --trace and --json
+// keep it.
+func pinName(ref piv.Reference) string { return nameWithoutCode(ref) }
+
 // pinFlags() choose the PIN a command is about, where the card has two.
 func pinFlags() []cli.Flag {
 	return []cli.Flag{
@@ -100,20 +105,20 @@ func explainPIN(ref piv.Reference, err error) error {
 	switch r, _ := piv.VerificationStatusOf(err); {
 	case errors.Is(err, piv.ErrVerificationFailed):
 		if r.Blocked && ref == piv.ApplicationPIN {
-			return say("wrong %v, which is now blocked: set a new one with piv access unblock-pin", ref)
+			return say("wrong %v, which is now blocked: set a new one with piv access unblock-pin", pinName(ref))
 		}
 		if r.Blocked {
-			return say("wrong %v, which is now blocked", ref)
+			return say("wrong %v, which is now blocked", pinName(ref))
 		}
-		return say("wrong %v: %d tries left", ref, r.Retries)
+		return say("wrong %v: %d tries left", pinName(ref), r.Retries)
 	case errors.Is(err, piv.ErrBlocked) && ref == piv.ApplicationPIN:
-		return say("the %v is blocked: set a new one with piv access unblock-pin", ref)
+		return say("the %v is blocked: set a new one with piv access unblock-pin", pinName(ref))
 	case errors.Is(err, piv.ErrBlocked):
-		return say("the %v is blocked", ref)
+		return say("the %v is blocked", pinName(ref))
 	case errors.Is(err, piv.ErrReferenceDataNotFound):
-		return say("the card has no %v", ref)
+		return say("the card has no %v", pinName(ref))
 	case errors.Is(err, piv.ErrIncorrectData):
-		return say("the card does not accept the new %v", ref)
+		return say("the card does not accept the new %v", pinName(ref))
 	}
 	return err
 }
@@ -124,7 +129,7 @@ func pinVerify(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		pin, err := secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
+		pin, err := secret("PIV_PIN", fmt.Sprintf("%v: ", pinName(ref)))
 		if err != nil {
 			return err
 		}
@@ -132,7 +137,7 @@ func pinVerify(ctx context.Context, cmd *cli.Command) error {
 		if err := c.VerifyPIN(ctx, ref, pin); err != nil {
 			return explainPIN(ref, err)
 		}
-		_, err = fmt.Fprintf(cmd.Root().Writer, "%v verified\n", ref)
+		_, err = fmt.Fprintf(cmd.Root().Writer, "%v verified\n", pinName(ref))
 		return err
 	})
 }
@@ -154,12 +159,12 @@ func pukChange(ctx context.Context, cmd *cli.Command) error {
 }
 
 func change(ctx context.Context, cmd *cli.Command, c *piv.Card, ref piv.Reference, currentEnv, nextEnv string) error {
-	current, err := secret(currentEnv, fmt.Sprintf("current %v: ", ref))
+	current, err := secret(currentEnv, fmt.Sprintf("current %v: ", pinName(ref)))
 	if err != nil {
 		return err
 	}
 	defer clear(current)
-	next, err := newSecret(nextEnv, fmt.Sprintf("new %v: ", ref))
+	next, err := newSecret(nextEnv, fmt.Sprintf("new %v: ", pinName(ref)))
 	if err != nil {
 		return err
 	}
@@ -171,18 +176,18 @@ func change(ctx context.Context, cmd *cli.Command, c *piv.Card, ref piv.Referenc
 	if err := replace(); err != nil {
 		return explainPIN(ref, err)
 	}
-	_, err = fmt.Fprintf(cmd.Root().Writer, "%v changed\n", ref)
+	_, err = fmt.Fprintf(cmd.Root().Writer, "%v changed\n", pinName(ref))
 	return err
 }
 
 func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		puk, err := secret("PIV_PUK", fmt.Sprintf("%v: ", piv.PUK))
+		puk, err := secret("PIV_PUK", fmt.Sprintf("%v: ", pinName(piv.PUK)))
 		if err != nil {
 			return err
 		}
 		defer clear(puk)
-		pin, err := newSecret("PIV_NEW_PIN", fmt.Sprintf("new %v: ", piv.ApplicationPIN))
+		pin, err := newSecret("PIV_NEW_PIN", fmt.Sprintf("new %v: ", pinName(piv.ApplicationPIN)))
 		if err != nil {
 			return err
 		}
@@ -190,7 +195,7 @@ func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 		if err := c.UnblockPIN(ctx, puk, pin); err != nil {
 			return explainPIN(piv.PUK, err)
 		}
-		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", piv.ApplicationPIN)
+		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", pinName(piv.ApplicationPIN))
 		return err
 	})
 }
@@ -205,7 +210,7 @@ type pinPrompt struct {
 // ask is a piv.PINPrompt: it asks for ref, without echo, or reads PIV_PIN.
 func (p *pinPrompt) ask(_ context.Context, ref piv.Reference) ([]byte, error) {
 	p.ref, p.asked = ref, true
-	return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
+	return secret("PIV_PIN", fmt.Sprintf("%v: ", pinName(ref)))
 }
 
 func (p *pinPrompt) explain(err error) error {
@@ -359,7 +364,7 @@ func occVerify(ctx context.Context, cmd *cli.Command) error {
 			}
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.Root().Writer, "%v verified\n", ref)
+		_, err := fmt.Fprintf(cmd.Root().Writer, "%v verified\n", pinName(ref))
 		return err
 	})
 }

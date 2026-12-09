@@ -33,7 +33,7 @@ func TestPINVerifyAsksForThePIN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "application PIN (80) verified\n" {
+	if out != "application PIN verified\n" {
 		t.Errorf("out = %q", out)
 	}
 	if !card.Verified(piv.ApplicationPIN) {
@@ -57,7 +57,7 @@ func TestAWrongPINSaysHowManyTriesAreLeft(t *testing.T) {
 	readers(t)
 	t.Setenv("PIV_PIN", "000000")
 	_, err := execute(t, "access", "verify-pin", "--reader", "Reader 0")
-	if err == nil || err.Error() != "wrong application PIN (80): 2 tries left" {
+	if err == nil || err.Error() != "wrong application PIN: 2 tries left" {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -114,7 +114,7 @@ func TestPINChangeAsksForTheNewPINTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "application PIN (80) changed\n" {
+	if out != "application PIN changed\n" {
 		t.Errorf("out = %q", out)
 	}
 	t.Setenv("PIV_PIN", "24681357")
@@ -145,7 +145,7 @@ func TestPINUnblockWithThePUK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "application PIN (80) set and unblocked\n" {
+	if out != "application PIN set and unblocked\n" {
 		t.Errorf("out = %q", out)
 	}
 	t.Setenv("PIV_PIN", "987654")
@@ -158,12 +158,12 @@ func TestPUKChange(t *testing.T) {
 	readers(t)
 	t.Setenv("PIV_PUK", "12345678")
 	t.Setenv("PIV_NEW_PUK", "87654321")
-	if out, err := execute(t, "access", "change-puk", "--reader", "Reader 0"); err != nil || out != "PUK (81) changed\n" {
+	if out, err := execute(t, "access", "change-puk", "--reader", "Reader 0"); err != nil || out != "PUK changed\n" {
 		t.Fatalf("puk change = %q, %v", out, err)
 	}
 	t.Setenv("PIV_NEW_PUK", "11111111")
 	_, err := execute(t, "access", "change-puk", "--reader", "Reader 0")
-	if err == nil || err.Error() != "wrong PUK (81): 2 tries left" {
+	if err == nil || err.Error() != "wrong PUK: 2 tries left" {
 		t.Errorf("the old PUK: %v", err)
 	}
 }
@@ -188,7 +188,7 @@ func TestNoTerminalNamesTheVariable(t *testing.T) {
 	ask := askSecret
 	t.Cleanup(func() { askSecret = ask })
 	askSecret = func(string) ([]byte, error) { return nil, errNoTerminal }
-	const want = "application PIN (80): no terminal to ask on; set PIV_PIN"
+	const want = "application PIN: no terminal to ask on; set PIV_PIN"
 	for _, args := range [][]string{
 		{"access", "verify-pin"},
 		{"keys", "sign", "9a", file(t, "data", []byte("Hello world\n")), "--out", filepath.Join(t.TempDir(), "sig")},

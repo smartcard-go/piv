@@ -112,7 +112,7 @@ func TestOCCFromTheCommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "primary finger OCC (96) verified") {
+	if !says(out, "primary finger OCC verified") {
 		t.Errorf("verify: %q", out)
 	}
 }
