@@ -69,8 +69,8 @@ type header struct {
 	Reserved        [4]byte
 }
 
-// HeaderLength is the CBEFF header's length.
-var HeaderLength = binary.Size(header{})
+// HeaderLength is the CBEFF header's length, SP 800-76-2 table 14.
+const HeaderLength = 88
 
 // Header is the CBEFF header of a PIV biometric record, SP 800-76-2 table 14.
 type Header struct {
@@ -86,6 +86,15 @@ type Header struct {
 	Creator         string
 	FASCN           [25]byte
 }
+
+// Signed reports whether the header's security options say the record is
+// signed: their bit 01, which SecuritySigned and SecuritySignedEncrypted
+// set.
+func (h Header) Signed() bool { return h.SecurityOptions&0x01 != 0 }
+
+// Encrypted reports whether the header's security options say the record's
+// data is encrypted: their bit 02, which SecuritySignedEncrypted sets.
+func (h Header) Encrypted() bool { return h.SecurityOptions&0x02 != 0 }
 
 // Record is a CBEFF record of a PIV card: SP 800-76-2 table 13's header,
 // biometric data block and signature block.
@@ -128,13 +137,13 @@ func Parse(b []byte) (*Record, error) {
 	}
 	var err error
 	if r.Header.Created, err = parseDate(h.Created[:]); err != nil {
-		return nil, fmt.Errorf("the creation date: %w", err)
+		return nil, fmt.Errorf("%w: the creation date: %w", ErrMalformed, err)
 	}
 	if r.Header.ValidFrom, err = parseDate(h.Validity[:8]); err != nil {
-		return nil, fmt.Errorf("the validity period: %w", err)
+		return nil, fmt.Errorf("%w: the validity period: %w", ErrMalformed, err)
 	}
 	if r.Header.ValidUntil, err = parseDate(h.Validity[8:]); err != nil {
-		return nil, fmt.Errorf("the validity period: %w", err)
+		return nil, fmt.Errorf("%w: the validity period: %w", ErrMalformed, err)
 	}
 	return r, nil
 }
@@ -227,11 +236,11 @@ func parseDate(b []byte) (time.Time, error) {
 		return time.Time{}, nil // none given
 	}
 	if b[7] != 'Z' {
-		return time.Time{}, fmt.Errorf("%w: a date not in UTC (Z)", ErrMalformed)
+		return time.Time{}, errors.New("a date not in UTC (Z)")
 	}
 	t := time.Date(int(b[0])*100+int(b[1]), time.Month(b[2]), int(b[3]), int(b[4]), int(b[5]), int(b[6]), 0, time.UTC)
 	if t.Month() != time.Month(b[2]) || t.Day() != int(b[3]) || t.Hour() != int(b[4]) {
-		return time.Time{}, fmt.Errorf("%w: % X is not a date", ErrMalformed, b)
+		return time.Time{}, fmt.Errorf("% X is not a date", b)
 	}
 	return t, nil
 }

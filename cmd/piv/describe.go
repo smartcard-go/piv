@@ -278,41 +278,66 @@ func describeSignedData(label string, der []byte) node {
 // describeAttribute is a signed attribute, its value read as its type has it.
 func describeAttribute(a cms.Attribute) node {
 	name := oidName(a.Type)
-	switch a.Type.String() {
-	case "1.2.840.113549.1.9.3": // content type
+	switch {
+	case a.Type.Equal(cms.OIDContentType):
 		var oid asn1.ObjectIdentifier
 		if a.Unmarshal(&oid) == nil {
 			return leaf(name, oidName(oid))
 		}
-	case "1.2.840.113549.1.9.4": // message digest
-		var b []byte
-		if a.Unmarshal(&b) == nil {
+	case a.Type.Equal(cms.OIDMessageDigest):
+		if b, ok := octets(a); ok {
 			return leaf(name, hexOf(b))
 		}
-	case "1.2.840.113549.1.9.5": // signing time
-		var t time.Time
-		if a.Unmarshal(&t) == nil {
+	case a.Type.Equal(cms.OIDSigningTime):
+		if t, ok := signingTime(a); ok {
 			return leaf(name, t.UTC().Format(time.DateTime+" MST"))
 		}
-	case "2.16.840.1.101.3.6.5": // pivSigner-DN
-		var rdn pkix.RDNSequence
-		if a.Unmarshal(&rdn) == nil {
-			var n pkix.Name
-			n.FillFromRDNSequence(&rdn)
-			return leaf(name, n.String())
+	case a.Type.Equal(piv.OIDSignerDN):
+		if n, ok := signerName(a); ok {
+			return leaf(name, n)
 		}
-	case "2.16.840.1.101.3.6.6": // pivFASC-N
-		var b []byte
-		if a.Unmarshal(&b) == nil {
+	case a.Type.Equal(piv.OIDFASCN):
+		if b, ok := octets(a); ok {
 			return describeFASCN(name, b)
 		}
-	case "1.3.6.1.1.16.4": // entryUUID
-		var b []byte
-		if a.Unmarshal(&b) == nil && len(b) == 16 {
-			return leaf(name, uuid.UUID(b).String()+" (the card UUID)")
+	case a.Type.Equal(piv.OIDEntryUUID):
+		if id, ok := entryUUID(a); ok {
+			return leaf(name, id.String()+" (the card UUID)")
 		}
 	}
 	return leaf(name, fmt.Sprintf("%d values", len(a.Values)))
+}
+
+// octets is an attribute's OCTET STRING: a message digest, a pivFASC-N.
+func octets(a cms.Attribute) ([]byte, bool) {
+	var b []byte
+	return b, a.Unmarshal(&b) == nil
+}
+
+// signingTime is a signing time attribute's.
+func signingTime(a cms.Attribute) (time.Time, bool) {
+	var t time.Time
+	return t, a.Unmarshal(&t) == nil
+}
+
+// signerName is a pivSigner-DN attribute's name.
+func signerName(a cms.Attribute) (string, bool) {
+	var rdn pkix.RDNSequence
+	if a.Unmarshal(&rdn) != nil {
+		return "", false
+	}
+	var n pkix.Name
+	n.FillFromRDNSequence(&rdn)
+	return n.String(), true
+}
+
+// entryUUID is an entryUUID attribute's UUID.
+func entryUUID(a cms.Attribute) (uuid.UUID, bool) {
+	b, ok := octets(a)
+	if !ok || len(b) != len(uuid.UUID{}) {
+		return uuid.UUID{}, false
+	}
+	return uuid.UUID(b), true
 }
 
 // describeCertificate breaks a certificate down as a relying party reads it.

@@ -1,14 +1,12 @@
 package main
 
 import (
-	"crypto/x509/pkix"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
-	"uuid"
 
 	"github.com/smartcard-go/cms"
 
@@ -106,8 +104,8 @@ func describeRecord(modality string, raw []byte) (*recordJSON, error) {
 		Modality:   modality,
 		Format:     fmt.Sprintf("%04X:%04X", h.FormatOwner, h.FormatType),
 		FormatName: formatNames[[2]uint16{h.FormatOwner, h.FormatType}],
-		Signed:     h.SecurityOptions&0x01 != 0,
-		Encrypted:  h.SecurityOptions&0x02 != 0,
+		Signed:     h.Signed(),
+		Encrypted:  h.Encrypted(),
 		Created:    h.Created, ValidFrom: h.ValidFrom, ValidUntil: h.ValidUntil,
 		Quality: h.Quality, Creator: h.Creator, FASCN: fascnText(h.FASCN[:]),
 		DataLength: len(r.Data),
@@ -186,30 +184,20 @@ func describeSignature(block []byte) *recordSignatureJSON {
 		out.Certificate = sd.Certificates[0].Subject.String()
 	}
 	if a, ok := s.Attribute(piv.OIDSignerDN); ok {
-		var dn pkix.RDNSequence
-		if a.Unmarshal(&dn) == nil {
-			var n pkix.Name
-			n.FillFromRDNSequence(&dn)
-			out.Signer = n.String()
-		}
+		out.Signer, _ = signerName(a)
 	}
 	if a, ok := s.Attribute(piv.OIDEntryUUID); ok {
-		var b []byte
-		if a.Unmarshal(&b) == nil && len(b) == 16 {
-			out.CardUUID = uuid.UUID(b).String()
+		if id, ok := entryUUID(a); ok {
+			out.CardUUID = id.String()
 		}
 	}
 	if a, ok := s.Attribute(piv.OIDFASCN); ok {
-		var b []byte
-		if a.Unmarshal(&b) == nil {
+		if b, ok := octets(a); ok {
 			out.FASCN = fascnText(b)
 		}
 	}
 	if a, ok := s.Attribute(cms.OIDSigningTime); ok {
-		var t time.Time
-		if a.Unmarshal(&t) == nil {
-			out.SigningTime = t
-		}
+		out.SigningTime, _ = signingTime(a)
 	}
 	return out
 }
