@@ -69,7 +69,7 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := editFile(cmd, path); err != nil {
+	if err := editFile(ctx, cmd, path); err != nil {
 		return fmt.Errorf("the editor: %w", err)
 	}
 	edited, err := os.ReadFile(path)
@@ -100,7 +100,7 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 
 // editFile opens path in the user's editor, and waits for it. It is a
 // variable so that the tests can edit.
-var editFile = func(cmd *cli.Command, path string) error {
+var editFile = func(ctx context.Context, cmd *cli.Command, path string) error {
 	editor := os.Getenv("VISUAL")
 	if editor == "" {
 		editor = os.Getenv("EDITOR")
@@ -108,8 +108,8 @@ var editFile = func(cmd *cli.Command, path string) error {
 	if editor == "" {
 		editor = "vi"
 	}
-	args := strings.Fields(editor)                                                     // such as "code --wait"
-	e := exec.CommandContext(context.Background(), args[0], append(args[1:], path)...) //nolint:gosec // the user's own editor
-	e.Stdin, e.Stdout, e.Stderr = os.Stdin, os.Stdout, cmd.Root().ErrWriter
+	args := strings.Fields(editor)                                    // such as "code --wait"
+	e := exec.CommandContext(ctx, args[0], append(args[1:], path)...) //nolint:gosec // the user's own editor
+	e.Stdin, e.Stdout, e.Stderr = cmd.Root().Reader, cmd.Root().Writer, cmd.Root().ErrWriter
 	return e.Run()
 }

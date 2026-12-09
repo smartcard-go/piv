@@ -298,11 +298,11 @@ func confirm(cmd *cli.Command, question string) error {
 // askConfirm asks question on the terminal, and reports a yes. It is a
 // variable so that the tests can answer.
 var askConfirm = func(cmd *cli.Command, question string) bool {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if f, ok := cmd.Root().Reader.(*os.File); !ok || !term.IsTerminal(int(f.Fd())) {
 		return false
 	}
 	_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s [y/N] ", question)
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, _ := bufio.NewReader(cmd.Root().Reader).ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }
 

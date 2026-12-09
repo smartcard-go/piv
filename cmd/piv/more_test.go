@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/x509"
 	"encoding/pem"
@@ -116,7 +117,7 @@ func TestObjectEdit(t *testing.T) {
 	managementKey(t)
 	edit := editFile
 	t.Cleanup(func() { editFile = edit })
-	editFile = func(_ *cli.Command, path string) error {
+	editFile = func(_ context.Context, _ *cli.Command, path string) error {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -134,13 +135,13 @@ func TestObjectEdit(t *testing.T) {
 		t.Errorf("Key History = %+v, %v", kh, err)
 	}
 	// What breaks part 1 is not written.
-	editFile = func(_ *cli.Command, path string) error {
+	editFile = func(_ context.Context, _ *cli.Command, path string) error {
 		return os.WriteFile(path, []byte(`{"OnCardCerts": 0, "OffCardCerts": 1}`), 0o600)
 	}
 	if _, err := execute(t, "object", "edit", "key-history"); exitCode(err) != exitUsage {
 		t.Errorf("an edit that breaks footnote 25: %v", err)
 	}
-	editFile = func(*cli.Command, string) error { return nil }
+	editFile = func(context.Context, *cli.Command, string) error { return nil }
 	if out, err := execute(t, "object", "edit", "key-history"); err != nil || !strings.Contains(out, "no change") {
 		t.Errorf("no edit = %q, %v", out, err)
 	}
