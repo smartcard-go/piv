@@ -11,7 +11,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 	"uuid"
 
@@ -37,11 +36,12 @@ func detailed(n node) node {
 	return n
 }
 
-// writeTree writes nodes as a table, each level indented two spaces more:
-// with verbose, the details too, and else a line saying how many it left
-// out.
+// writeTree writes nodes as a table of fields and values, each level
+// indented two spaces more: with verbose, the details too, and else a line
+// saying how many it left out.
 func writeTree(w io.Writer, nodes []node, verbose bool) error {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	s := newSheet(w)
+	s.header("field", "value")
 	hidden := 0
 	var count func(n node) int
 	count = func(n node) int {
@@ -58,12 +58,12 @@ func writeTree(w io.Writer, nodes []node, verbose bool) error {
 				hidden += count(n)
 				continue
 			}
-			_, _ = fmt.Fprintf(tw, "%s%s\t%s\n", strings.Repeat("  ", depth), n.label, n.value)
+			s.row(strings.Repeat("  ", depth)+n.label, n.value)
 			walk(n.children, depth+1)
 		}
 	}
 	walk(nodes, 0)
-	if err := tw.Flush(); err != nil {
+	if err := s.flush(); err != nil {
 		return err
 	}
 	if hidden > 0 {

@@ -280,20 +280,27 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 		}
 		object, _ := v.(piv.DataObject)
 		note := piv.Conformance(object) // shown, with what it lacks
+		if note != nil && asJSON(cmd) { // the JSON is the object's alone
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", reason(note))
+		}
 		if record, modality, ok := recordOf(v); ok {
 			out, err := describeRecord(modality, record)
 			if err != nil {
 				return err
 			}
-			return report(cmd, out, out.write)
+			return report(cmd, out, func(w io.Writer) error {
+				if err := out.write(w); err != nil {
+					return err
+				}
+				return writeConformance(w, note)
+			})
 		}
-		if err := report(cmd, v, func(w io.Writer) error { return writeTree(w, describeObject(v), verbose(cmd)) }); err != nil {
-			return err
-		}
-		if note != nil {
-			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", reason(note))
-		}
-		return nil
+		return report(cmd, v, func(w io.Writer) error {
+			if err := writeTree(w, describeObject(v), verbose(cmd)); err != nil {
+				return err
+			}
+			return writeConformance(w, note)
+		})
 	})
 }
 

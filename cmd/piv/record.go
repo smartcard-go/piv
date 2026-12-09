@@ -5,7 +5,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/smartcard-go/cms"
@@ -203,7 +202,8 @@ func describeSignature(block []byte) *recordSignatureJSON {
 }
 
 func (r *recordJSON) write(w io.Writer) error {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	s := newSheet(w)
+	s.header("field", "value")
 	security := "not signed"
 	if r.Signed {
 		security = "signed"
@@ -211,12 +211,12 @@ func (r *recordJSON) write(w io.Writer) error {
 	if r.Encrypted {
 		security += ", encrypted"
 	}
-	_, _ = fmt.Fprintf(tw, "record\t%s: %s (%s), %s\n", r.Modality, r.FormatName, r.Format, security)
+	s.row("record", fmt.Sprintf("%s: %s (%s), %s", r.Modality, r.FormatName, r.Format, security))
 	if !r.Created.IsZero() {
-		_, _ = fmt.Fprintf(tw, "captured\t%s\n", r.Created.Format("2006-01-02 15:04:05 MST"))
+		s.row("captured", r.Created.Format("2006-01-02 15:04:05 MST"))
 	}
 	if !r.ValidUntil.IsZero() {
-		_, _ = fmt.Fprintf(tw, "valid\t%s to %s\n", r.ValidFrom.Format(time.DateOnly), r.ValidUntil.Format(time.DateOnly))
+		s.row("valid", fmt.Sprintf("%s to %s", r.ValidFrom.Format(time.DateOnly), r.ValidUntil.Format(time.DateOnly)))
 	}
 	quality := strconv.Itoa(int(r.Quality))
 	switch r.Quality {
@@ -225,31 +225,31 @@ func (r *recordJSON) write(w io.Writer) error {
 	case -1:
 		quality += " (could not be computed)"
 	}
-	_, _ = fmt.Fprintf(tw, "quality\t%s\n", quality)
+	s.row("quality", quality)
 	if r.Creator != "" {
-		_, _ = fmt.Fprintf(tw, "creator\t%s\n", r.Creator)
+		s.row("creator", r.Creator)
 	}
-	_, _ = fmt.Fprintf(tw, "FASC-N\t%s\n", r.FASCN)
+	s.row("FASC-N", r.FASCN)
 	for _, f := range r.Fingers {
-		_, _ = fmt.Fprintf(tw, "finger\t%s, %s, quality %d, %d minutiae\n", f.Position, f.Impression, f.Quality, f.Minutiae)
+		s.row("finger", fmt.Sprintf("%s, %s, quality %d, %d minutiae", f.Position, f.Impression, f.Quality, f.Minutiae))
 	}
 	for _, i := range r.Images {
 		line := fmt.Sprintf("%s: %s, %d×%d, %d bytes", i.Label, i.Format, i.Width, i.Height, i.Size)
 		if i.About != "" {
 			line += ", " + i.About
 		}
-		_, _ = fmt.Fprintf(tw, "image\t%s\n", line)
+		s.row("image", line)
 	}
-	if s := r.Signature; s != nil {
-		_, _ = fmt.Fprintf(tw, "signature\t%s, by %s\n", s.Algorithm, s.Signer)
-		_, _ = fmt.Fprintf(tw, "  certificate\t%s\n", s.Certificate)
-		_, _ = fmt.Fprintf(tw, "  bound to\tcard %s, FASC-N %s\n", s.CardUUID, s.FASCN)
-		if !s.SigningTime.IsZero() {
-			_, _ = fmt.Fprintf(tw, "  signed\t%s\n", s.SigningTime.Format(time.DateOnly))
+	if sig := r.Signature; sig != nil {
+		s.row("signature", fmt.Sprintf("%s, by %s", sig.Algorithm, sig.Signer))
+		s.row("  certificate", sig.Certificate)
+		s.row("  bound to", fmt.Sprintf("card %s, FASC-N %s", sig.CardUUID, sig.FASCN))
+		if !sig.SigningTime.IsZero() {
+			s.row("  signed", sig.SigningTime.Format(time.DateOnly))
 		}
-		_, _ = fmt.Fprint(tw, "  \tpiv check signatures --roots checks it\n")
+		s.row("  ", "piv check signatures --roots checks it")
 	}
-	return tw.Flush()
+	return s.flush()
 }
 
 // fascnText is a FASC-N's fields, dash-separated, or its bytes in hex where

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/smartcard-go/piv"
 )
 
 // How piv writes what it reports, for people: aligned columns of plain
@@ -136,6 +140,29 @@ func writeTable(b *strings.Builder, lines []sheetLine) {
 		}
 		write(l.indent, dashes)
 	}
+}
+
+// writeConformance writes what err, a [piv.NonconformantError], says an
+// object lacks of SP 800-73-5 part 1, a line each, below a title; nothing
+// where err is nil.
+func writeConformance(w io.Writer, err error) error {
+	nc, ok := errors.AsType[*piv.NonconformantError](err)
+	if !ok {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("\nConformance error, SP 800-73-5 part 1:\n")
+	for _, p := range nc.Problems {
+		b.WriteString("- " + capitalized(p) + "\n")
+	}
+	_, err = io.WriteString(w, b.String())
+	return err
+}
+
+// capitalized is s with its first letter a capital.
+func capitalized(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 // tries says where a PIN or finger stands: verified, blocked, or the tries
