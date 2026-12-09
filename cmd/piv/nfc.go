@@ -37,8 +37,7 @@ func warnCleartext(what string) {
 		return
 	}
 	cleartext.warned = true
-	_, _ = fmt.Fprintf(cleartext.w, "warning: %s goes to the card over NFC unencrypted, where a nearby receiver could capture it;\n"+
-		"         a card with secure messaging protects it with --secure or --pair\n", what)
+	_, _ = fmt.Fprintf(cleartext.w, "warning: %s is sent over NFC unencrypted (--secure or --pair, where the card has them)\n", what)
 }
 
 // cleartextWarner warns before it sends a secret in the clear: the last
@@ -75,7 +74,7 @@ func secretInClear(c iso7816.Command) string {
 		}
 		return "the PIN"
 	case piv.INSResetRetryCounter:
-		return "the PUK, with the new PIN,"
+		return "the PUK"
 	}
 	return ""
 }

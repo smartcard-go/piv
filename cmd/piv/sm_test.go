@@ -132,7 +132,7 @@ const yubiKeyNFC = "\x3B\x8D\x80\x01\x80\x73\xC0\x21\xC0\x57\x59\x75\x62\x69\x4B
 // warning, once, before it goes; none where nothing secret goes, or where
 // secure messaging protects it, or where the card is not contactless.
 func TestAPINOverNFCWarns(t *testing.T) {
-	const warning = "warning: the PIN goes to the card over NFC unencrypted"
+	const warning = "warning: the PIN is sent over NFC unencrypted"
 	svc := pcsctest.Use(t)
 	card := pivtest.NewCard()
 	card.SetUpSecureMessaging(piv.CipherSuite2, false)
