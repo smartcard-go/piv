@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto"
 	"errors"
-	"time"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -56,9 +55,8 @@ func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wi
 type KeyOption func(*options)
 
 type options struct {
-	pin     func(Reference) ([]byte, error)
+	pin     func(context.Context, Reference) ([]byte, error)
 	public  crypto.PublicKey
-	timeout time.Duration
 	channel []ChannelOption
 }
 
@@ -78,14 +76,6 @@ func WithPublicKey(public crypto.PublicKey) KeyOption {
 	return func(o *options) { o.public = public }
 }
 
-// WithTimeout bounds each operation of a key made with [NewSigner] or
-// [NewDecrypter] that its caller gives no context of its own, such as a
-// crypto.Signer's Sign: waiting for the card, a PIN, and the card's work
-// included. Zero, the default, sets no bound.
-func WithTimeout(d time.Duration) KeyOption {
-	return func(o *options) { o.timeout = d }
-}
-
 // WithChannel gives [NewSigner] and [NewDecrypter] the options [Select] takes
 // in each transaction, such as [WithExtendedLength].
 func WithChannel(opts ...ChannelOption) KeyOption {
@@ -98,8 +88,9 @@ func WithChannel(opts ...ChannelOption) KeyOption {
 // PIN it returns is verified, cleared, and the operation tried once more. A
 // key that needs no PIN, or whose PIN is already verified, never calls it; one
 // whose PIN must be verified right before each use, such as the digital
-// signature key's, calls it every time.
-func WithPIN(pin func(Reference) ([]byte, error)) KeyOption {
+// signature key's, calls it every time. ctx is the operation's: the card is
+// held while pin runs, so a prompt should give up when ctx is done.
+func WithPIN(pin func(ctx context.Context, ref Reference) ([]byte, error)) KeyOption {
 	return func(o *options) { o.pin = pin }
 }
 
@@ -115,7 +106,7 @@ func (c *Card) withPIN(ctx context.Context, o []KeyOption, op func() ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	pin, err := opts.pin(ref)
+	pin, err := opts.pin(ctx, ref)
 	defer clear(pin)
 	if err != nil {
 		return nil, errorf("the %v: %w", ref, err)

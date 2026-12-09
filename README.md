@@ -119,7 +119,7 @@ slot's certificate, or from the caller:
 key, err := card.Key(ctx, piv.SlotSignature)       // from the slot's certificate
 key, err = card.KeyFor(piv.SlotKeyManagement, pub) // from wherever you keep it
 
-ask := piv.WithPIN(func(ref piv.Reference) ([]byte, error) { … }) // only when the card wants it
+ask := piv.WithPIN(func(ctx context.Context, ref piv.Reference) ([]byte, error) { … }) // only when the card wants it
 
 sig, err := key.Sign(ctx, digest, crypto.SHA256, ask)                  // ECDSA, or RSA PKCS #1 v1.5
 sig, err = key.Sign(ctx, digest, &rsa.PSSOptions{Hash: crypto.SHA256}, ask)
@@ -138,9 +138,18 @@ s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, ask) // reads the certif
 tlsCert := tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: s}
 
 d, err := piv.NewDecrypter(ctx, t, piv.SlotKeyManagement, ask,
-	piv.WithPublicKey(pub),          // no card needed until it is used
-	piv.WithTimeout(30*time.Second)) // for Decrypt, which takes no context
+	piv.WithPublicKey(pub)) // no card needed until it is used
+opCtx, cancel := context.WithTimeout(ctx, 30*time.Second) // this decryption alone
+defer cancel()
+pt, err := d.DecryptContext(opCtx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
 ```
+
+Contexts bound everything. The one a key is made with bounds its life: cancel
+it, at shutdown say, and an operation under way gives up, whether waiting for
+the card, for the PIN or for the card's work, and later ones fail. `Sign` and
+`Decrypt`, which take no context, are bounded by it alone; `SignContext` and
+`DecryptContext` by their own as well. The PIN prompt is handed the
+operation's context, to give up with it.
 
 The PIN is asked for only when the card refuses without it, so once for a key
 whose PIN stays verified, and again only where another program reset the

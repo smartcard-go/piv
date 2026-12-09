@@ -54,7 +54,7 @@ func ecKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 // pin is a WithPIN that gives the default PIN and counts how often it was
 // asked for.
 func pin(asked *int) piv.KeyOption {
-	return piv.WithPIN(func(piv.Reference) ([]byte, error) {
+	return piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) {
 		*asked++
 		return []byte("123456"), nil
 	})
@@ -278,7 +278,7 @@ func TestWithoutThePINTheCardRefuses(t *testing.T) {
 
 func TestAWrongPINFromTheCallbackIsTheVerifyError(t *testing.T) {
 	_, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()))
-	wrong := piv.WithPIN(func(piv.Reference) ([]byte, error) { return []byte("000000"), nil })
+	wrong := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("000000"), nil })
 	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256, wrong); !errors.Is(err, iso7816.ErrVerificationFailed) {
 		t.Errorf("Sign = %v, want ErrVerificationFailed", err)
 	}
@@ -288,7 +288,7 @@ func TestTheCallbackIsAskedForThePrimaryPIN(t *testing.T) {
 	card, key := keyIn(t, piv.SlotSignature, ecKey(t, elliptic.P256()))
 	card.SetGlobalPIN("112233", 3, true)
 	var got piv.Reference = 0xFF
-	o := piv.WithPIN(func(ref piv.Reference) ([]byte, error) { got = ref; return []byte("112233"), nil })
+	o := piv.WithPIN(func(_ context.Context, ref piv.Reference) ([]byte, error) { got = ref; return []byte("112233"), nil })
 	if _, err := key.Sign(t.Context(), digest(crypto.SHA256, "m"), crypto.SHA256, o); err != nil {
 		t.Fatal(err)
 	}

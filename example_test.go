@@ -60,7 +60,7 @@ func ExampleNewSigner() {
 	card.SetPIN("123456", 3)
 	card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
 
-	askPIN := piv.WithPIN(func(piv.Reference) ([]byte, error) {
+	askPIN := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) {
 		return []byte("123456"), nil // ask the cardholder for the PIN the Reference names
 	})
 	s, err := piv.NewSigner(ctx, card, piv.SlotAuthentication, askPIN)
@@ -84,8 +84,8 @@ func ExampleNewDecrypter() {
 	card.SetPIN("123456", 3)
 	card.GenerateKey(piv.SlotKeyManagement, piv.RSA2048)
 
-	askPIN := piv.WithPIN(func(piv.Reference) ([]byte, error) { return []byte("123456"), nil })
-	d, err := piv.NewDecrypter(ctx, card, piv.SlotKeyManagement, askPIN, piv.WithTimeout(time.Minute))
+	askPIN := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
+	d, err := piv.NewDecrypter(ctx, card, piv.SlotKeyManagement, askPIN)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -93,7 +93,9 @@ func ExampleNewDecrypter() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	plaintext, err := d.Decrypt(nil, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
+	opCtx, cancel := context.WithTimeout(ctx, time.Minute) // for this decryption alone
+	defer cancel()
+	plaintext, err := d.DecryptContext(opCtx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
 	if err != nil {
 		log.Fatal(err)
 	}

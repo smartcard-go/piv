@@ -155,7 +155,7 @@ func TestSignerIsSafeForConcurrentUse(t *testing.T) {
 	card.SetPIN("123456", 3)
 	priv, _ := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
 	s, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, piv.WithPublicKey(priv.Public()),
-		piv.WithPIN(func(piv.Reference) ([]byte, error) { return []byte("123456"), nil }))
+		piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,15 +171,10 @@ func TestSignerIsSafeForConcurrentUse(t *testing.T) {
 	wg.Wait()
 }
 
-// An operation that waits for the card longer than WithTimeout gives up.
-func TestSignerTimesOut(t *testing.T) {
-	card := pivtest.NewCard()
-	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
-	s, err := piv.NewSigner(t.Context(), card, piv.SlotCardAuthentication,
-		piv.WithPublicKey(priv.Public()), piv.WithTimeout(50*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+// holdCard holds card in a transaction of its own until the test ends, as
+// another program might.
+func holdCard(t *testing.T, card *pivtest.Card) {
+	t.Helper()
 	held, release := make(chan struct{}), make(chan struct{})
 	go func() {
 		_ = card.Transact(context.Background(), func(*pivtest.Card) error {
@@ -189,10 +184,76 @@ func TestSignerTimesOut(t *testing.T) {
 		})
 	}()
 	<-held
-	defer close(release)
+	t.Cleanup(func() { close(release) })
+}
+
+// An operation's own context bounds it: one that waits for the card longer
+// gives up.
+func TestSignContextGivesUpWithItsContext(t *testing.T) {
+	card := pivtest.NewCard()
+	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
+	s, err := piv.NewSigner(t.Context(), card, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdCard(t, card)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
 	digest := sha256.Sum256([]byte("message"))
-	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Sign while another holds the card = %v, want DeadlineExceeded", err)
+	if _, err := s.SignContext(ctx, digest[:], crypto.SHA256); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("SignContext while another holds the card = %v, want DeadlineExceeded", err)
+	}
+}
+
+// The context a Signer is made with bounds its life: cancelled, it stops an
+// operation under way, and fails every later one.
+func TestASignersContextEndsIt(t *testing.T) {
+	card := pivtest.NewCard()
+	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
+	life, stop := context.WithCancel(t.Context())
+	s, err := piv.NewSigner(life, card, piv.SlotCardAuthentication, piv.WithPublicKey(priv.Public()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("message"))
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); err != nil {
+		t.Fatal(err)
+	}
+
+	holdCard(t, card)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Sign(rand.Reader, digest[:], crypto.SHA256) // waits for the card
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	stop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("Sign under way when the Signer's context ended = %v, want Canceled", err)
+	}
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
+		t.Errorf("Sign after the Signer's context ended = %v, want Canceled", err)
+	}
+}
+
+// The PIN prompt is given the operation's context, to give up with it.
+func TestThePINPromptHasTheOperationsContext(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
+	life, stop := context.WithCancel(t.Context())
+	prompt := piv.WithPIN(func(ctx context.Context, _ piv.Reference) ([]byte, error) {
+		stop() // the program shuts down while the cardholder is asked
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	s, err := piv.NewSigner(life, card, piv.SlotAuthentication, prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("message"))
+	if _, err := s.Sign(rand.Reader, digest[:], crypto.SHA256); !errors.Is(err, context.Canceled) {
+		t.Errorf("Sign whose prompt was cancelled = %v, want Canceled", err)
 	}
 }
 

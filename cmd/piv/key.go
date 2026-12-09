@@ -224,7 +224,7 @@ type pinPrompt struct {
 }
 
 func (p *pinPrompt) option() piv.KeyOption {
-	return piv.WithPIN(func(ref piv.Reference) ([]byte, error) {
+	return piv.WithPIN(func(_ context.Context, ref piv.Reference) ([]byte, error) {
 		p.ref, p.asked = ref, true
 		return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
 	})
