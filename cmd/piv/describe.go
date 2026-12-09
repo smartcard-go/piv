@@ -171,7 +171,7 @@ func named(v, abbreviation, name string) string {
 
 // organization is the OI in words: whose code it is follows from the OC, TIG
 // SCEPACS §6.
-func organization(f piv.FASCN) string { //nolint:gocritic // a value, as a FASC-N is
+func organization(f piv.FASCN) string {
 	if strings.Trim(f.OrgIdentifier, "0") == "" {
 		return f.OrgIdentifier + " (OI): not used"
 	}
@@ -189,7 +189,7 @@ func organization(f piv.FASCN) string { //nolint:gocritic // a value, as a FASC-
 
 // describeFASCNEncoding is how the 25 bytes hold the fields: 40 characters
 // of 5 bits, TIG SCEPACS §6.
-func describeFASCNEncoding(b []byte, f piv.FASCN) node { //nolint:gocritic // a value, as a FASC-N is
+func describeFASCNEncoding(b []byte, f piv.FASCN) node {
 	chars, err := f.Characters()
 	if err != nil {
 		return leaf("encoding", hexOf(b))

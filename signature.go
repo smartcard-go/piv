@@ -89,7 +89,7 @@ func trimPadding(b []byte) []byte { return bytes.TrimLeft(b, "\x00\xff") }
 // tried. A CHUID that is not signed fails with [ErrSignature], as does one
 // whose fields are not those of its Raw value, so that what the signature
 // vouches for is what the fields say.
-func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) { //nolint:gocritic // a value receiver, as a DataObject has
+func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) {
 	if len(c.Signature) == 0 {
 		return nil, nil, errUnsigned
 	}
@@ -113,7 +113,7 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 }
 
 // matchesRaw reports whether c's fields are those its Raw value holds.
-func (c CHUID) matchesRaw() error { //nolint:gocritic // a value receiver, as a DataObject has
+func (c CHUID) matchesRaw() error {
 	var r CHUID
 	switch err := r.UnmarshalBinary(c.Raw); {
 	case err != nil:
@@ -212,7 +212,7 @@ func verifyContentSigner(cert *x509.Certificate, opts x509.VerifyOptions) ([][]*
 // attribute, and cert, a content signing certificate, in it. key is cert's
 // private key: in memory, or on a card. The signed CHUID's Raw is its value,
 // signature included.
-func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (CHUID, error) { //nolint:gocritic // a value receiver, as a DataObject has
+func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (CHUID, error) {
 	c.Signature, c.Raw = nil, nil
 	value, err := c.MarshalBinary()
 	if err != nil {

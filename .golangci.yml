@@ -109,9 +109,11 @@ linters:
         - experimental
       disabled-checks:
         - ptrToRefParam
+        # The data objects and the FASC-N are values, and take value
+        # receivers, as encoding's interfaces on them have it: copying one is
+        # the design, not an oversight.
+        - hugeParam
       settings:
-        hugeParam:
-          sizeThreshold: 128
     revive:
       rules:
         - name: blank-imports

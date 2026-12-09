@@ -90,7 +90,7 @@ func WithSecureChannel(open func(ctx context.Context, t Transmitter) (Transmitte
 // Each transaction establishes keys afresh, checking the card's CVC and the
 // content signing certificate's path: give opts.Signer, read once, to spare
 // reading it each time.
-func WithSecureMessaging(opts SecureMessagingOptions) Option { //nolint:gocritic // options, passed once
+func WithSecureMessaging(opts SecureMessagingOptions) Option {
 	return func(o *options) {
 		o.secure = func(ctx context.Context, c *Card, _ []ChannelOption) (*Card, error) {
 			s, err := c.SecureMessaging(ctx, opts)

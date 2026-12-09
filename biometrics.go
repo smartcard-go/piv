@@ -27,17 +27,17 @@ func (i IrisImages) CBEFF() (*biometric.Record, error) { return biometric.Parse(
 
 // VerifySignature checks the record's signature as SP 800-76-2 §9.3 and FIPS
 // 201-3 §4.2.3.2 have it, against the card's CHUID: see [verifyBiometric].
-func (f Fingerprints) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) { //nolint:gocritic // as CHUID's own methods take it
+func (f Fingerprints) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) {
 	return verifyBiometric(f.Record, biometric.TypeFingerprint, chuid, opts)
 }
 
 // VerifySignature checks the record's signature: see [Fingerprints.VerifySignature].
-func (f FacialImage) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) { //nolint:gocritic // likewise
+func (f FacialImage) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) {
 	return verifyBiometric(f.Record, biometric.TypeFacial, chuid, opts)
 }
 
 // VerifySignature checks the record's signature: see [Fingerprints.VerifySignature].
-func (i IrisImages) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) { //nolint:gocritic // likewise
+func (i IrisImages) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) {
 	return verifyBiometric(i.Record, biometric.TypeIris, chuid, opts)
 }
 
@@ -54,7 +54,7 @@ func (i IrisImages) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509
 //   - the signer the CHUID's, verified under opts, where the certificate is
 //     left out, or else the one certificate it holds, a content signing
 //     certificate valid under opts.
-func verifyBiometric(raw []byte, t biometric.Type, chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) { //nolint:gocritic // a CHUID, as its methods take it
+func verifyBiometric(raw []byte, t biometric.Type, chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) {
 	r, err := biometric.Parse(raw)
 	if err != nil {
 		return nil, errorf("%w: %w", ErrSignature, err)
@@ -108,7 +108,7 @@ func attributeIs(s *cms.SignerInfo, t asn1.ObjectIdentifier, want []byte) error 
 // entryUUID and pivSigner-DN attributes. Where key is the CHUID's content
 // signing key, the certificate is left out, as FIPS 201-3 §4.2.3.2 has it;
 // otherwise cert goes in.
-func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) error { //nolint:gocritic // a CHUID, as its methods take it
+func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) error {
 	if len(chuid.FASCN) != fascnLength {
 		return errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), fascnLength)
 	}

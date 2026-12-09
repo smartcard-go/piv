@@ -54,7 +54,7 @@ func (CHUID) Tag() Tag { return ObjectCHUID }
 // MarshalBinary writes the CHUID's data elements, SP 800-73-5 part 1 table
 // 10. A CHUID without a FASC-N gets 25 bytes of zeros, since the element is
 // mandatory; one without an expiry date fails.
-func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject
+func (c CHUID) MarshalBinary() ([]byte, error) {
 	fascn := c.FASCN
 	if len(fascn) == 0 {
 		fascn = make([]byte, fascnLength)

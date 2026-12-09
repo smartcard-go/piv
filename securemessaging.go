@@ -121,7 +121,7 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // on speaking to it as it did. Keys are established in the clear, even from a
 // SecureSession's Card, and the card's new keys replace its old. The card destroys the session keys when it
 // is reset, when secure messaging fails, and when keys are established again.
-func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) { //nolint:gocritic // options, passed once
+func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) {
 	if c.session != nil { // keys are established in the clear, and replace the session's
 		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, raw: c.raw, primary: c.primary}
 	}
@@ -216,7 +216,7 @@ func readAnswer(suite *sm.Suite, b []byte, x *sm.Exchange) (cvc *CVC, cryptogram
 // by the intermediate CVC's key where there is one, the intermediate CVC's
 // by the content signing certificate's key, each issuer identification
 // number its signer's, and the certificate's path.
-func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) { //nolint:gocritic // options, passed once
+func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) {
 	if s == nil || s.Certificate == nil {
 		return nil, nil, errorf("%w: no content signing certificate vouches for the card's CVC", ErrSecureMessaging)
 	}

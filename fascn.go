@@ -133,7 +133,7 @@ func fascnCharacter(b []byte, i int) byte {
 // MarshalBinary writes the FASC-N's 25 bytes, its fields' digits framed by
 // the sentinels and separators, each character with its parity, and the
 // longitudinal redundancy character.
-func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) MarshalBinary() ([]byte, error) {
 	chars := make([]byte, 0, fascnCharacters)
 	for _, l := range fascnLayout {
 		if l.field == nil {
@@ -171,7 +171,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 // Identifier is the FASC-N Identifier: the Agency Code, System Code and
 // Credential Number, which together name the card, SP 800-73-5 part 1
 // §3.1.2.
-func (f FASCN) Identifier() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) Identifier() string {
 	return f.AgencyCode + f.SystemCode + f.CredentialNumber
 }
 
@@ -184,7 +184,7 @@ func (f FASCN) String() string {
 }
 
 // OrganizationalCategory is the OC field in words, TIG SCEPACS §6.
-func (f FASCN) OrganizationalCategory() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) OrganizationalCategory() string {
 	return map[string]string{
 		"1": "federal government agency", "2": "state government agency",
 		"3": "commercial enterprise", "4": "foreign government",
@@ -192,7 +192,7 @@ func (f FASCN) OrganizationalCategory() string { //nolint:gocritic // a value, a
 }
 
 // PersonAssociation is the POA field in words, TIG SCEPACS §6.
-func (f FASCN) PersonAssociation() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) PersonAssociation() string {
 	return map[string]string{
 		"1": "employee", "2": "civil", "3": "executive staff", "4": "uniformed service",
 		"5": "contractor", "6": "organizational affiliate", "7": "organizational beneficiary",
@@ -208,14 +208,14 @@ const nonFederalIdentifier = "99999999999999"
 // NonFederal reports whether the FASC-N is a non-federal issuer's, a PIV-I
 // card's: agency code 9999, system code 9999 and credential number 999999.
 // Its FASC-N Identifier then names no card, and the Card UUID does.
-func (f FASCN) NonFederal() bool { return f.Identifier() == nonFederalIdentifier } //nolint:gocritic // a value, as a FASC-N is
+func (f FASCN) NonFederal() bool { return f.Identifier() == nonFederalIdentifier }
 
 // Characters are the FASC-N's 40 characters, as TIG SCEPACS §6 lays them out,
 // each its 4-bit value without its parity bit: the start sentinel (B), the
 // fields' digits and the separators (D) between them, the end sentinel (F),
 // and the longitudinal redundancy character, the exclusive or of the 39
 // before it.
-func (f FASCN) Characters() ([]byte, error) { //nolint:gocritic // a value, as a FASC-N is
+func (f FASCN) Characters() ([]byte, error) {
 	b, err := f.MarshalBinary()
 	if err != nil {
 		return nil, err
