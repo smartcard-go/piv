@@ -77,8 +77,10 @@ func onCard(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) error) err
 }
 
 // pickReader is the reader --reader names: by its whole name, the number
-// list gives it, or a part of its name no other reader's has. Without
-// --reader, it is the first whose card has a PIV application.
+// piv readers gives it, or a part of its name no other reader's has.
+// Without --reader, it is the one reader whose card has a PIV application;
+// where several have, which is meant is not guessed, and the user is asked
+// to choose.
 func pickReader(ctx context.Context, cmd *cli.Command) (pcsc.Reader, error) {
 	readers, err := pcsc.Readers()
 	if errors.Is(err, pcsc.ErrNoReadersAvailable) {
@@ -89,15 +91,7 @@ func pickReader(ctx context.Context, cmd *cli.Command) (pcsc.Reader, error) {
 	}
 	name := cmd.String("reader")
 	if name == "" {
-		for _, r := range readers {
-			if cmd.Root().Bool("trace") {
-				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "# looking for a PIV application in %s\n", r)
-			}
-			if _, err := withCard(ctx, cmd, r, func(*piv.Card) (struct{}, error) { return struct{}{}, nil }); err == nil {
-				return r, nil
-			}
-		}
-		return "", explained{msg: "no reader holds a card with a PIV application", err: errNoCard}
+		return onlyPIVReader(ctx, cmd, readers)
 	}
 	for _, r := range readers {
 		if string(r) == name {
@@ -143,4 +137,28 @@ func explain(err error) string {
 		return "a card is in the reader but does not answer"
 	}
 	return err.Error()
+}
+
+// onlyPIVReader is the one reader of readers whose card has a PIV
+// application, or a usage error naming each, where more than one has.
+func onlyPIVReader(ctx context.Context, cmd *cli.Command, readers []pcsc.Reader) (pcsc.Reader, error) {
+	var found []string // "number name", as piv readers lists them
+	var only pcsc.Reader
+	for i, r := range readers {
+		if cmd.Root().Bool("trace") {
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "# looking for a PIV application in %s\n", r)
+		}
+		if _, err := withCard(ctx, cmd, r, func(*piv.Card) (struct{}, error) { return struct{}{}, nil }); err == nil {
+			found = append(found, fmt.Sprintf("%d %s", i, r))
+			only = r
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", explained{msg: "no reader holds a card with a PIV application", err: errNoCard}
+	case 1:
+		return only, nil
+	}
+	return "", usage("%d readers hold a PIV card: %s; choose one with --reader, by its number or name",
+		len(found), strings.Join(found, ", "))
 }

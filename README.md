@@ -462,8 +462,8 @@ contactless reader, `piv --pair access verify-pin` then works as it does in cont
 take them.
 
 **Readers.** `--reader` takes a reader's name, the number `piv readers` gives it,
-or a part of its name no other reader's has. Without it, `piv` uses the first
-reader whose card has a PIV application.
+or a part of its name no other reader's has. Without it, `piv` uses the reader whose card has a PIV
+application; where several have one, it asks which, rather than guess.
 
 **Scripts.** `--json` writes what a command reports as JSON, whose fields are
 added to, not changed. Binary output (a signature, plaintext, an image) is not

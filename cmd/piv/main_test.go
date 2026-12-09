@@ -16,6 +16,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/pcsc/pcsctest"
 	"github.com/urfave/cli/v3"
 
@@ -252,5 +253,22 @@ func TestAMissingObjectIsSaidPlainly(t *testing.T) {
 		if err == nil || reason(err) != tc.want || exitCode(err) != exitEmpty {
 			t.Errorf("%v: %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// TestTwoPIVCardsAreNotGuessedBetween is two readers with a PIV card and no
+// --reader: the command asks which, naming both, rather than take the
+// first.
+func TestTwoPIVCardsAreNotGuessedBetween(t *testing.T) {
+	svc := pcsctest.Use(t)
+	for _, name := range []pcsc.Reader{"Reader A", "Reader B"} {
+		svc.AddReader(name, &pcsctest.Card{ATR: "\x3B\xFD", Respond: pivtest.NewCard().Respond})
+	}
+	_, err := execute(t, "info")
+	if exitCode(err) != exitUsage || reason(err) != "2 readers hold a PIV card: 0 Reader A, 1 Reader B; choose one with --reader, by its number or name" {
+		t.Errorf("info with two PIV cards: %v", err)
+	}
+	if _, err := execute(t, "--reader", "1", "info"); err != nil {
+		t.Errorf("--reader 1: %v", err)
 	}
 }
