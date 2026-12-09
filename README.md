@@ -423,7 +423,7 @@ piv certificates request 9a --subject "CN=A. Person"    # a CSR, signed by the c
 
 # objects and biometrics: the card's data
 piv objects list
-piv objects show|export|import|edit printed-information   # edit opens $EDITOR
+piv objects show|export|import printed-information
 piv objects show security-object   # in words: data groups, hashes, signer; --verbose for every element
 piv biometrics show|export face    # decoded; export writes the image, --png decoded
 

@@ -47,7 +47,6 @@ var examples = map[string]string{
 	"objects show":           "piv objects show chuid\npiv objects show security-object\npiv objects show cert-9e\npiv --json objects show discovery",
 	"objects export":         "piv objects export chuid --out chuid.bin",
 	"objects import":         "piv objects import chuid chuid.bin\npiv objects import key-history --from-json key-history.json",
-	"objects edit":           "piv objects edit printed-information",
 	"biometrics show":        "piv biometrics show face\npiv --json biometrics show fingerprints",
 	"biometrics export":      "piv biometrics export face --out face.jp2\npiv biometrics export face --png --out face.png",
 	"check card":             "piv check card --roots ca.pem\npiv check card --cak --roots ca.pem\npiv check card --sm --roots ca.pem\npiv check card --cak --roots ca.pem --fetch-crls\nPIV_CARD_AUTH_KEY=00112233445566778899AABBCCDDEEFF piv check card --sym",

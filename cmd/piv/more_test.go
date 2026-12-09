@@ -2,13 +2,11 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto"
 	"crypto/x509"
 	"encoding/pem"
 	"image"
 	"image/jpeg"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -108,42 +106,6 @@ func TestAdminAuthenticate(t *testing.T) {
 	t.Setenv("PIV_ADMIN_KEY", strings.Repeat("ab", 16))
 	if _, err := execute(t, "access", "check-admin-key"); exitCode(err) != exitWrongSecret {
 		t.Errorf("a wrong key: %v", err)
-	}
-}
-
-func TestObjectEdit(t *testing.T) {
-	card := readers(t)
-	card.Set(piv.KeyHistory{OnCardCerts: 1})
-	managementKey(t)
-	edit := editFile
-	t.Cleanup(func() { editFile = edit })
-	editFile = func(_ context.Context, _ *cli.Command, path string) error {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(path, bytes.Replace(b, []byte(`"OnCardCerts": 1`), []byte(`"OnCardCerts": 2`), 1), 0o600)
-	}
-	if out, err := execute(t, "objects", "edit", "key-history"); err != nil || !strings.Contains(out, "written") {
-		t.Fatalf("edit = %q, %v", out, err)
-	}
-	c, err := piv.Select(t.Context(), card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kh, err := c.Get[piv.KeyHistory](t.Context()); err != nil || kh.OnCardCerts != 2 {
-		t.Errorf("Key History = %+v, %v", kh, err)
-	}
-	// What breaks part 1 is not written.
-	editFile = func(_ context.Context, _ *cli.Command, path string) error {
-		return os.WriteFile(path, []byte(`{"OnCardCerts": 0, "OffCardCerts": 1}`), 0o600)
-	}
-	if _, err := execute(t, "objects", "edit", "key-history"); exitCode(err) != exitUsage {
-		t.Errorf("an edit that breaks footnote 25: %v", err)
-	}
-	editFile = func(context.Context, *cli.Command, string) error { return nil }
-	if out, err := execute(t, "objects", "edit", "key-history"); err != nil || !strings.Contains(out, "no change") {
-		t.Errorf("no edit = %q, %v", out, err)
 	}
 }
 
