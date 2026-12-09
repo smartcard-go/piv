@@ -135,6 +135,7 @@ func checkSignatures(ctx context.Context, cmd *cli.Command) error {
 		}
 		return report(cmd, results, func(w io.Writer) error {
 			s := newSheet(w)
+			s.header("object", "signature")
 			for _, r := range results {
 				s.row(r.Object, r.String())
 			}

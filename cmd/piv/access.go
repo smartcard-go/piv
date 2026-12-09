@@ -296,8 +296,9 @@ func accessOf(ctx context.Context, c *piv.Card) (accessJSON, error) {
 	return accessJSON{PINs: pins, Fingers: fingers}, nil
 }
 
-// rows writes a row for each PIN and finger.
+// rows writes a row for each PIN and finger, under a header.
 func (a *accessJSON) rows(s *sheet) {
+	s.header("name", "status", "details")
 	for _, p := range a.PINs {
 		note := ""
 		if p.Primary && len(a.PINs) > 1 {

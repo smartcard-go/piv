@@ -34,6 +34,15 @@ func (s *sheet) section(title string) {
 	_, _ = fmt.Fprintln(s.tw, title)
 }
 
+// header writes the names of the columns the rows below it have, in
+// capitals, as rows are written.
+func (s *sheet) header(names ...string) {
+	for i, n := range names {
+		names[i] = strings.ToUpper(n)
+	}
+	s.row(names...)
+}
+
 // row writes cells, empty ones left out at the end, in aligned columns.
 func (s *sheet) row(cells ...string) {
 	for len(cells) > 0 && cells[len(cells)-1] == "" {
@@ -75,6 +84,16 @@ func expiry(t, now time.Time) string {
 		return "expires " + date + ", " + strings.TrimPrefix(soon, "expires ")
 	}
 	return "expires " + date
+}
+
+// expiresCell is when something expires, as a column named for it has it: the
+// date, and how soon where that is within a month, or that it has.
+func expiresCell(t, now time.Time) string {
+	date := t.UTC().Format(time.DateOnly)
+	if soon := expiresSoon(t, now); soon != "" {
+		return date + " (" + strings.TrimPrefix(soon, "expires ") + ")"
+	}
+	return date
 }
 
 // expiresSoon says how soon t is, where it is within a month or past: "expired",

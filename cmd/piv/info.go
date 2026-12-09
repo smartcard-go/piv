@@ -139,6 +139,7 @@ func list(ctx context.Context, cmd *cli.Command) error {
 	}
 	return report(cmd, rows, func(w io.Writer) error {
 		s := newSheet(w)
+		s.header("#", "reader", "card")
 		for _, r := range rows {
 			what := "PIV card" // the version is every PIV card's, 1.0: --json and info have it
 			if r.PIV == "" {
@@ -355,6 +356,7 @@ func (in *infoJSON) write(w io.Writer) error {
 	(&accessJSON{PINs: in.PINs, Fingers: in.Fingers}).rows(s)
 
 	s.section("Slots")
+	s.header("slot", "purpose", "key", "expires", "subject")
 	certs := make(map[string]*certificateJSON, len(in.Certificates))
 	for i := range in.Certificates {
 		certs[in.Certificates[i].Slot] = &in.Certificates[i]
@@ -365,7 +367,7 @@ func (in *infoJSON) write(w io.Writer) error {
 		switch {
 		case ok:
 			// The subject last: it is as long as the issuer made it.
-			s.row(ref, c.Name, c.Algorithm, expiry(c.NotAfter, now), c.Subject)
+			s.row(ref, c.Name, c.Algorithm, expiresCell(c.NotAfter, now), c.Subject)
 		case slices.Contains(mainSlots, sl):
 			s.row(ref, nameWithoutCode(sl), "no certificate")
 		}

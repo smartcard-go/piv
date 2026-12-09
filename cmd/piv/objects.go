@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
@@ -182,15 +181,16 @@ func objectList(ctx context.Context, cmd *cli.Command) error {
 			out = append(out, o)
 		}
 		return report(cmd, out, func(w io.Writer) error {
-			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+			s := newSheet(w)
+			s.header("tag", "object", "contents")
 			for _, o := range out {
 				what := map[string]string{"guarded": "PIN protected", "empty": "empty"}[o.Status]
 				if o.Status == "present" {
 					what = fmt.Sprintf("%d bytes", o.Size)
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", o.Tag, o.Name, what)
+				s.row(o.Tag, o.Name, what)
 			}
-			return tw.Flush()
+			return s.flush()
 		})
 	})
 }
