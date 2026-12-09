@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -636,5 +637,15 @@ func TestAuthenticateRefusesACardWithoutTheKey(t *testing.T) {
 	card.SetCertificate(piv.SlotCardAuthentication, issue(t, ecKey(t, elliptic.P256()).Public(), ca, caKey))
 	if _, _, err := selected(t, card).Authenticate(t.Context(), piv.SlotCardAuthentication, x509.VerifyOptions{Roots: roots}); err == nil {
 		t.Error("a card whose key is not the certificate's was authenticated")
+	}
+}
+
+// An operation the key's algorithm does not do says what it does instead.
+func TestAnOperationTheAlgorithmDoesNot(t *testing.T) {
+	priv := ecKey(t, elliptic.P256())
+	_, key := keyIn(t, piv.SlotKeyManagement, priv)
+	_, err := key.Decrypt(t.Context(), make([]byte, 256), nil)
+	if err == nil || !strings.Contains(err.Error(), "ECC P-256 keys do not decrypt; agree a secret with ECDH") {
+		t.Errorf("Decrypt with an ECC key = %v", err)
 	}
 }

@@ -2,9 +2,6 @@ package piv
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 )
@@ -36,7 +33,10 @@ func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptio
 	if err != nil {
 		return nil, nil, err
 	}
-	h := challengeHash(cert.PublicKey)
+	h := key.algorithm.challenge
+	if key.algorithm.sign == nil {
+		return nil, nil, errorf("authenticate with %v: %v keys do not sign", s, key.algorithm.id)
+	}
 	challenge := make([]byte, h.Size())
 	_, _ = rand.Read(challenge)
 	// Sign checks the card's signature against the certificate's key.
@@ -44,13 +44,4 @@ func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptio
 		return nil, nil, err
 	}
 	return cert, chains, nil
-}
-
-// challengeHash is the hash whose size a challenge takes for public: SHA-384
-// for P-384, SHA-256 otherwise.
-func challengeHash(public crypto.PublicKey) crypto.Hash {
-	if pub, ok := public.(*ecdsa.PublicKey); ok && pub.Curve == elliptic.P384() {
-		return crypto.SHA384
-	}
-	return crypto.SHA256
 }

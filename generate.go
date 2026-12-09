@@ -2,12 +2,6 @@ package piv
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
-	"errors"
-	"math/big"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -27,9 +21,8 @@ func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm) (*Key, er
 	if !s.Generation() {
 		return nil, errorf("%w: a key is generated in 9A, 9C, 9D or 9E, not %v", ErrNotForSlot, s)
 	}
-	switch alg {
-	case RSA1024, RSA2048, RSA3072, ECCP256, ECCP384:
-	default:
+	a, ok := keyAlgorithmFor(alg)
+	if !ok {
 		return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
 	}
 	data, err := tlv.Marshal(wire.GenerateKeyPair{Template: wire.ControlReferenceTemplate{Mechanism: wire.AlgorithmID(alg)}})
@@ -45,34 +38,9 @@ func (c *Card) GenerateKey(ctx context.Context, s Slot, alg Algorithm) (*Key, er
 	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
 		return nil, errorf("generate a key in %v: the public key: %w", s, err)
 	}
-	public, err := parsePublicKey(alg, answer.Template)
+	public, err := a.parse(answer.Template)
 	if err != nil {
 		return nil, errorf("generate a key in %v: the public key: %w", s, err)
 	}
 	return c.KeyFor(s, public)
-}
-
-// parsePublicKey reads a public key of part 2 table 12, of algorithm alg.
-func parsePublicKey(alg Algorithm, t wire.PublicKeyTemplate) (crypto.PublicKey, error) {
-	switch alg {
-	case RSA1024, RSA2048, RSA3072:
-		if len(t.Modulus) == 0 || len(t.Exponent) == 0 {
-			return nil, errors.New("an RSA key without its modulus (81) and exponent (82)")
-		}
-		e := new(big.Int).SetBytes(t.Exponent)
-		if !e.IsInt64() || e.Int64() >= 1<<31 || e.Int64() < 3 {
-			return nil, errorf("a public exponent of %v", e)
-		}
-		pub := &rsa.PublicKey{N: new(big.Int).SetBytes(t.Modulus), E: int(e.Int64())}
-		if got, err := algorithmOf(pub); err != nil || got != alg {
-			return nil, errorf("an RSA key of %d bits for %v", pub.N.BitLen(), alg)
-		}
-		return pub, nil
-	case ECCP256:
-		return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), t.Point)
-	case ECCP384:
-		return ecdsa.ParseUncompressedPublicKey(elliptic.P384(), t.Point)
-	default:
-		return nil, errorf("%w: %v is not an asymmetric key's algorithm", ErrUnsupportedKey, alg)
-	}
 }
