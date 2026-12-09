@@ -59,7 +59,7 @@ func certCommand() *cli.Command {
 				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
 				ShellComplete: completeArgs(slots, files),
 				Flags: append([]cli.Flag{
-					&cli.BoolFlag{Name: "compress", Usage: "compress it with gzip, for a certificate too large for the card"},
+					compressFlag(),
 					forceFlag(),
 				}, administrationFlags()...),
 				Action: certPut,
@@ -125,11 +125,7 @@ func certPut(ctx context.Context, cmd *cli.Command) error {
 		if err := confirmReplace(ctx, cmd, c, slot, "replace it"); err != nil {
 			return err
 		}
-		put := c.PutCertificate
-		if cmd.Bool("compress") {
-			put = c.PutCompressedCertificate
-		}
-		if err := put(ctx, slot, cert); err != nil {
+		if err := putCertificate(ctx, cmd, c, slot, cert); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintf(cmd.Root().Writer, "%v: %s\n", slot, cert.Subject)
@@ -198,6 +194,19 @@ func certRequest(ctx context.Context, cmd *cli.Command) error {
 	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 }
 
+// compressFlag has a command write a certificate compressed.
+func compressFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "compress", Usage: "compress the certificate with gzip, for one too large for the card"}
+}
+
+// putCertificate puts cert in slot, compressed where --compress asks.
+func putCertificate(ctx context.Context, cmd *cli.Command, c *piv.Card, slot piv.Slot, cert *x509.Certificate) error {
+	if cmd.Bool("compress") {
+		return c.PutCompressedCertificate(ctx, slot, cert)
+	}
+	return c.PutCertificate(ctx, slot, cert)
+}
+
 func certSelfSignCommand() *cli.Command {
 	return &cli.Command{
 		Name:          "selfsign",
@@ -207,7 +216,7 @@ func certSelfSignCommand() *cli.Command {
 		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
 		ShellComplete: completeArgs(signingSlots),
 		Flags: append([]cli.Flag{
-			subjectFlag(), publicFlag(), forceFlag(),
+			subjectFlag(), publicFlag(), forceFlag(), compressFlag(),
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` it is valid for"},
 		}, administrationFlags()...),
 		Action: certSelfSign,
@@ -244,7 +253,7 @@ func certSelfSign(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return prompt.explain(err)
 		}
-		if err := c.PutCertificate(ctx, slot, cert); err != nil {
+		if err := putCertificate(ctx, cmd, c, slot, cert); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))

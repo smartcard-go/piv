@@ -468,7 +468,7 @@ func keyGenerateCommand() *cli.Command {
 			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
 			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
 			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
-			outFlag(), forceFlag(),
+			compressFlag(), outFlag(), forceFlag(),
 		}, administrationFlags()...),
 		Action: keyGenerate,
 	}
@@ -482,6 +482,9 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 	alg, ok := keyAlgorithms[cmd.String("algorithm")]
 	if !ok {
 		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
+	}
+	if cmd.Bool("compress") && cmd.String("selfsign") == "" {
+		return usage("--compress compresses the --selfsign certificate: give --selfsign too")
 	}
 	var subject *pkix.Name
 	if s := cmd.String("selfsign"); s != "" {
@@ -515,7 +518,7 @@ func keyGenerate(ctx context.Context, cmd *cli.Command) error {
 		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days")); err != nil {
 			return prompt.explain(err)
 		}
-		return c.PutCertificate(ctx, slot, cert)
+		return putCertificate(ctx, cmd, c, slot, cert)
 	})
 	if err != nil {
 		return err

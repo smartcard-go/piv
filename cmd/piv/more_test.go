@@ -80,6 +80,35 @@ func TestKeyGenerateSelfSign(t *testing.T) {
 	}
 }
 
+// keys generate --selfsign --compress puts the certificate compressed, which
+// reads back as it was; --compress alone has nothing to compress.
+func TestKeyGenerateCompressed(t *testing.T) {
+	card := readers(t)
+	managementKey(t)
+	t.Setenv("PIV_PIN", "123456")
+	if _, err := execute(t, "keys", "generate", "9c", "--selfsign", "CN=Me", "--compress"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := piv.Select(t.Context(), card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	object, _ := piv.SlotSignature.CertificateObject()
+	value, err := c.Object(t.Context(), object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := piv.ParseStoredCertificate(value); err != nil || !stored.Compressed {
+		t.Errorf("stored compressed: %+v, %v", stored, err)
+	}
+	if cert, err := c.Certificate(t.Context(), piv.SlotSignature); err != nil || cert.Subject.CommonName != "Me" {
+		t.Errorf("read back: %v, %v", cert, err)
+	}
+	if _, err := execute(t, "keys", "generate", "9c", "--compress", "--force"); exitCode(err) != exitUsage {
+		t.Errorf("--compress without --selfsign: %v", err)
+	}
+}
+
 func TestAdminAuthenticate(t *testing.T) {
 	readers(t)
 	managementKey(t)
