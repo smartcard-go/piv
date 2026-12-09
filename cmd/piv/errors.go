@@ -38,7 +38,17 @@ var (
 
 // reason is err's message without the "piv: " every error of the library's
 // begins with, for a message of the command's own.
-func reason(err error) string { return strings.TrimPrefix(err.Error(), "piv: ") }
+//
+// A secret there was no terminal to ask for is the whole story, however deep
+// in an operation it was asked for: that is what it says.
+func reason(err error) string {
+	if errors.Is(err, errNoTerminal) {
+		if e, ok := errors.AsType[explained](err); ok {
+			return e.msg
+		}
+	}
+	return strings.TrimPrefix(err.Error(), "piv: ")
+}
 
 // nameWithoutCode is what a slot's or a reference's String says of it,
 // without its key reference in hex: "PIV authentication" of "9A (PIV

@@ -5,21 +5,39 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 )
 
-// askSecret asks for a secret on the terminal without echoing it. It is a
-// variable so that the tests, which have no terminal, can answer.
+// errNoTerminal is a secret to ask for where there is no terminal to ask on,
+// such as in a script.
+var errNoTerminal = errors.New("no terminal to ask on")
+
+// askSecret asks for a secret on the terminal without echoing it: the
+// controlling terminal, not standard input, which may be the data a command
+// reads. It is a variable so that the tests, which have no terminal, can
+// answer.
 var askSecret = func(prompt string) ([]byte, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return nil, errors.New("no terminal to ask on")
+	in, out, err := openTerminal()
+	if err != nil {
+		return nil, errNoTerminal
 	}
-	_, _ = fmt.Fprint(os.Stderr, prompt)
-	b, err := term.ReadPassword(fd)
-	_, _ = fmt.Fprintln(os.Stderr)
+	defer closeTerminal(in, out)
+	if !term.IsTerminal(int(in.Fd())) {
+		return nil, errNoTerminal
+	}
+	_, _ = fmt.Fprint(out, prompt)
+	b, err := term.ReadPassword(int(in.Fd()))
+	_, _ = fmt.Fprintln(out)
 	return b, err
+}
+
+func closeTerminal(in, out *os.File) {
+	_ = in.Close()
+	if out != in {
+		_ = out.Close()
+	}
 }
 
 // secret is what the environment variable env holds, or else what the
@@ -29,8 +47,12 @@ func secret(env, prompt string) ([]byte, error) {
 		return []byte(v), nil
 	}
 	b, err := askSecret(prompt)
-	if err != nil {
-		return nil, fmt.Errorf("%s%w; or set %s", prompt, err, env)
+	switch {
+	case errors.Is(err, errNoTerminal):
+		what := strings.TrimSuffix(prompt, ": ")
+		return nil, explained{msg: fmt.Sprintf("%s: no terminal to ask on; set %s", what, env), err: err}
+	case err != nil:
+		return nil, fmt.Errorf("%s%w", prompt, err)
 	}
 	return b, nil
 }

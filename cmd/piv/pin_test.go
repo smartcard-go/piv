@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -178,13 +179,23 @@ func TestInfoShowsTheTriesLeft(t *testing.T) {
 	}
 }
 
+// TestNoTerminalNamesTheVariable is a PIN asked for where there is no
+// terminal: said in one line, naming the variable to set, however deep in an
+// operation the card asked for it.
 func TestNoTerminalNamesTheVariable(t *testing.T) {
-	readers(t)
+	card := readers(t)
+	card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
 	ask := askSecret
 	t.Cleanup(func() { askSecret = ask })
-	askSecret = func(string) ([]byte, error) { return nil, errors.New("no terminal to ask on") }
-	_, err := execute(t, "access", "verify-pin", "--reader", "Reader 0")
-	if err == nil || !strings.Contains(err.Error(), "PIV_PIN") {
-		t.Errorf("err = %v", err)
+	askSecret = func(string) ([]byte, error) { return nil, errNoTerminal }
+	const want = "application PIN (80): no terminal to ask on; set PIV_PIN"
+	for _, args := range [][]string{
+		{"access", "verify-pin"},
+		{"keys", "sign", "9a", file(t, "data", []byte("Hello world\n")), "--out", filepath.Join(t.TempDir(), "sig")},
+	} {
+		_, err := execute(t, append([]string{"--reader", "Reader 0"}, args...)...)
+		if err == nil || reason(err) != want {
+			t.Errorf("%v: %v, want %q", args, err, want)
+		}
 	}
 }
