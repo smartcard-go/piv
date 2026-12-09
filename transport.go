@@ -30,9 +30,8 @@ type Transport[T Transmitter] interface {
 // certificate, with no other program between the steps, and a PIN verified
 // once for all of them. The [Card], and any [Key] taken from it, is good only
 // while fn runs; [NewSigner] is a key for longer. The options are
-// [WithChannel]; [WithSecureChannel] or [WithSecureMessaging], to speak to
-// the card through a secure channel; and [WithKeyAlgorithms], for the Card's
-// keys.
+// [WithChannel], and [WithSecureChannel] or [WithSecureMessaging] to speak to
+// the card through a secure channel.
 //
 // A card without a PIV application fails with [ErrNotFound], before fn runs.
 func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card) (R, error), opts ...Option) (R, error) {
@@ -73,7 +72,6 @@ func transact[T Transmitter](t Transport[T], opts options) func(context.Context,
 					return err
 				}
 			}
-			card.algorithms = opts.algorithms
 			return fn(card, fresh)
 		})
 	}

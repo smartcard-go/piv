@@ -20,22 +20,19 @@ type Signer struct{ r *remote }
 
 // Decrypter is the key in a key management slot, 9D or a retired one, for as
 // long as a program likes, as [Signer] is for a signing slot: a
-// [crypto.Decrypter] for an RSA key, [Decrypter.ECDH] for an ECC one, and a
-// [crypto.Decapsulator] for a key encapsulation mechanism's.
+// [crypto.Decrypter] for an RSA key, and [Decrypter.ECDH] for an ECC one.
 type Decrypter struct{ r *remote }
 
 var (
 	_ crypto.MessageSigner = (*Signer)(nil)
 	_ crypto.Decrypter     = (*Decrypter)(nil)
-	_ crypto.Decapsulator  = (*Decrypter)(nil)
 )
 
 // NewSigner is the key in slot s of the card t reaches, a signing slot. Its
 // public key is the slot's certificate's, read in one transaction now, or
 // [WithPublicKey]'s, and then t is not used until the key is. The options
-// are [WithPIN], [WithPublicKey], [WithChannel], [WithSecureChannel] or
-// [WithSecureMessaging] to speak to the card through a secure channel, and
-// [WithKeyAlgorithms] for a key of an algorithm from outside the package.
+// are [WithPIN], [WithPublicKey], [WithChannel], and [WithSecureChannel] or
+// [WithSecureMessaging] to speak to the card through a secure channel.
 //
 // ctx bounds the Signer's life, not only its making: once it is done, an
 // operation under way gives up, whether waiting for the card, for a PIN or
@@ -51,11 +48,6 @@ func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...
 	if err != nil {
 		return nil, err
 	}
-	switch r.algorithm.(type) {
-	case KeySigner, KeyMessageSigner:
-	default:
-		return nil, errorf("%v keys do not sign", r.algorithm.ID())
-	}
 	return &Signer{r}, nil
 }
 
@@ -68,11 +60,6 @@ func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, o 
 	r, err := newRemote(ctx, t, s, o)
 	if err != nil {
 		return nil, err
-	}
-	switch r.algorithm.(type) {
-	case KeyDecrypter, KeyAgreer, KeyDecapsulator:
-	default:
-		return nil, errorf("%v keys neither decrypt, agree nor decapsulate", r.algorithm.ID())
 	}
 	return &Decrypter{r}, nil
 }
@@ -140,27 +127,6 @@ func (d *Decrypter) ECDH(ctx context.Context, peer *ecdh.PublicKey) ([]byte, err
 	})
 }
 
-// Decapsulate is the shared key ciphertext encapsulates to the key, as
-// [Key.Decapsulate] has it, in a transaction of its own, bounded by the
-// context the Decrypter was made with.
-func (d *Decrypter) Decapsulate(ciphertext []byte) ([]byte, error) {
-	return d.DecapsulateContext(context.Background(), ciphertext)
-}
-
-// DecapsulateContext is Decapsulate, bounded by ctx as well.
-func (d *Decrypter) DecapsulateContext(ctx context.Context, ciphertext []byte) ([]byte, error) {
-	return d.r.use(ctx, func(ctx context.Context, k *Key) ([]byte, error) {
-		return k.Decapsulate(ctx, ciphertext, d.r.pin...)
-	})
-}
-
-// Encapsulator is the key's public key, where it is a key encapsulation
-// mechanism's, such as an *mlkem.EncapsulationKey768; nil where not.
-func (d *Decrypter) Encapsulator() crypto.Encapsulator {
-	e, _ := d.r.public.(crypto.Encapsulator)
-	return e
-}
-
 // remote is a key in a slot of a card reached through a Transport, used one
 // transaction at a time.
 type remote struct {
@@ -168,10 +134,9 @@ type remote struct {
 	transact func(context.Context, func(*Card, bool) error) error
 	life     context.Context //nolint:containedctx // a crypto.Signer's Sign takes none: the key's life bounds it
 
-	slot      Slot
-	public    crypto.PublicKey
-	algorithm KeyAlgorithm
-	pin       []Option
+	slot   Slot
+	public crypto.PublicKey
+	pin    []Option
 
 	// The PIN Card.PrimaryPIN found, kept from one transaction to the next
 	// until the card is fresh.
@@ -197,11 +162,9 @@ func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []O
 			return nil, err
 		}
 	}
-	a, err := keyAlgorithmOf(r.public, opts.algorithms)
-	if err != nil {
+	if _, _, err := algorithmOf(r.public); err != nil {
 		return nil, err
 	}
-	r.algorithm = a
 	return r, nil
 }
 
@@ -227,8 +190,11 @@ func (r *remote) use(ctx context.Context, op func(context.Context, *Key) ([]byte
 			r.known = false // the card is another, or reset: read its Discovery Object again
 		}
 		c.primary, c.known = r.primary, r.known
-		var err error
-		out, err = op(ctx, &Key{card: c, slot: r.slot, algorithm: r.algorithm, public: r.public})
+		key, err := c.KeyFor(r.slot, r.public)
+		if err != nil {
+			return err
+		}
+		out, err = op(ctx, key)
 		r.primary, r.known = c.primary, c.known
 		return err
 	})

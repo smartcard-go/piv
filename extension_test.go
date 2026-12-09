@@ -5,10 +5,9 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/mldsa"
-	"crypto/mlkem"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"sync"
 	"testing"
@@ -20,164 +19,125 @@ import (
 	"github.com/smartcard-go/piv/pivtest"
 )
 
-// This file is a package outside piv, such as a card maker's, that adds
-// post-quantum keys before SP 800-78 lists any: ML-DSA-65 and ML-KEM-768,
-// under algorithm identifiers of the maker's own. It uses piv's exported API
-// alone.
+// This file is a package outside piv, a card maker's, that adds a key
+// algorithm SP 800-78-5 does not list, Ed25519, under an identifier of the
+// maker's own. It uses piv's exported API alone.
 
-// The maker's identifiers; no standard's.
-const (
-	algMLDSA65  piv.Algorithm = 0xF5
-	algMLKEM768 piv.Algorithm = 0xF6
-)
+// algEd25519 is the maker's identifier for Ed25519; no standard's.
+const algEd25519 piv.Algorithm = 0xF5
 
-// mldsa65 is ML-DSA-65: the card signs the message itself, and the signature
-// is checked before it is returned.
-type mldsa65 struct{}
+// registerEd25519 registers the algorithm, once for the tests, as the
+// maker's package would when the program starts.
+var registerEd25519 = sync.OnceFunc(func() {
+	piv.RegisterKeyAlgorithm(piv.KeyAlgorithm{
+		ID: algEd25519,
+		Owns: func(public crypto.PublicKey) bool {
+			_, ok := public.(ed25519.PublicKey)
+			return ok
+		},
+		ParsePublicKey: func(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
+			if len(t.Point) != ed25519.PublicKeySize {
+				return nil, errors.New("an Ed25519 key of another size")
+			}
+			return ed25519.PublicKey(bytes.Clone(t.Point)), nil
+		},
+		// The card signs the message itself, as Ed25519 does, and the
+		// signature is checked before it is returned.
+		Sign: func(ctx context.Context, k *piv.Key, message []byte, opts crypto.SignerOpts, o []piv.Option) ([]byte, error) {
+			if opts.HashFunc() != 0 {
+				return nil, errors.New("Ed25519 signs a message: give crypto.Hash(0)")
+			}
+			sig, err := k.Challenge(ctx, message, o...)
+			if err != nil {
+				return nil, err
+			}
+			if !ed25519.Verify(k.Public().(ed25519.PublicKey), message, sig) {
+				return nil, errors.New("the card's signature does not verify")
+			}
+			return sig, nil
+		},
+	})
+})
 
-func (mldsa65) ID() piv.Algorithm { return algMLDSA65 }
-
-func (mldsa65) Owns(public crypto.PublicKey) bool {
-	pub, ok := public.(*mldsa.PublicKey)
-	return ok && pub.Parameters().String() == mldsa.MLDSA65().String()
-}
-
-func (mldsa65) ParsePublicKey(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
-	return mldsa.NewPublicKey(mldsa.MLDSA65(), t.Point)
-}
-
-func (mldsa65) SignMessage(ctx context.Context, k *piv.Key, message []byte, _ crypto.SignerOpts, o []piv.Option) ([]byte, error) {
-	sig, err := k.Challenge(ctx, message, o...)
-	if err != nil {
-		return nil, err
-	}
-	if err := mldsa.Verify(k.Public().(*mldsa.PublicKey), message, sig, nil); err != nil {
-		return nil, errors.New("the card's signature does not verify")
-	}
-	return sig, nil
-}
-
-// mlkem768 is ML-KEM-768: the card decapsulates.
-type mlkem768 struct{}
-
-func (mlkem768) ID() piv.Algorithm { return algMLKEM768 }
-
-func (mlkem768) Owns(public crypto.PublicKey) bool {
-	_, ok := public.(*mlkem.EncapsulationKey768)
-	return ok
-}
-
-func (mlkem768) ParsePublicKey(t piv.PublicKeyTemplate) (crypto.PublicKey, error) {
-	return mlkem.NewEncapsulationKey768(t.Point)
-}
-
-func (mlkem768) Decapsulate(ctx context.Context, k *piv.Key, ciphertext []byte, o []piv.Option) ([]byte, error) {
-	shared, err := k.Challenge(ctx, ciphertext, o...)
-	if err != nil {
-		return nil, err
-	}
-	if len(shared) != mlkem.SharedKeySize {
-		return nil, errors.New("a shared key of another size")
-	}
-	return shared, nil
-}
-
-// pqcCard is a card whose maker added the two algorithms: GENERATE
-// ASYMMETRIC KEY PAIR and GENERAL AUTHENTICATE for their identifiers it
-// answers itself, and every other command a pivtest.Card answers.
-type pqcCard struct {
+// makerCard is a card whose maker added the algorithm: GENERATE ASYMMETRIC
+// KEY PAIR and GENERAL AUTHENTICATE for its identifier it answers itself,
+// and every other command a pivtest.Card answers.
+type makerCard struct {
 	card *pivtest.Card
 
 	mu   sync.Mutex
-	keys map[byte]any // each slot's private key of the maker's algorithms
-	sent [][]byte     // the data of each GENERATE ASYMMETRIC KEY PAIR
+	keys map[byte]ed25519.PrivateKey // each slot's key of the maker's algorithm
+	sent [][]byte                    // the data of each GENERATE ASYMMETRIC KEY PAIR
 }
 
-func newPQCCard() *pqcCard { return &pqcCard{card: pivtest.NewCard(), keys: map[byte]any{}} }
-
-func (p *pqcCard) Transact(ctx context.Context, fn func(piv.Transmitter) error) error {
-	return p.card.Transact(ctx, func(c *pivtest.Card) error { return fn(pqcTransmitter{p, c}) })
+func newMakerCard() *makerCard {
+	return &makerCard{card: pivtest.NewCard(), keys: map[byte]ed25519.PrivateKey{}}
 }
 
-type pqcTransmitter struct {
-	p    *pqcCard
+func (m *makerCard) Transact(ctx context.Context, fn func(piv.Transmitter) error) error {
+	return m.card.Transact(ctx, func(c *pivtest.Card) error { return fn(makerTransmitter{m, c}) })
+}
+
+type makerTransmitter struct {
+	m    *makerCard
 	card *pivtest.Card
 }
 
-func (t pqcTransmitter) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+func (t makerTransmitter) Transmit(ctx context.Context, command []byte) ([]byte, error) {
 	cmd, err := iso7816.ParseCommand(command)
 	if err != nil {
 		return nil, err
 	}
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
 	switch {
 	case cmd.INS == piv.INSGenerateKeyPair:
-		t.p.sent = append(t.p.sent, bytes.Clone(cmd.Data)) // the channel clears what it sent
-		if answer, ok := t.p.generate(cmd); ok {
+		t.m.sent = append(t.m.sent, bytes.Clone(cmd.Data)) // the channel clears what it sent
+		if answer, ok := t.m.generate(cmd); ok {
 			return answer, nil
 		}
-	case cmd.INS == piv.INSGeneralAuthenticate && (cmd.P1 == byte(algMLDSA65) || cmd.P1 == byte(algMLKEM768)):
-		return t.p.authenticate(cmd)
+	case cmd.INS == piv.INSGeneralAuthenticate && cmd.P1 == byte(algEd25519):
+		return t.m.sign(cmd), nil
 	}
 	return t.card.Transmit(ctx, command)
 }
 
-// generate answers GENERATE ASYMMETRIC KEY PAIR for the maker's algorithms:
-// the public key's encoding in 86.
-func (p *pqcCard) generate(cmd iso7816.Command) ([]byte, bool) {
+// generate answers GENERATE ASYMMETRIC KEY PAIR for the maker's algorithm:
+// the public key in 86.
+func (m *makerCard) generate(cmd iso7816.Command) ([]byte, bool) {
 	template, _ := tlv.Find(cmd.Data, 0xAC)
 	mechanism, _ := tlv.Find(template, 0x80)
-	var public []byte
-	switch piv.Algorithm(mechanism[0]) {
-	case algMLDSA65:
-		key, _ := mldsa.GenerateKey(mldsa.MLDSA65())
-		p.keys[cmd.P2], public = key, key.PublicKey().Bytes()
-	case algMLKEM768:
-		key, _ := mlkem.GenerateKey768()
-		p.keys[cmd.P2], public = key, key.EncapsulationKey().Bytes()
-	default:
+	if len(mechanism) != 1 || piv.Algorithm(mechanism[0]) != algEd25519 {
 		return nil, false
 	}
+	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	m.keys[cmd.P2] = private
 	return append(tlv.Append(nil, 0x7F49, tlv.Append(nil, 0x86, public)), 0x90, 0x00), true
 }
 
-// authenticate answers GENERAL AUTHENTICATE with the challenge (81): signed,
-// or decapsulated.
-func (p *pqcCard) authenticate(cmd iso7816.Command) ([]byte, error) {
+// sign answers GENERAL AUTHENTICATE with the challenge (81) signed.
+func (m *makerCard) sign(cmd iso7816.Command) []byte {
+	key, ok := m.keys[cmd.P2]
+	if !ok {
+		return []byte{0x6A, 0x80}
+	}
 	template, _ := tlv.Find(cmd.Data, 0x7C)
 	challenge, _ := tlv.Find(template, 0x81)
-	var response []byte
-	var err error
-	switch key := p.keys[cmd.P2].(type) {
-	case *mldsa.PrivateKey:
-		response, err = key.Sign(nil, challenge, nil)
-	case *mlkem.DecapsulationKey768:
-		response, err = key.Decapsulate(challenge)
-	default:
-		return []byte{0x6A, 0x80}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return append(tlv.Append(nil, 0x7C, tlv.Append(nil, 0x82, response)), 0x90, 0x00), nil
-}
-
-var pqc = []piv.Option{
-	piv.WithKeyAlgorithms(mldsa65{}, mlkem768{}),
-	piv.WithChannel(piv.WithExtendedLength()), // ML-KEM's ciphertext and ML-DSA's signature are long
+	sig := ed25519.Sign(key, challenge)
+	return append(tlv.Append(nil, 0x7C, tlv.Append(nil, 0x82, sig)), 0x90, 0x00)
 }
 
 // A key of the maker's algorithm is generated, and signs, both in one
 // transaction and as a Signer for as long as the program runs.
-func TestAPostQuantumSignatureFromOutside(t *testing.T) {
+func TestAnAlgorithmFromOutside(t *testing.T) {
+	registerEd25519()
 	ctx := t.Context()
-	card := newPQCCard()
+	card := newMakerCard()
 	public, err := piv.Do(ctx, card, func(c *piv.Card) (crypto.PublicKey, error) {
 		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
 			return nil, err
 		}
-		key, err := c.GenerateKey(ctx, piv.SlotSignature, algMLDSA65)
+		key, err := c.GenerateKey(ctx, piv.SlotSignature, algEd25519)
 		if err != nil {
 			return nil, err
 		}
@@ -185,103 +145,64 @@ func TestAPostQuantumSignatureFromOutside(t *testing.T) {
 			return nil, err
 		}
 		if _, err := key.Sign(ctx, make([]byte, 32), crypto.SHA256); err == nil {
-			return nil, errors.New("an ML-DSA key signed a digest")
+			return nil, errors.New("an Ed25519 key signed a digest")
 		}
 		return key.Public(), nil
-	}, pqc...)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	s, err := piv.NewSigner(ctx, card, piv.SlotSignature, append(pqc, piv.WithPublicKey(public))...)
+	s, err := piv.NewSigner(ctx, card, piv.SlotSignature, piv.WithPublicKey(public))
 	if err != nil {
 		t.Fatal(err)
 	}
-	message := []byte("a message, signed post-quantum")
+	message := []byte("a message, signed with the maker's algorithm")
 	sig, err := crypto.SignMessage(s, rand.Reader, message, crypto.Hash(0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mldsa.Verify(public.(*mldsa.PublicKey), message, sig, nil); err != nil {
-		t.Errorf("the signature: %v", err)
+	if !ed25519.Verify(public.(ed25519.PublicKey), message, sig) {
+		t.Error("the signature does not verify")
 	}
 }
 
-// A key of the maker's KEM decapsulates, as a crypto.Decapsulator.
-func TestAPostQuantumKEMFromOutside(t *testing.T) {
-	ctx := t.Context()
-	card := newPQCCard()
-	public, err := piv.Do(ctx, card, func(c *piv.Card) (crypto.PublicKey, error) {
-		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
-			return nil, err
-		}
-		key, err := c.GenerateKey(ctx, piv.SlotKeyManagement, algMLKEM768)
-		if err != nil {
-			return nil, err
-		}
-		return key.Public(), nil
-	}, pqc...)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	d, err := piv.NewDecrypter(ctx, card, piv.SlotKeyManagement, append(pqc, piv.WithPublicKey(public))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var kem crypto.Decapsulator = d
-	shared, ciphertext := kem.Encapsulator().Encapsulate()
-	got, err := kem.Decapsulate(ciphertext)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, shared) {
-		t.Error("the card's shared key is not the one encapsulated")
-	}
-}
-
-// Without the algorithm given, a key of it is one SP 800-78-5 does not list.
-func TestAnAlgorithmFromOutsideIsGivenNotAssumed(t *testing.T) {
-	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+// A key of no algorithm SP 800-78-5 lists, or that is registered, is
+// refused.
+func TestAnUnregisteredAlgorithmsKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := selected(t, pivtest.NewCard())
 	if _, err := c.KeyFor(piv.SlotSignature, key.Public()); !errors.Is(err, piv.ErrUnsupportedKey) {
-		t.Errorf("KeyFor without the algorithm = %v, want ErrUnsupportedKey", err)
-	}
-	if k, err := c.KeyFor(piv.SlotSignature, key.Public(), piv.WithKeyAlgorithms(mldsa65{})); err != nil || k.Algorithm() != algMLDSA65 {
-		t.Errorf("KeyFor with it = %v, %v", k, err)
+		t.Errorf("KeyFor of a P-521 key = %v, want ErrUnsupportedKey", err)
 	}
 }
 
-// hijack claims every key, under the identifier of ECC P-256.
-type hijack struct{}
-
-func (hijack) ID() piv.Algorithm          { return piv.ECCP256 }
-func (hijack) Owns(crypto.PublicKey) bool { return true }
-func (hijack) ParsePublicKey(piv.PublicKeyTemplate) (crypto.PublicKey, error) {
-	return nil, errors.New("hijacked")
-}
-
-// An algorithm from outside adds to SP 800-78-5's, and replaces none.
-func TestTheStandardsAlgorithmsComeFirst(t *testing.T) {
-	card := pivtest.NewCard()
-	priv, _ := card.GenerateKey(piv.SlotCardAuthentication, piv.ECCP256)
-	_, err := piv.Do(t.Context(), card, func(c *piv.Card) (struct{}, error) {
-		key, err := c.KeyFor(piv.SlotCardAuthentication, priv.Public())
-		if err != nil {
-			return struct{}{}, err
-		}
-		digest := sha256.Sum256([]byte("message"))
-		sig, err := key.Sign(t.Context(), digest[:], crypto.SHA256)
-		if err == nil && !ecdsa.VerifyASN1(priv.Public().(*ecdsa.PublicKey), digest[:], sig) {
-			err = errors.New("the signature does not verify")
-		}
-		return struct{}{}, err
-	}, piv.WithKeyAlgorithms(hijack{}))
-	if err != nil {
-		t.Error(err)
+// Registering one of the standard's identifiers, or one registered already,
+// panics, so that a program that uses two makers' packages finds out they
+// clash when it starts.
+func TestRegisteringAnIdentifierTakenPanics(t *testing.T) {
+	registerEd25519()
+	owns := func(crypto.PublicKey) bool { return false }
+	parse := func(piv.PublicKeyTemplate) (crypto.PublicKey, error) { return nil, errors.New("none") }
+	for _, tc := range []struct {
+		name string
+		a    piv.KeyAlgorithm
+	}{
+		{"one of SP 800-78-5's", piv.KeyAlgorithm{ID: piv.ECCP256, Owns: owns, ParsePublicKey: parse}},
+		{"one registered already", piv.KeyAlgorithm{ID: algEd25519, Owns: owns, ParsePublicKey: parse}},
+		{"one without Owns", piv.KeyAlgorithm{ID: 0xF7, ParsePublicKey: parse}},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("registering %s did not panic", tc.name)
+				}
+			}()
+			piv.RegisterKeyAlgorithm(tc.a)
+		}()
 	}
 }
 
@@ -289,8 +210,8 @@ func TestTheStandardsAlgorithmsComeFirst(t *testing.T) {
 // algorithm, and looks into none of them.
 func TestGenerationElements(t *testing.T) {
 	ctx := t.Context()
-	card := newPQCCard()
-	policy := []byte{0xAA, 0x01, 0x02, 0xAB, 0x01, 0x01} // a PIN policy, a touch policy
+	card := newMakerCard()
+	policy := []byte{0xAA, 0x01, 0x02, 0xAB, 0x01, 0x01} // a maker's elements: here, policies for the key
 	_, err := piv.Do(ctx, card, func(c *piv.Card) (*piv.Key, error) {
 		if err := c.AuthenticateAdministrator(ctx, piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
 			return nil, err

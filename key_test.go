@@ -5,7 +5,6 @@ import (
 	"crypto"
 	"crypto/ecdh"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -233,10 +232,12 @@ func TestKeyTakesThePublicKeyFromTheCertificate(t *testing.T) {
 	}
 }
 
+// A key of no algorithm SP 800-78-5 lists, nor registered, is refused. An
+// Ed25519 key is not one: the tests register Ed25519 as a card maker would.
 func TestKeyForRefusesAKeySP80078DoesNotList(t *testing.T) {
 	c := selected(t, pivtest.NewCard())
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	for _, public := range []crypto.PublicKey{pub, &ecKey(t, elliptic.P224()).PublicKey} {
+	pub, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	for _, public := range []crypto.PublicKey{pub.PublicKey(), &ecKey(t, elliptic.P224()).PublicKey} {
 		if _, err := c.KeyFor(piv.SlotAuthentication, public); !errors.Is(err, piv.ErrUnsupportedKey) {
 			t.Errorf("KeyFor(%T) = %v", public, err)
 		}
@@ -645,7 +646,7 @@ func TestAnOperationTheAlgorithmDoesNot(t *testing.T) {
 	priv := ecKey(t, elliptic.P256())
 	_, key := keyIn(t, piv.SlotKeyManagement, priv)
 	_, err := key.Decrypt(t.Context(), make([]byte, 256), nil)
-	if err == nil || !strings.Contains(err.Error(), "ECC P-256 keys do not decrypt; agree a secret with ECDH") {
+	if err == nil || !strings.Contains(err.Error(), "the key is ECC; agree a secret with ECDH") {
 		t.Errorf("Decrypt with an ECC key = %v", err)
 	}
 }
