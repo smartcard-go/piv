@@ -34,8 +34,12 @@ type CHUID struct {
 	// SP 800-73-5 part 1 §3.1.2.1; nil where the CHUID is not signed.
 	Signature []byte
 
-	// raw is the CHUID's value as it was read, which its signature signs.
-	raw []byte
+	// Raw is the CHUID's value as it was read, or as [CHUID.Signed] made
+	// it: what its signature signs, any elements SP 800-73-5 dropped
+	// included. [CHUID.MarshalBinary] writes the fields, not Raw; to write
+	// a CHUID as it was read, put Raw with [Card.PutObject].
+	// [CHUID.VerifySignature] checks Raw, and that the fields are its.
+	Raw []byte
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
@@ -86,7 +90,7 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 		return err
 	}
 	*c = *ch
-	c.raw = append([]byte(nil), value...)
+	c.Raw = append([]byte(nil), value...)
 	return nil
 }
 

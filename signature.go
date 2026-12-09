@@ -87,16 +87,20 @@ func trimPadding(b []byte) []byte { return bytes.TrimLeft(b, "\x00\xff") }
 // What is signed is the CHUID's contents without the signature, FIPS 201-3
 // table B-1. Whether that takes in the error detection code, an element of
 // no value after the signature, the standards leave open, so both are
-// tried. A CHUID that is not signed fails with [ErrSignature].
+// tried. A CHUID that is not signed fails with [ErrSignature], as does one
+// whose fields are not those of its Raw value, so that what the signature
+// vouches for is what the fields say.
 func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) { //nolint:gocritic // a value receiver, as a DataObject has
 	if len(c.Signature) == 0 {
 		return nil, nil, errUnsigned
 	}
-	value := c.raw
+	value := c.Raw
 	if value == nil {
 		if value, err = c.MarshalBinary(); err != nil {
 			return nil, nil, err
 		}
+	} else if err := c.matchesRaw(); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
 	}
 	var contents [][]byte
 	for _, drop := range [][]tlv.Tag{{tagCHUIDSignature}, {tagCHUIDSignature, tagErrorDetection}} {
@@ -107,6 +111,19 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 		contents = append(contents, content)
 	}
 	return verifyProfile(c.Signature, OIDCHUIDSecurityObject, contents, nil, opts, nil)
+}
+
+// matchesRaw reports whether c's fields are those its Raw value holds.
+func (c CHUID) matchesRaw() error { //nolint:gocritic // a value receiver, as a DataObject has
+	r, err := parseCHUID(c.Raw)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the CHUID's raw value: %w", err)
+	case !bytes.Equal(c.FASCN, r.FASCN), c.CardUUID != r.CardUUID, c.CardholderUUID != r.CardholderUUID,
+		!c.Expiry.Equal(r.Expiry), !bytes.Equal(c.Signature, r.Signature):
+		return errors.New("the CHUID's fields are not those of its raw value, which the signature signs")
+	}
+	return nil
 }
 
 // The CHUID's signature and every object's error detection code, part 1
@@ -194,9 +211,10 @@ func verifyContentSigner(cert *x509.Certificate, opts x509.VerifyOptions) ([][]*
 // and FIPS 201-3 have it: a detached SignedData of version 3 over its
 // contents without the signature, with h as the digest, the pivSigner-DN
 // attribute, and cert, a content signing certificate, in it. key is cert's
-// private key: in memory, or on a card.
+// private key: in memory, or on a card. The signed CHUID's Raw is its value,
+// signature included.
 func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (CHUID, error) { //nolint:gocritic // a value receiver, as a DataObject has
-	c.Signature, c.raw = nil, nil
+	c.Signature, c.Raw = nil, nil
 	value, err := c.MarshalBinary()
 	if err != nil {
 		return CHUID{}, err
@@ -206,6 +224,9 @@ func (c CHUID) Signed(cert *x509.Certificate, key crypto.Signer, h crypto.Hash) 
 		return CHUID{}, err
 	}
 	if c.Signature, err = signProfile(content, OIDCHUIDSecurityObject, cert, key, h, false, nil); err != nil {
+		return CHUID{}, err
+	}
+	if c.Raw, err = c.MarshalBinary(); err != nil {
 		return CHUID{}, err
 	}
 	return c, nil

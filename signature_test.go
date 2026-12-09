@@ -385,3 +385,33 @@ func mustContents(t *testing.T, objects map[tlv.Tag][]byte, is issuer) ([]byte, 
 	}
 	return sd.Content, len(sd.Content), nil
 }
+
+// The signature vouches for Raw: fields changed after the CHUID was read are
+// not what it signed, and fail.
+func TestACHUIDChangedAfterItWasReadFails(t *testing.T) {
+	is := newIssuer(t)
+	ch, err := newCHUID().Signed(is.cert, is.key, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := pivtest.NewCard()
+	card.SetCHUID(ch)
+	got, err := selected(t, card).CHUID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Raw == nil {
+		t.Fatal("no Raw value read")
+	}
+	if _, _, err := got.VerifySignature(is.verify); err != nil {
+		t.Fatal(err)
+	}
+	got.Expiry = got.Expiry.AddDate(10, 0, 0)
+	if _, _, err := got.VerifySignature(is.verify); !errors.Is(err, piv.ErrSignature) {
+		t.Errorf("VerifySignature of a changed CHUID = %v, want ErrSignature", err)
+	}
+	got.Raw = nil // the fields alone, as MarshalBinary writes them
+	if _, _, err := got.VerifySignature(is.verify); !errors.Is(err, piv.ErrSignature) {
+		t.Errorf("VerifySignature of the changed fields = %v, want ErrSignature", err)
+	}
+}
