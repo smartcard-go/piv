@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -154,29 +153,4 @@ func shownObjects() []candidate {
 		out = append(out, candidate{"cert-" + strings.ToLower(string(ref)), "the certificate of " + s.String()})
 	}
 	return out
-}
-
-// keepCompletionOrder has zsh offer the candidates in the order piv gives
-// them, such as the four slots every card has before the retired ones,
-// rather than sorted: urfave's zsh script describes them with _describe,
-// which sorts, and -V keeps them as they come.
-func keepCompletionOrder(completion *cli.Command) {
-	for _, shell := range completion.Commands {
-		if shell.Name != "zsh" || shell.Action == nil {
-			continue
-		}
-		render := shell.Action
-		shell.Action = func(ctx context.Context, cmd *cli.Command) error {
-			var b bytes.Buffer
-			w := cmd.Root().Writer
-			cmd.Root().Writer = &b
-			err := render(ctx, cmd)
-			cmd.Root().Writer = w
-			if err != nil {
-				return err
-			}
-			_, err = io.WriteString(w, strings.Replace(b.String(), "_describe 'values'", "_describe -V 'values'", 1))
-			return err
-		}
-	}
 }

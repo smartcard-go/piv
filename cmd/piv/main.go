@@ -42,14 +42,13 @@ const (
 func newApp() *cli.Command {
 	showCommandHelp()
 	app := &cli.Command{
-		Name:                            "piv",
-		Usage:                           "use the PIV application of a smart card or security key, SP 800-73-5",
-		Version:                         version.Read().Long(),
-		EnableShellCompletion:           true,
-		ConfigureShellCompletionCommand: keepCompletionOrder,
-		Suggest:                         true,
-		Description:                     gettingStarted + "\n\n" + exitCodesSummary,
-		ExitErrHandler:                  func(context.Context, *cli.Command, error) {},
+		Name:                  "piv",
+		Usage:                 "use the PIV application of a smart card or security key, SP 800-73-5",
+		Version:               version.Read().Long(),
+		EnableShellCompletion: true,
+		Suggest:               true,
+		Description:           gettingStarted + "\n\n" + exitCodesSummary,
+		ExitErrHandler:        func(context.Context, *cli.Command, error) {},
 		Flags: append([]cli.Flag{
 			&cli.StringFlag{
 				Name:     "reader",

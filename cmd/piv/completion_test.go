@@ -64,21 +64,3 @@ func TestCompletingAFlagsValue(t *testing.T) {
 		t.Error("a request for an argument was taken for a flag's value")
 	}
 }
-
-// TestZshKeepsTheOrder is zsh's completion script, which offers candidates
-// in piv's order, the four slots every card has first, not sorted.
-func TestZshKeepsTheOrder(t *testing.T) {
-	out, err := execute(t, "completion", "zsh")
-	if err != nil || !strings.Contains(out, "_describe -V 'values' opts") {
-		t.Errorf("completion zsh: %v\n%s", err, out)
-	}
-	var b strings.Builder
-	app := newApp()
-	app.Writer = &b
-	if err := app.Run(t.Context(), []string{"piv", "certificates", "show", completionFlag}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(b.String(), "9a:PIV authentication\n9c:digital signature\n9d:key management\n9e:card authentication\n82:") {
-		t.Errorf("the slots, in order:\n%s", b.String())
-	}
-}
