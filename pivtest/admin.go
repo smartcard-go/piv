@@ -136,6 +136,19 @@ func random(n int) []byte {
 
 // writable reports whether PUT DATA may write object: one of SP 800-73-5
 // part 1 table 3's.
+// objectTag is the data object GET DATA's and PUT DATA's tag list (5C)
+// names: a tag of 1 to 3 bytes.
+func objectTag(b []byte) (tlv.Tag, bool) {
+	if len(b) == 0 || len(b) > 3 {
+		return 0, false
+	}
+	var object tlv.Tag
+	for _, x := range b {
+		object = object<<8 | tlv.Tag(x)
+	}
+	return object, true
+}
+
 func writable(object tlv.Tag) bool {
 	switch object {
 	case piv.ObjectCapability, piv.ObjectCHUID, piv.ObjectFingerprints, piv.ObjectSecurityObject,
@@ -179,12 +192,12 @@ func (c *Card) putData(cmd iso7816.Command) []byte {
 	object, value := obj.Tag, obj.Value
 	if object != piv.ObjectDiscovery && object != piv.ObjectBiometricGroup {
 		var put wire.PutData
-		if err := tlv.Unmarshal(cmd.Data, &put); err != nil || len(put.Tag) == 0 || len(put.Tag) > 3 {
+		if err := tlv.Unmarshal(cmd.Data, &put); err != nil {
 			return status(iso7816.ErrIncorrectData)
 		}
-		object = 0
-		for _, b := range put.Tag {
-			object = object<<8 | tlv.Tag(b)
+		var ok bool
+		if object, ok = objectTag(put.Tag); !ok {
+			return status(iso7816.ErrIncorrectData)
 		}
 		value = put.Data
 	}

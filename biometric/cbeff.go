@@ -39,6 +39,10 @@ const (
 	FormatMinutiae         = 0x0201 // INCITS 378
 	FormatFacial           = 0x0501 // INCITS 385
 	FormatIris             = 0x0009 // ISO/IEC 19794-6
+
+	// FormatOnCardComparison is the compact card format of ISO/IEC 19794-2
+	// that a BIT names, SP 800-76-2 table 7.
+	FormatOnCardComparison = 0x0005
 )
 
 // The SBH security options of SP 800-76-2 table 14, note 2.

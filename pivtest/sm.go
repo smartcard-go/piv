@@ -33,11 +33,11 @@ const secureMessaging = 0x0C
 // alwaysContactless are the data objects GET DATA reads over the contactless
 // interface without the virtual contact interface, SP 800-73-5 part 1 table 2.
 var alwaysContactless = map[tlv.Tag]bool{
-	piv.ObjectCHUID:                 true,
-	0x5FC101:                        true, // the card authentication certificate
-	piv.ObjectDiscovery:             true,
-	piv.ObjectBiometricGroup:        true,
-	piv.ObjectSecureMessagingSigner: true,
+	piv.ObjectCHUID: true,
+	certificateObject(piv.SlotCardAuthentication): true,
+	piv.ObjectDiscovery:                           true,
+	piv.ObjectBiometricGroup:                      true,
+	piv.ObjectSecureMessagingSigner:               true,
 }
 
 // SetSecureMessagingKey gives the card its secure messaging key, 04, and the
@@ -99,7 +99,9 @@ func (c *Card) SetUpSecureMessaging(alg piv.Algorithm, intermediate bool) *x509.
 	cert := issue(root, rootKey, signerKey.Public())
 
 	cardKey := must(curve.GenerateKey(rand.Reader))
+	c.mu.Lock()
 	subject := c.cardUUID()
+	c.mu.Unlock()
 	issuerID := must(piv.IssuerID(cert.SubjectKeyId))
 	var inter []byte
 	var cvc *piv.CVC
@@ -119,19 +121,9 @@ func (c *Card) SetUpSecureMessaging(alg piv.Algorithm, intermediate bool) *x509.
 	return root
 }
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return v
-}
-
 // cardUUID is the CHUID's Card UUID, or a new one where the card has none.
 func (c *Card) cardUUID() uuid.UUID {
-	c.mu.Lock()
-	value, ok := c.objects[piv.ObjectCHUID]
-	c.mu.Unlock()
-	if ok {
+	if value, ok := c.objects[piv.ObjectCHUID]; ok {
 		if inner, _, err := tlv.Decode(value); err == nil {
 			var ch piv.CHUID
 			if ch.UnmarshalBinary(inner.Value) == nil {
@@ -178,10 +170,10 @@ func issue(root *x509.Certificate, rootKey *ecdsa.PrivateKey, pub any) *x509.Cer
 // Object says the interface opens under secure messaging alone.
 func (c *Card) SetPairingCode(code string, required bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.pairing = newSecret([]byte(code), 0)
 	c.pairingNotRequired = !required
-	c.mu.Unlock()
-	c.Set(piv.PairingCode{Code: code})
+	c.set(piv.PairingCode{Code: code})
 	c.setDiscovery()
 }
 
@@ -192,6 +184,7 @@ func (c *Card) SetPairingCode(code string, required bool) {
 // must be those it holds.
 func (c *Card) SetFinger(ref piv.Reference, minutiae []byte, retries int, least, most byte) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.fingers == nil {
 		c.fingers = make(map[piv.Reference]*finger)
 	}
@@ -200,14 +193,13 @@ func (c *Card) SetFinger(ref piv.Reference, minutiae []byte, retries int, least,
 	for _, r := range []piv.Reference{piv.PrimaryFingerOCC, piv.SecondaryFingerOCC} {
 		if f, ok := c.fingers[r]; ok {
 			bit := biometric.BIT{Reference: byte(r), Header: biometric.BHT{
-				Type: 0x08, FormatOwner: 0x0101, FormatType: 0x0005,
+				Type: byte(biometric.TypeFingerprint), FormatOwner: biometric.OwnerSC37, FormatType: biometric.FormatOnCardComparison,
 				Parameters: &biometric.MatchingParameters{Minutiae: [2]byte{f.least, f.most}},
 			}}
 			group.BITs = append(group.BITs, marshal(&bit))
 		}
 	}
-	c.mu.Unlock()
-	c.Set(group)
+	c.set(group)
 	c.setDiscovery()
 }
 
