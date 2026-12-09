@@ -187,7 +187,7 @@ func objectList(ctx context.Context, cmd *cli.Command) error {
 		return report(cmd, out, func(w io.Writer) error {
 			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 			for _, o := range out {
-				what := map[string]string{"guarded": "the PIN guards it", "empty": "empty"}[o.Status]
+				what := map[string]string{"guarded": "PIN protected", "empty": "empty"}[o.Status]
 				if o.Status == "present" {
 					what = fmt.Sprintf("%d bytes", o.Size)
 				}

@@ -132,7 +132,7 @@ func TestObjectPutGetAndList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"5FC10C key-history 6 bytes", "5FC109 printed-information the PIN guards it", "7E discovery"} {
+	for _, want := range []string{"5FC10C key-history 6 bytes", "5FC109 printed-information PIN protected", "7E discovery"} {
 		if !says(out, want) {
 			t.Errorf("list does not say %q:\n%s", want, out)
 		}
