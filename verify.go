@@ -47,8 +47,8 @@ type VerificationStatus struct {
 	// not be verified again.
 	Verified bool
 
-	// Retries is the number of tries left before the reference blocks, where
-	// the card says: it does not when the reference is verified.
+	// Retries is the number of tries left before the reference blocks, or
+	// -1 where the card does not say, as it does not of a verified one.
 	Retries int
 
 	// Blocked reports that no tries are left.

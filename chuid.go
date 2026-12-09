@@ -1,8 +1,8 @@
 package piv
 
 import (
+	"bytes"
 	"context"
-	"slices"
 	"time"
 	"uuid"
 
@@ -92,7 +92,7 @@ func (c *CHUID) UnmarshalBinary(value []byte) error {
 		return err
 	}
 	*c = *ch
-	c.Raw = append([]byte(nil), value...)
+	c.Raw = bytes.Clone(value)
 	return nil
 }
 
@@ -101,7 +101,7 @@ func parseCHUID(value []byte) (*CHUID, error) {
 	if err := tlv.Unmarshal(value, &w); err != nil {
 		return nil, err
 	}
-	c := CHUID{FASCN: slices.Clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
+	c := CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
 	}

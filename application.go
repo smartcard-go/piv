@@ -46,7 +46,7 @@ func parseApplication(data []byte) (Application, error) {
 	app := Application{Label: t.Label, URL: t.URL}
 	switch {
 	case bytes.HasPrefix(t.PIX, wire.RID): // the whole AID, as some cards give it
-		app.AID = slices.Clone(t.PIX)
+		app.AID = bytes.Clone(t.PIX)
 	case t.Authority != nil:
 		app.AID = slices.Concat(t.Authority.AID, t.PIX)
 	default:

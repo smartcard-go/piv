@@ -2,7 +2,6 @@ package piv
 
 import (
 	"context"
-	"slices"
 
 	"github.com/smartcard-go/iso7816/tlv"
 
@@ -85,7 +84,7 @@ func parseDiscovery(value []byte) (*Discovery, error) {
 	}
 	which, first := w.PINPolicy[0], w.PINPolicy[1]
 	return &Discovery{
-		AID:                   slices.Clone(w.AID),
+		AID:                   clone(w.AID),
 		ApplicationPIN:        which&wire.PolicyApplicationPIN != 0,
 		GlobalPIN:             which&wire.PolicyGlobalPIN != 0,
 		OnCardComparison:      which&wire.PolicyOCC != 0,

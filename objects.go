@@ -1,6 +1,7 @@
 package piv
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/binary"
 	"strings"
@@ -107,12 +108,13 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 	return nil
 }
 
-// clone is b's copy, or nil for an element of no value.
+// clone is a data element's copy, or nil for one of no value, as for an
+// element that is not there. Elsewhere a copy is bytes.Clone's.
 func clone(b []byte) []byte {
 	if len(b) == 0 {
 		return nil
 	}
-	return append([]byte(nil), b...)
+	return bytes.Clone(b)
 }
 
 // PrintedInformation is what is printed on the card, SP 800-73-5 part 1 table
@@ -434,15 +436,7 @@ func (p *PairingCode) UnmarshalBinary(value []byte) error {
 // pairingCode reports whether s is a pairing code: eight ASCII digits, SP
 // 800-73-5 part 2 §2.4.3.
 func pairingCode(s string) bool {
-	if len(s) != 8 {
-		return false
-	}
-	for _, d := range []byte(s) {
-		if d < '0' || d > '9' {
-			return false
-		}
-	}
-	return true
+	return len(s) == lengthPairingCode && digits([]byte(s))
 }
 
 // Fingerprints is the Cardholder Fingerprints object, SP 800-73-5 part 1

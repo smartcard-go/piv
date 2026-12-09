@@ -11,6 +11,8 @@ import (
 )
 
 // Card is the PIV application of a card, selected within one transaction.
+// It is not safe for concurrent use: the card answers one command at a time,
+// and a Card remembers what it has read, such as which PIN comes first.
 type Card struct {
 	ch      *iso7816.Channel
 	app     Application
