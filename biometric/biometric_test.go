@@ -232,9 +232,48 @@ func FuzzParse(f *testing.F) {
 func FuzzParseRecords(f *testing.F) {
 	m, _ := minutiae().MarshalBinary()
 	f.Add(m)
+	for _, b := range facialAndIris() {
+		f.Add(b)
+	}
 	f.Fuzz(func(_ *testing.T, b []byte) {
 		_, _ = biometric.ParseMinutiae(b)
 		_, _ = biometric.ParseFacial(b)
 		_, _ = biometric.ParseIris(b)
 	})
+}
+
+// facialAndIris are a facial record and an iris record, each of one image.
+func facialAndIris() [][]byte {
+	face, _ := (&biometric.Facial{Images: []biometric.FacialImage{{DataType: biometric.ImageJPEG2000, Image: []byte("face")}}}).MarshalBinary()
+	iris, _ := (&biometric.Iris{Images: []biometric.IrisImage{{ImageFormat: biometric.ImageFormatJPEG2000, Image: []byte("iris")}}}).MarshalBinary()
+	return [][]byte{face, iris}
+}
+
+// A facial image block, or an iris representation, whose length is less than
+// its own header's is malformed, and does not panic: a card's biometric is
+// read from what the card sends.
+func TestABlockShorterThanItsHeader(t *testing.T) {
+	for i, b := range facialAndIris() {
+		// The block's length is the 4 bytes that give the length of the rest
+		// of the record, the one block's.
+		at := -1
+		for k := 8; k+4 <= len(b); k++ {
+			if int(binary.BigEndian.Uint32(b[k:])) == len(b)-k {
+				at = k
+			}
+		}
+		if at < 0 {
+			t.Fatalf("record %d: no block length found", i)
+		}
+		bad := bytes.Clone(b)
+		binary.BigEndian.PutUint32(bad[at:], 4)
+		for _, parse := range []func([]byte) error{
+			func(b []byte) error { _, err := biometric.ParseFacial(b); return err },
+			func(b []byte) error { _, err := biometric.ParseIris(b); return err },
+		} {
+			if err := parse(bad); err == nil {
+				t.Errorf("record %d with a 4-byte block parsed", i)
+			}
+		}
+	}
 }

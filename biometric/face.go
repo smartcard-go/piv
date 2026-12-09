@@ -115,6 +115,9 @@ func ParseFacial(b []byte) (*Facial, error) {
 		if _, err := binary.Decode(b, binary.BigEndian, &info); err != nil || int(info.BlockLength) > len(b) {
 			return nil, fmt.Errorf("%w: a facial image is cut short", ErrMalformed)
 		}
+		if int(info.BlockLength) < binary.Size(info) {
+			return nil, fmt.Errorf("%w: a facial image block of %d bytes, shorter than its own information", ErrMalformed, info.BlockLength)
+		}
 		block, rest := b[:info.BlockLength], b[info.BlockLength:]
 		img, err := parseFacialImage(block, info)
 		if err != nil {

@@ -129,6 +129,9 @@ func ParseIris(b []byte) (*Iris, error) {
 		if _, err := binary.Decode(b, binary.BigEndian, &rh); err != nil || int(rh.Length) > len(b) {
 			return nil, fmt.Errorf("%w: an iris representation is cut short", ErrMalformed)
 		}
+		if int(rh.Length) < binary.Size(rh) {
+			return nil, fmt.Errorf("%w: an iris representation of %d bytes, shorter than its own header", ErrMalformed, rh.Length)
+		}
 		img, err := parseIrisImage(b[:rh.Length], rh)
 		if err != nil {
 			return nil, err
