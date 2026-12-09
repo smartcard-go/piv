@@ -135,18 +135,25 @@ func (c *Card) ResetRetryCounter(ctx context.Context, puk, newPIN []byte) error 
 
 // PrimaryPIN is the PIN to ask the cardholder for: the Global PIN where the
 // Discovery Object says the card has one and puts it first, else the
-// application PIN, which every card has.
+// application PIN, which every card has. The Card reads the Discovery Object
+// once, and again only after it puts a new one.
 func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
+	if c.known {
+		return c.primary, nil
+	}
 	d, err := c.Discovery(ctx)
 	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
-		return ApplicationPIN, nil
+	case errors.Is(err, ErrNotFound):
+		c.primary = ApplicationPIN
 	case err != nil:
 		return 0, err
 	case d.GlobalPIN && d.GlobalPINPrimary:
-		return GlobalPIN, nil
+		c.primary = GlobalPIN
+	default:
+		c.primary = ApplicationPIN
 	}
-	return ApplicationPIN, nil
+	c.known = true
+	return c.primary, nil
 }
 
 // VerifyFinger presents a finger's minutiae for on-card comparison with

@@ -1,6 +1,12 @@
 package piv_test
 
 import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -221,5 +227,51 @@ func TestSelectingAnUnknownAIDLeavesTheStatus(t *testing.T) {
 	}
 	if !card.Verified(piv.ApplicationPIN) {
 		t.Error("the security status was lost")
+	}
+}
+
+// A key that wants the PIN each time reads the Discovery Object once, not
+// each time it signs; and again after a new one is put.
+func TestThePrimaryPINIsReadOnce(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.SetKey(piv.SlotSignature, priv)
+	var reads int
+	counted := transmitFunc(func(ctx context.Context, command []byte) ([]byte, error) {
+		if len(command) > 8 && command[1] == piv.INSGetData && command[7] == 0x7E { // 5C 01 7E
+			reads++
+		}
+		return card.Transmit(ctx, command)
+	})
+	c, err := piv.Select(t.Context(), counted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := c.KeyFor(piv.SlotSignature, priv.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := piv.WithPIN(func(piv.Reference) ([]byte, error) { return []byte("123456"), nil })
+	digest := sha256.Sum256([]byte("message"))
+	for range 3 {
+		if _, err := key.Sign(t.Context(), digest[:], crypto.SHA256, ask); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the Discovery Object read %d times, want once", reads)
+	}
+	if err := c.AuthenticateAdministrator(t.Context(), piv.AES128, pivtest.DefaultAdministrationKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Put(t.Context(), &piv.Discovery{AID: []byte{0xA0}, ApplicationPIN: true, GlobalPIN: true, GlobalPINPrimary: true}); err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := c.PrimaryPIN(t.Context()); err != nil || ref != piv.GlobalPIN || reads != 2 {
+		t.Errorf("PrimaryPIN after a new Discovery Object = %v, %v, %d reads", ref, err, reads)
 	}
 }

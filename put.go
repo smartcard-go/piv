@@ -31,6 +31,9 @@ func (c *Card) PutObject(ctx context.Context, object Tag, value []byte) error {
 		}
 	}
 	cmd := iso7816.Command{INS: wire.INSPutData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data}
+	if object == ObjectDiscovery {
+		c.known = false // PrimaryPIN reads it again
+	}
 	if _, err := c.ch.Send(ctx, cmd); err != nil {
 		return errorf("put object %v: %w", object, err)
 	}
