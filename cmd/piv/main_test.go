@@ -115,17 +115,23 @@ func TestInfoFindsTheReaderWithAPIVApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"PIV AID A000000308000010000100 (application version 1.0)",
 		"Card UUID 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		"CHUID expires 2030-01-01; not signed",
 		"application PIN 3 tries left",
 		"SLOT PURPOSE KEY EXPIRES SUBJECT",
 		"9A PIV authentication ECC P-256 " + certificateExpiry().Format(time.DateOnly) + " CN=alice",
-		"9C digital signature no certificate",
+		"9C digital signature - - no certificate",
 	} {
 		if !says(out, want) {
 			t.Errorf("info does not say %q:\n%s", want, out)
 		}
+	}
+	if says(out, "PIV AID") {
+		t.Errorf("info says the AID, which every card has, without --verbose:\n%s", out)
+	}
+	out, err = execute(t, "--verbose", "info")
+	if err != nil || !says(out, "PIV AID A000000308000010000100 (application version 1.0)") {
+		t.Errorf("info --verbose: %v\n%s", err, out)
 	}
 }
 
@@ -135,7 +141,7 @@ func TestInfoOfANewCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"CHUID none", "9A PIV authentication no certificate"} {
+	for _, want := range []string{"CHUID none", "9A PIV authentication - - no certificate"} {
 		if !says(out, want) {
 			t.Errorf("info does not say %q:\n%s", want, out)
 		}

@@ -174,7 +174,7 @@ func TestInfoShowsTheTriesLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !says(out, "Access NAME STATUS DETAILS application PIN 3 tries left") {
+	if !says(out, "Access NAME STATUS application PIN 3 tries left") {
 		t.Errorf("info:\n%s", out)
 	}
 }

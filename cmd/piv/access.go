@@ -298,13 +298,14 @@ func accessOf(ctx context.Context, c *piv.Card) (accessJSON, error) {
 
 // rows writes a row for each PIN and finger, under a header.
 func (a *accessJSON) rows(s *sheet) {
-	s.header("name", "status", "details")
+	rows := make([][3]string, 0, len(a.PINs)+len(a.Fingers))
+	details := false
 	for _, p := range a.PINs {
 		note := ""
 		if p.Primary && len(a.PINs) > 1 {
 			note = "asked for first"
 		}
-		s.row(p.Name, tries(p.Verified, p.Blocked, p.Retries), note)
+		rows = append(rows, [3]string{p.Name, tries(p.Verified, p.Blocked, p.Retries), note})
 	}
 	for _, f := range a.Fingers {
 		var note []string
@@ -314,7 +315,18 @@ func (a *accessJSON) rows(s *sheet) {
 		if f.Most > 0 {
 			note = append(note, fmt.Sprintf("%d to %d minutiae", f.Least, f.Most))
 		}
-		s.row(f.Name, tries(f.Verified, f.Blocked, f.Retries), strings.Join(note, ", "))
+		rows = append(rows, [3]string{f.Name, tries(f.Verified, f.Blocked, f.Retries), strings.Join(note, ", ")})
+	}
+	for _, r := range rows {
+		details = details || r[2] != ""
+	}
+	if details { // a column no row fills goes unnamed
+		s.header("name", "status", "details")
+	} else {
+		s.header("name", "status")
+	}
+	for _, r := range rows {
+		s.row(r[:]...)
 	}
 }
 

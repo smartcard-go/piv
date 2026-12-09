@@ -241,7 +241,7 @@ func info(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, report(cmd, &in, in.write)
+		return struct{}{}, report(cmd, &in, func(w io.Writer) error { return in.write(w, verbose(cmd)) })
 	})
 	return err
 }
@@ -318,13 +318,18 @@ func (s *signatureJSON) String() string {
 }
 
 // write writes the description: the card, what guards it, and its slots.
-func (in *infoJSON) write(w io.Writer) error {
+//
+// The AID, the same on every PIV card, and the algorithms the card lists,
+// which a card may list but a few of, are shown with verbose.
+func (in *infoJSON) write(w io.Writer, verbose bool) error {
 	now := time.Now()
 	s := newSheet(w)
 	s.row("Reader", in.Reader)
-	s.row("PIV AID", strings.ToUpper(in.AID)+" (application version "+in.Version+")")
-	if len(in.Algorithms) > 0 {
-		s.row("Algorithms", strings.Join(in.Algorithms, ", "))
+	if verbose {
+		s.row("PIV AID", strings.ToUpper(in.AID)+" (application version "+in.Version+")")
+		if len(in.Algorithms) > 0 {
+			s.row("Algorithms listed", strings.Join(in.Algorithms, ", "))
+		}
 	}
 	if ch := in.CHUID; ch == nil {
 		s.row("CHUID", "none")
@@ -369,7 +374,9 @@ func (in *infoJSON) write(w io.Writer) error {
 			// The subject last: it is as long as the issuer made it.
 			s.row(ref, c.Name, c.Algorithm, expiresCell(c.NotAfter, now), c.Subject)
 		case slices.Contains(mainSlots, sl):
-			s.row(ref, nameWithoutCode(sl), "no certificate")
+			// PIV reads a key's algorithm and expiry from its certificate
+			// alone: without one, the slot may hold a key or not.
+			s.row(ref, nameWithoutCode(sl), "-", "-", "no certificate")
 		}
 	}
 	return s.flush()
