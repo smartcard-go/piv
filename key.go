@@ -39,7 +39,7 @@ type Key struct {
 
 // Key is the key in slot s, whose public key and algorithm are those of the
 // slot's certificate. A slot without a certificate fails with
-// [iso7816.ErrFileNotFound]: use [Card.KeyFor] with a public key known from
+// [ErrNotFound]: use [Card.KeyFor] with a public key known from
 // elsewhere, such as from generating the key.
 func (c *Card) Key(ctx context.Context, s Slot) (*Key, error) {
 	cert, err := c.Certificate(ctx, s)
@@ -117,7 +117,7 @@ func (s Slot) forSigning() bool {
 // The signature is checked against the key's public key before it is
 // returned, so a slot whose key is not the one its certificate names fails
 // rather than signing wrongly. A key the card wants a PIN for fails with
-// [iso7816.ErrSecurityNotSatisfied], unless [WithPIN] gives it.
+// [ErrSecurityNotSatisfied], unless [WithPIN] gives it.
 func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
 	if !k.slot.forSigning() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)

@@ -43,13 +43,13 @@ type CHUID struct {
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
-// an error matching [iso7816.ErrFileNotFound].
+// an error matching [ErrNotFound].
 func (c *Card) CHUID(ctx context.Context) (*CHUID, error) {
 	return c.Get[CHUID](ctx)
 }
 
 // Tag is the CHUID's.
-func (CHUID) Tag() tlv.Tag { return ObjectCHUID }
+func (CHUID) Tag() Tag { return ObjectCHUID }
 
 // MarshalBinary writes the CHUID's data elements, SP 800-73-5 part 1 table
 // 10. A CHUID without a FASC-N gets 25 bytes of zeros, since the element is

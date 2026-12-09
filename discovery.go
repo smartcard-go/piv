@@ -37,7 +37,7 @@ func (c *Card) Discovery(ctx context.Context) (*Discovery, error) {
 }
 
 // Tag is the Discovery Object's.
-func (Discovery) Tag() tlv.Tag { return ObjectDiscovery }
+func (Discovery) Tag() Tag { return ObjectDiscovery }
 
 // MarshalBinary writes the AID and the PIN usage policy, SP 800-73-5 part 1
 // table 19 and §3.3.2.

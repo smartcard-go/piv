@@ -19,8 +19,8 @@ import (
 //
 // The card wants the administrator authenticated, with
 // [Card.AuthenticateAdministrator]; without, PUT DATA fails with
-// [iso7816.ErrSecurityNotSatisfied].
-func (c *Card) PutObject(ctx context.Context, object tlv.Tag, value []byte) error {
+// [ErrSecurityNotSatisfied].
+func (c *Card) PutObject(ctx context.Context, object Tag, value []byte) error {
 	var data []byte
 	if w := wrapper(object); w != wire.TagData {
 		data = tlv.Append(nil, w, value)

@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smartcard-go/iso7816"
-
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/pivtest"
 )
@@ -100,9 +98,24 @@ func TestErrorsSayPIVOnce(t *testing.T) {
 			t.Errorf("%s: %q says piv: other than once, first", tc.name, tc.err)
 		}
 	}
-	if !errors.Is(second(c.Get[piv.KeyHistory](ctx)), piv.ErrEmpty) || !errors.Is(second(c.Get[piv.KeyHistory](ctx)), iso7816.ErrFileNotFound) {
+	if !errors.Is(second(c.Get[piv.KeyHistory](ctx)), piv.ErrEmpty) || !errors.Is(second(c.Get[piv.KeyHistory](ctx)), piv.ErrNotFound) {
 		t.Error("an empty object is not ErrEmpty and ErrNotFound")
 	}
 }
 
 func second2[T, U any](_ T, _ U, err error) error { return err }
+
+// A program tells the card's refusals apart with this package alone.
+func TestTheCardsRefusalsByThisPackagesNames(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	c := selected(t, card)
+	if _, err := c.Certificate(t.Context(), piv.SlotAuthentication); !errors.Is(err, piv.ErrNotFound) {
+		t.Errorf("an empty slot: %v", err)
+	}
+	err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("654321"))
+	s, ok := errors.AsType[piv.Status](err)
+	if n, wrong := s.RetriesLeft(); !ok || !wrong || n != 2 || !errors.Is(err, piv.ErrVerificationFailed) {
+		t.Errorf("a wrong PIN: %v", err)
+	}
+}

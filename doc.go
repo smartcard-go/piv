@@ -2,7 +2,7 @@
 // or security key: the application's properties, its Discovery Object and
 // CHUID, and the certificates in its key slots.
 //
-//	card, err := piv.Select(ctx, tx) // tx is a *pcsc.Tx, or any iso7816.Transmitter
+//	card, err := piv.Select(ctx, tx) // tx is a *pcsc.Tx, or any Transmitter
 //	cert, err := card.Certificate(ctx, piv.SlotAuthentication)
 //
 // A [Card] lives as long as the transaction it was selected in: keep every call

@@ -43,8 +43,8 @@ func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 //
 // Writing to the card, with PUT DATA and GENERATE ASYMMETRIC KEY PAIR, needs
 // the administrator authenticated, for the rest of the transaction. A card
-// that does not know the key fails with [iso7816.ErrSecurityNotSatisfied]; one
-// whose key is of another algorithm, with [iso7816.ErrIncorrectP1P2]; one that
+// that does not know the key fails with [ErrSecurityNotSatisfied]; one
+// whose key is of another algorithm, with [ErrIncorrectP1P2]; one that
 // does not prove it knows the key, with [ErrAdministratorNotAuthenticated].
 func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key []byte) error {
 	block, err := administrationCipher(alg, key)

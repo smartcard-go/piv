@@ -20,7 +20,7 @@ import (
 const maxCertificate = 1 << 20
 
 // Certificate is the certificate in slot s. A slot without one fails with an
-// error matching [iso7816.ErrFileNotFound].
+// error matching [ErrNotFound].
 func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, error) {
 	object, ok := s.CertificateObject()
 	if !ok {

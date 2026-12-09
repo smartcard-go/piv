@@ -37,7 +37,7 @@ cert, err := conn.Do(ctx, func(tx *pcsc.Tx) (*x509.Certificate, error) {
 
 Keep every call on a `Card` inside the transaction it was selected in, so that
 no other application changes the card between them. A slot without a
-certificate is `iso7816.ErrFileNotFound`, as the card answers; a compressed
+certificate is `piv.ErrNotFound`, as the card answers; a compressed
 certificate (CertInfo's compression bit) is inflated.
 
 ### Every certificate on the card
@@ -71,9 +71,9 @@ defer clear(pin)
 
 ref, err := card.PrimaryPIN(ctx) // the Global PIN, where Discovery puts it first
 err = card.Verify(ctx, ref, pin)
-if s, ok := errors.AsType[iso7816.Status](err); ok {
+if s, ok := errors.AsType[piv.Status](err); ok {
 	if n, wrong := s.RetriesLeft(); wrong {
-		fmt.Println(n, "tries left") // 0 is blocked: iso7816.ErrAuthenticationBlocked
+		fmt.Println(n, "tries left") // 0 is blocked: piv.ErrBlocked
 	}
 }
 

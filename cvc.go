@@ -61,19 +61,19 @@ const (
 
 // The elements of a CVC, tables 19 and 20, in the order they come.
 const (
-	tagCVC            tlv.Tag = 0x7F21
-	tagCVCProfile     tlv.Tag = 0x5F29
-	tagCVCIssuer      tlv.Tag = 0x42
-	tagCVCSubject     tlv.Tag = 0x5F20
-	tagCVCPublicKey   tlv.Tag = 0x7F49
-	tagCVCAlgorithm   tlv.Tag = 0x06
-	tagCVCPoint       tlv.Tag = 0x86
-	tagCVCRole        tlv.Tag = 0x5F4C
-	tagCVCSignature   tlv.Tag = 0x5F37
-	cvcProfile                = 0x80 // the credential profile identifier
-	cvcIssuerLength           = 8
-	cardSubjectLength         = 16 // the Card UUID
-	rootSubjectLength         = 8
+	tagCVC            Tag = 0x7F21
+	tagCVCProfile     Tag = 0x5F29
+	tagCVCIssuer      Tag = 0x42
+	tagCVCSubject     Tag = 0x5F20
+	tagCVCPublicKey   Tag = 0x7F49
+	tagCVCAlgorithm   Tag = 0x06
+	tagCVCPoint       Tag = 0x86
+	tagCVCRole        Tag = 0x5F4C
+	tagCVCSignature   Tag = 0x5F37
+	cvcProfile            = 0x80 // the credential profile identifier
+	cvcIssuerLength       = 8
+	cardSubjectLength     = 16 // the Card UUID
+	rootSubjectLength     = 8
 )
 
 var (
@@ -113,7 +113,7 @@ func ParseCVC(b []byte) (*CVC, error) {
 	}
 	c := &CVC{Raw: bytes.Clone(b)}
 	body := outer.Value
-	next := func(want tlv.Tag) ([]byte, error) {
+	next := func(want Tag) ([]byte, error) {
 		t, after, err := tlv.Decode(body)
 		if err != nil {
 			return nil, err
@@ -133,7 +133,7 @@ func ParseCVC(b []byte) (*CVC, error) {
 	return c, nil
 }
 
-func (c *CVC) parse(next func(tlv.Tag) ([]byte, error), signedEnd func()) error {
+func (c *CVC) parse(next func(Tag) ([]byte, error), signedEnd func()) error {
 	profile, err := next(tagCVCProfile)
 	if err != nil {
 		return err

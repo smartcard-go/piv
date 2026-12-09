@@ -53,7 +53,7 @@ var errUnsigned = errorf("%w: the object is not signed", ErrSignature)
 // signedContent is what the signature of an object signs: its elements,
 // each with its tag and length as the card holds them, without those tagged
 // drop, and without the padding ISO/IEC 7816-4 allows between them.
-func signedContent(value []byte, drop ...tlv.Tag) ([]byte, error) {
+func signedContent(value []byte, drop ...Tag) ([]byte, error) {
 	var out []byte
 	for b := trimPadding(value); len(b) > 0; b = trimPadding(b) {
 		obj, rest, err := tlv.Decode(b)
@@ -102,7 +102,7 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 		return nil, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	var contents [][]byte
-	for _, drop := range [][]tlv.Tag{{tagCHUIDSignature}, {tagCHUIDSignature, tagErrorDetection}} {
+	for _, drop := range [][]Tag{{tagCHUIDSignature}, {tagCHUIDSignature, tagErrorDetection}} {
 		content, err := signedContent(value, drop...)
 		if err != nil {
 			return nil, nil, errorf("%w: %w", ErrSignature, err)
@@ -128,8 +128,8 @@ func (c CHUID) matchesRaw() error { //nolint:gocritic // a value receiver, as a 
 // The CHUID's signature and every object's error detection code, part 1
 // tables 10 to 44.
 const (
-	tagCHUIDSignature tlv.Tag = 0x3E
-	tagErrorDetection tlv.Tag = 0xFE
+	tagCHUIDSignature Tag = 0x3E
+	tagErrorDetection Tag = 0xFE
 )
 
 // verifyProfile checks a detached SignedData of contentType over one of

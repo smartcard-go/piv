@@ -20,9 +20,9 @@ type Card struct {
 
 // Select selects the PIV application on the card behind t, a *pcsc.Tx or any
 // other Transmitter, and reads what it reports about itself. A card without one
-// fails with [iso7816.ErrFileNotFound]. The options are the Channel's: give
-// [iso7816.WithExtendedLength] for a card that takes extended commands.
-func Select(ctx context.Context, t iso7816.Transmitter, opts ...iso7816.Option) (*Card, error) {
+// fails with [ErrNotFound]. The options are the Channel's: give
+// [WithExtendedLength] for a card that takes extended commands.
+func Select(ctx context.Context, t Transmitter, opts ...ChannelOption) (*Card, error) {
 	ch := iso7816.NewChannel(t, opts...)
 	resp, err := ch.Send(ctx, iso7816.Select(wire.AID))
 	if err != nil {
@@ -46,23 +46,23 @@ func (c *Card) Channel() *iso7816.Channel { return c.ch }
 // certificate of each key slot is [Slot.CertificateObject]. The card releases
 // those marked PIN only after the PIN is verified.
 const (
-	ObjectCapability            tlv.Tag = 0x5FC107 // Card Capability Container
-	ObjectCHUID                 tlv.Tag = 0x5FC102 // Card Holder Unique Identifier
-	ObjectFingerprints          tlv.Tag = 0x5FC103 // Cardholder Fingerprints (PIN)
-	ObjectSecurityObject        tlv.Tag = 0x5FC106 // Security Object
-	ObjectFacialImage           tlv.Tag = 0x5FC108 // Cardholder Facial Image (PIN)
-	ObjectPrintedInformation    tlv.Tag = 0x5FC109 // Printed Information (PIN)
-	ObjectDiscovery             tlv.Tag = 0x7E     // Discovery Object
-	ObjectKeyHistory            tlv.Tag = 0x5FC10C // Key History Object
-	ObjectIrisImages            tlv.Tag = 0x5FC121 // Cardholder Iris Images (PIN)
-	ObjectBiometricGroup        tlv.Tag = 0x7F61   // Biometric Information Templates Group Template
-	ObjectSecureMessagingSigner tlv.Tag = 0x5FC122 // Secure Messaging Certificate Signer
-	ObjectPairingCode           tlv.Tag = 0x5FC123 // Pairing Code Reference Data Container (PIN)
+	ObjectCapability            Tag = 0x5FC107 // Card Capability Container
+	ObjectCHUID                 Tag = 0x5FC102 // Card Holder Unique Identifier
+	ObjectFingerprints          Tag = 0x5FC103 // Cardholder Fingerprints (PIN)
+	ObjectSecurityObject        Tag = 0x5FC106 // Security Object
+	ObjectFacialImage           Tag = 0x5FC108 // Cardholder Facial Image (PIN)
+	ObjectPrintedInformation    Tag = 0x5FC109 // Printed Information (PIN)
+	ObjectDiscovery             Tag = 0x7E     // Discovery Object
+	ObjectKeyHistory            Tag = 0x5FC10C // Key History Object
+	ObjectIrisImages            Tag = 0x5FC121 // Cardholder Iris Images (PIN)
+	ObjectBiometricGroup        Tag = 0x7F61   // Biometric Information Templates Group Template
+	ObjectSecureMessagingSigner Tag = 0x5FC122 // Secure Messaging Certificate Signer
+	ObjectPairingCode           Tag = 0x5FC123 // Pairing Code Reference Data Container (PIN)
 )
 
 // wrapper is the tag GET DATA answers an object in: its own for the Discovery
 // Object and the BIT Group Template, 53 for every other.
-func wrapper(object tlv.Tag) tlv.Tag {
+func wrapper(object Tag) Tag {
 	switch object {
 	case ObjectDiscovery, ObjectBiometricGroup:
 		return object
@@ -71,15 +71,15 @@ func wrapper(object tlv.Tag) tlv.Tag {
 }
 
 // ErrEmpty is a data object that is there but holds nothing a reader can use.
-// It matches [iso7816.ErrFileNotFound], as a missing one does.
+// It matches [ErrNotFound], as a missing one does.
 var ErrEmpty error = errEmpty{}
 
 // Read reads a data object with GET DATA and returns what parse makes of its
 // value: the contents of its 53 wrapper, or of the 7E or 7F61 that the
 // Discovery Object and the BIT Group Template come in. A
-// missing object fails with [iso7816.ErrFileNotFound], and one the card guards
-// with [iso7816.ErrSecurityNotSatisfied]. The value aliases the card's answer.
-func (c *Card) Read[T any](ctx context.Context, object tlv.Tag, parse func(value []byte) (T, error)) (T, error) {
+// missing object fails with [ErrNotFound], and one the card guards
+// with [ErrSecurityNotSatisfied]. The value aliases the card's answer.
+func (c *Card) Read[T any](ctx context.Context, object Tag, parse func(value []byte) (T, error)) (T, error) {
 	var zero T
 	value, err := c.read(ctx, object)
 	if err != nil {
@@ -93,11 +93,11 @@ func (c *Card) Read[T any](ctx context.Context, object tlv.Tag, parse func(value
 }
 
 // Object reads a data object's value as bytes: Read with no parsing.
-func (c *Card) Object(ctx context.Context, object tlv.Tag) ([]byte, error) {
+func (c *Card) Object(ctx context.Context, object Tag) ([]byte, error) {
 	return c.read(ctx, object)
 }
 
-func (c *Card) read(ctx context.Context, object tlv.Tag) ([]byte, error) {
+func (c *Card) read(ctx context.Context, object Tag) ([]byte, error) {
 	data, err := tlv.Marshal(wire.GetData{Tag: tagBytes(object)})
 	if err != nil {
 		return nil, err
@@ -123,7 +123,7 @@ func (c *Card) read(ctx context.Context, object tlv.Tag) ([]byte, error) {
 }
 
 // tagBytes is a tag's encoding, as GET DATA names it.
-func tagBytes(t tlv.Tag) []byte {
+func tagBytes(t Tag) []byte {
 	switch {
 	case t > 0xFFFFFF:
 		return []byte{byte(t >> 24), byte(t >> 16), byte(t >> 8), byte(t)}

@@ -6,15 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/smartcard-go/iso7816/tlv"
 )
 
 // DataObject is a data object of SP 800-73-5 part 1 as a Go type: it names
 // its tag, and its MarshalBinary and UnmarshalBinary are its value, without
 // the 53 (or 7E, 7F61) GET DATA and PUT DATA wrap it in.
 type DataObject interface {
-	Tag() tlv.Tag
+	Tag() Tag
 	encoding.BinaryMarshaler
 }
 
@@ -30,8 +28,8 @@ type dataObject[T any] interface {
 //
 //	history, err := card.Get[piv.KeyHistory](ctx)
 //
-// A missing object fails with [iso7816.ErrFileNotFound], and one the card
-// guards with [iso7816.ErrSecurityNotSatisfied].
+// A missing object fails with [ErrNotFound], and one the card
+// guards with [ErrSecurityNotSatisfied].
 //
 // An object that departs from part 1 but can still be read, such as one that
 // leaves a mandatory element out, is returned as far as it goes, with no
@@ -66,7 +64,7 @@ var ErrNonconformant = errors.New("the object is not as SP 800-73-5 part 1 has i
 
 // NonconformantError says how an object departs from SP 800-73-5 part 1.
 type NonconformantError struct {
-	Object   tlv.Tag
+	Object   Tag
 	Problems []string // such as "employee affiliation (02) is missing"
 }
 
@@ -101,7 +99,7 @@ func (c conformed) conformance() error {
 
 // conformance collects how an object departs from part 1.
 type conformance struct {
-	object   tlv.Tag
+	object   Tag
 	problems []string
 }
 

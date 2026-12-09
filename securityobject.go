@@ -51,7 +51,7 @@ var securityHashes = map[crypto.Hash]asn1.ObjectIdentifier{
 
 // containers are the container IDs of SP 800-73-5 part 1 table 2, by the
 // tag the card names each object by.
-var containers = map[uint16]tlv.Tag{
+var containers = map[uint16]Tag{
 	0xDB00: ObjectCapability,
 	0x3000: ObjectCHUID,
 	0x0101: 0x5FC105, // X.509 Certificate for PIV Authentication
@@ -72,12 +72,12 @@ var containers = map[uint16]tlv.Tag{
 
 func init() {
 	for n := range lastRetired - firstRetired + 1 {
-		containers[0x1001+uint16(n)] = 0x5FC10D + tlv.Tag(n) // the retired key management certificates
+		containers[0x1001+uint16(n)] = 0x5FC10D + Tag(n) // the retired key management certificates
 	}
 }
 
 // containerOf is the container ID of the object tagged t.
-func containerOf(t tlv.Tag) (uint16, bool) {
+func containerOf(t Tag) (uint16, bool) {
 	for id, tag := range containers {
 		if tag == t {
 			return id, true
@@ -88,7 +88,7 @@ func containerOf(t tlv.Tag) (uint16, bool) {
 
 // ObjectHash is the hash the Security Object holds of a data object.
 type ObjectHash struct {
-	Object tlv.Tag
+	Object Tag
 	Hash   []byte
 }
 
@@ -138,7 +138,7 @@ func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error
 
 // ContainerObject is the object of a container ID of SP 800-73-5 part 1
 // table 2, such as 3000, the CHUID.
-func ContainerObject(id uint16) (tlv.Tag, bool) {
+func ContainerObject(id uint16) (Tag, bool) {
 	t, ok := containers[id]
 	return t, ok
 }
@@ -179,7 +179,7 @@ func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, 
 // The objects the PIN guards, such as the Printed Information, are read too:
 // verify the PIN first. Whether an object's hash is of its value or of the
 // value in its 53, the standards leave open, so either is taken.
-func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions) ([]tlv.Tag, error) {
+func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions) ([]Tag, error) {
 	chuid, err := c.CHUID(ctx)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions
 	if err != nil {
 		return nil, errorf("the Security Object: %w", err)
 	}
-	checked := make([]tlv.Tag, 0, len(hashes))
+	checked := make([]Tag, 0, len(hashes))
 	for _, oh := range hashes {
 		value, err := c.Object(ctx, oh.Object)
 		if err != nil {
@@ -227,14 +227,14 @@ func hashedAs(h crypto.Hash, want []byte, encodings ...[]byte) bool {
 // their container IDs, hashed with h, the LDS Security Object signed by key,
 // the CHUID's content signing key, whose certificate cert is left out, being
 // in the CHUID.
-func NewSecurityObject(objects map[tlv.Tag][]byte, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (*SecurityObject, error) {
+func NewSecurityObject(objects map[Tag][]byte, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (*SecurityObject, error) {
 	oid, ok := securityHashes[h]
 	if !ok {
 		return nil, errorf("a Security Object hashed with %v, which SP 800-78-5 does not list", h)
 	}
 	type entry struct {
 		container uint16
-		tag       tlv.Tag
+		tag       Tag
 	}
 	var entries []entry
 	for _, t := range slices.Sorted(maps.Keys(objects)) {

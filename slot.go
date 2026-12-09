@@ -5,8 +5,6 @@ import (
 	"iter"
 	"strconv"
 	"strings"
-
-	"github.com/smartcard-go/iso7816/tlv"
 )
 
 // Slot is a key reference: a slot that holds a key, and the certificate that
@@ -72,7 +70,7 @@ func KeyEstablishmentSlots() iter.Seq[Slot] {
 
 // CertificateObject is the data object that holds the slot's certificate, for
 // [Card.Read] or [Card.Object].
-func (s Slot) CertificateObject() (tlv.Tag, bool) {
+func (s Slot) CertificateObject() (Tag, bool) {
 	switch s {
 	case SlotAuthentication:
 		return 0x5FC105, true
@@ -84,7 +82,7 @@ func (s Slot) CertificateObject() (tlv.Tag, bool) {
 		return 0x5FC101, true
 	}
 	if s >= firstRetired && s <= lastRetired {
-		return 0x5FC10D + tlv.Tag(s-firstRetired), true
+		return 0x5FC10D + Tag(s-firstRetired), true
 	}
 	return 0, false
 }

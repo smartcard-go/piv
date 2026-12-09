@@ -17,15 +17,15 @@ import (
 // The pairing code is verified under secure messaging, on a
 // [SecureSession]'s Card: it opens the virtual contact interface, over which
 // the PIN can be verified and the keys used contactless. A wrong pairing code
-// fails with an error matching [iso7816.ErrAuthenticationFailed], 6300: it
+// fails with an error matching [ErrAuthenticationFailed], 6300: it
 // has no retry counter.
 //
-// A wrong PIN fails with an error matching [iso7816.ErrVerificationFailed],
-// whose [iso7816.Status.RetriesLeft] says how many tries remain; a blocked one,
+// A wrong PIN fails with an error matching [ErrVerificationFailed],
+// whose [Status.RetriesLeft] says how many tries remain; a blocked one,
 // or one the card will not try over the contactless interface, with
-// [iso7816.ErrAuthenticationBlocked]; and a reference the card does not have,
+// [ErrBlocked]; and a reference the card does not have,
 // such as a Global PIN where the Discovery Object names none, with
-// [iso7816.ErrReferenceDataNotFound].
+// [ErrReferenceDataNotFound].
 func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
 	if ref == PUK {
 		return errorf("%w: VERIFY does not take the PUK", ErrWrongReference)
@@ -98,7 +98,7 @@ func (c *Card) ResetSecurityStatus(ctx context.Context, ref Reference) error {
 // ChangeReferenceData replaces a PIN or the PUK, given its current value, as
 // SP 800-73-5 part 2 §3.2.2 has it. A wrong current value fails as [Card.Verify]
 // does, and costs a try; a new value the card does not accept, as
-// [iso7816.ErrIncorrectData], and costs none.
+// [ErrIncorrectData], and costs none.
 func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, next []byte) error {
 	data, err := appendReferenceData(make([]byte, 0, 2*maxPIN), ref, current)
 	if err == nil {
@@ -116,7 +116,7 @@ func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, 
 
 // ResetRetryCounter unblocks the application PIN with the PUK and sets it to
 // newPIN, as SP 800-73-5 part 2 §3.2.3 has it. A wrong PUK fails with an error
-// matching [iso7816.ErrVerificationFailed] and costs one of the PUK's tries.
+// matching [ErrVerificationFailed] and costs one of the PUK's tries.
 // The PIN's security status is unchanged: verify the new PIN to use it.
 func (c *Card) ResetRetryCounter(ctx context.Context, puk, newPIN []byte) error {
 	data, err := appendReferenceData(make([]byte, 0, lengthPUK+maxPIN), PUK, puk)
@@ -154,7 +154,7 @@ func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
 // §3.2.1.2: the authentication data of SP 800-76-2 §5.5.2, 3 bytes a
 // minutia, as many as the finger's BIT, in the BIT Group Template, allows.
 // The card compares it to the finger it holds. A finger that does not match
-// fails as a wrong PIN does, with [iso7816.ErrVerificationFailed].
+// fails as a wrong PIN does, with [ErrVerificationFailed].
 //
 // Over the contactless interface the card takes it under secure messaging
 // alone, on a [SecureSession]'s Card.

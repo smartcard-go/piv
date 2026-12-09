@@ -42,7 +42,7 @@ type CapabilityContainer struct {
 }
 
 // Tag is the Card Capability Container's.
-func (CapabilityContainer) Tag() tlv.Tag { return ObjectCapability }
+func (CapabilityContainer) Tag() Tag { return ObjectCapability }
 
 // MarshalBinary writes every element of table 9, the empty ones included.
 func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject, as every other is
@@ -130,7 +130,7 @@ type PrintedInformation struct {
 }
 
 // Tag is the Printed Information's.
-func (PrintedInformation) Tag() tlv.Tag { return ObjectPrintedInformation }
+func (PrintedInformation) Tag() Tag { return ObjectPrintedInformation }
 
 // MarshalBinary writes the elements of table 15. One without an expiry
 // date fails, since the element is mandatory.
@@ -231,7 +231,7 @@ type KeyHistory struct {
 }
 
 // Tag is the Key History Object's.
-func (KeyHistory) Tag() tlv.Tag { return ObjectKeyHistory }
+func (KeyHistory) Tag() Tag { return ObjectKeyHistory }
 
 // MarshalBinary writes the elements of table 20, checking footnote 25: a URL
 // where some certificates are off the card, and none where the card holds no
@@ -301,7 +301,7 @@ type SecurityObject struct {
 }
 
 // Tag is the Security Object's.
-func (SecurityObject) Tag() tlv.Tag { return ObjectSecurityObject }
+func (SecurityObject) Tag() Tag { return ObjectSecurityObject }
 
 // MarshalBinary writes the elements of table 13.
 func (s SecurityObject) MarshalBinary() ([]byte, error) {
@@ -341,7 +341,7 @@ type BiometricGroup struct {
 }
 
 // Tag is the BIT Group Template's.
-func (BiometricGroup) Tag() tlv.Tag { return ObjectBiometricGroup }
+func (BiometricGroup) Tag() Tag { return ObjectBiometricGroup }
 
 // MarshalBinary writes the elements of table 42.
 func (g BiometricGroup) MarshalBinary() ([]byte, error) {
@@ -374,7 +374,7 @@ type SecureMessagingSigner struct {
 }
 
 // Tag is the Secure Messaging Certificate Signer's.
-func (SecureMessagingSigner) Tag() tlv.Tag { return ObjectSecureMessagingSigner }
+func (SecureMessagingSigner) Tag() Tag { return ObjectSecureMessagingSigner }
 
 // MarshalBinary writes the elements of table 43, the certificate
 // uncompressed.
@@ -408,7 +408,7 @@ type PairingCode struct {
 }
 
 // Tag is the Pairing Code Reference Data Container's.
-func (PairingCode) Tag() tlv.Tag { return ObjectPairingCode }
+func (PairingCode) Tag() Tag { return ObjectPairingCode }
 
 // MarshalBinary writes the element of table 44.
 func (p PairingCode) MarshalBinary() ([]byte, error) {
@@ -463,13 +463,13 @@ type IrisImages struct {
 }
 
 // Tag is the Cardholder Fingerprints object's.
-func (Fingerprints) Tag() tlv.Tag { return ObjectFingerprints }
+func (Fingerprints) Tag() Tag { return ObjectFingerprints }
 
 // Tag is the Cardholder Facial Image object's.
-func (FacialImage) Tag() tlv.Tag { return ObjectFacialImage }
+func (FacialImage) Tag() Tag { return ObjectFacialImage }
 
 // Tag is the Cardholder Iris Images object's.
-func (IrisImages) Tag() tlv.Tag { return ObjectIrisImages }
+func (IrisImages) Tag() Tag { return ObjectIrisImages }
 
 // MarshalBinary writes the record.
 func (f Fingerprints) MarshalBinary() ([]byte, error) { return marshalBiometric(f.Record) }
