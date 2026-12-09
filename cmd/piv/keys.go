@@ -57,17 +57,23 @@ func hashFlag() cli.Flag {
 	}
 }
 
-const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authentication (9A), " +
-	"signature (9C), key-management (9D), card-authentication (9E), or retired-1 to retired-20 (82 to 95)."
+const slotHelp = "SLOT is a key reference in hex: 9a PIV authentication, 9c digital signature, " +
+	"9d key management, 9e card authentication, or 82 to 95, the retired key management keys."
 
-// slotArg is the slot the SLOT argument names.
+// slotArg is the slot the SLOT argument names, by its key reference alone:
+// one way to name a slot, the standard's. A name the package also reads,
+// such as authentication, is answered with the reference to give instead.
 func slotArg(cmd *cli.Command) (piv.Slot, error) {
-	var s piv.Slot
-	if cmd.StringArg("slot") == "" {
-		return 0, usage("give a SLOT, such as 9a or authentication; see %s --help", cmd.FullName())
+	arg := cmd.StringArg("slot")
+	if arg == "" {
+		return 0, usage("give a SLOT, such as 9a; see %s --help", cmd.FullName())
 	}
-	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
-		return 0, explained{msg: reason(err), err: errUsage}
+	var s piv.Slot
+	if err := s.UnmarshalText([]byte(arg)); err != nil {
+		return 0, usage("%q is not a slot: %s", arg, slotHelp)
+	}
+	if _, err := hex.DecodeString(arg); err != nil {
+		return 0, usage("give %s as its key reference, %02x", arg, byte(s))
 	}
 	return s, nil
 }

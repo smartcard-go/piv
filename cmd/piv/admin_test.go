@@ -101,17 +101,17 @@ func TestCertPutAndDelete(t *testing.T) {
 	managementKey(t)
 	cert := certificate(t, "bob")
 	path := file(t, "cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
-	out, err := execute(t, "certificates", "import", "--reader", "Reader 0", "--compress", "signature", path)
+	out, err := execute(t, "certificates", "import", "--reader", "Reader 0", "--compress", "9c", path)
 	if err != nil || !strings.Contains(out, "CN=bob") {
 		t.Fatalf("put = %q, %v", out, err)
 	}
-	if out, err := execute(t, "certificates", "export", "--reader", "Reader 0", "signature"); err != nil || !strings.Contains(out, "CERTIFICATE") {
+	if out, err := execute(t, "certificates", "export", "--reader", "Reader 0", "9c"); err != nil || !strings.Contains(out, "CERTIFICATE") {
 		t.Errorf("get = %q, %v", out, err)
 	}
-	if _, err := execute(t, "certificates", "delete", "--reader", "Reader 0", "--force", "signature"); err != nil {
+	if _, err := execute(t, "certificates", "delete", "--reader", "Reader 0", "--force", "9c"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := execute(t, "certificates", "export", "--reader", "Reader 0", "signature"); err == nil {
+	if _, err := execute(t, "certificates", "export", "--reader", "Reader 0", "9c"); err == nil {
 		t.Error("the certificate is still there")
 	}
 }

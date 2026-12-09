@@ -114,8 +114,8 @@ func TestObjectsAreBrokenDown(t *testing.T) {
 			"names FASC-N 9999-9999-999999-0-1-0000000000-3-0000-1",
 			"--verbose shows",
 		}},
-		{[]string{"certificates", "show", "authentication"}, []string{"subject CN=A. Person", "validity"}},
-		{[]string{"--verbose", "certificates", "show", "authentication"}, []string{
+		{[]string{"certificates", "show", "9a"}, []string{"subject CN=A. Person", "validity"}},
+		{[]string{"--verbose", "certificates", "show", "9a"}, []string{
 			"stored uncompressed",
 			"serial 5",
 			"organizational category 3 (OC): commercial enterprise",

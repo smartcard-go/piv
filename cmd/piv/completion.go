@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -48,15 +49,13 @@ func printCandidate(w io.Writer, c candidate) {
 	_, _ = fmt.Fprintf(w, "%s:%s\n", c.value, c.about)
 }
 
-// slots are the slots, by key reference and by name.
+// slots are the slots, by the key references SP 800-73-5 part 1 table 5
+// gives them.
 func slots() []candidate {
 	var out []candidate
 	for s := range piv.Slots() {
 		ref, _ := s.MarshalText()
 		out = append(out, candidate{strings.ToLower(string(ref)), nameWithoutCode(s)})
-	}
-	for _, name := range []string{"authentication", "signature", "key-management", "card-authentication"} {
-		out = append(out, candidate{value: name})
 	}
 	return out
 }
@@ -155,4 +154,29 @@ func shownObjects() []candidate {
 		out = append(out, candidate{"cert-" + strings.ToLower(string(ref)), "the certificate of " + s.String()})
 	}
 	return out
+}
+
+// keepCompletionOrder has zsh offer the candidates in the order piv gives
+// them, such as the four slots every card has before the retired ones,
+// rather than sorted: urfave's zsh script describes them with _describe,
+// which sorts, and -V keeps them as they come.
+func keepCompletionOrder(completion *cli.Command) {
+	for _, shell := range completion.Commands {
+		if shell.Name != "zsh" || shell.Action == nil {
+			continue
+		}
+		render := shell.Action
+		shell.Action = func(ctx context.Context, cmd *cli.Command) error {
+			var b bytes.Buffer
+			w := cmd.Root().Writer
+			cmd.Root().Writer = &b
+			err := render(ctx, cmd)
+			cmd.Root().Writer = w
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(w, strings.Replace(b.String(), "_describe 'values'", "_describe -V 'values'", 1))
+			return err
+		}
+	}
 }

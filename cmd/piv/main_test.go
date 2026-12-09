@@ -145,7 +145,7 @@ func TestCertWritesThePEM(t *testing.T) {
 	card := readers(t)
 	cert := certificate(t, "alice")
 	card.SetCertificate(piv.SlotSignature, cert)
-	out, err := execute(t, "certificates", "export", "signature")
+	out, err := execute(t, "certificates", "export", "9c")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ func TestKeySignWithTheCertificatesKey(t *testing.T) {
 	card.SetCertificate(piv.SlotSignature, issued(t, priv.Public(), nil, nil))
 	answer(t, "123456")
 	data := file(t, "data", []byte("sign me"))
-	sig, err := execute(t, "keys", "sign", "--reader", "Reader 0", "signature", data)
+	sig, err := execute(t, "keys", "sign", "--reader", "Reader 0", "9c", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestKeySignOfASlotWithoutAPublicKeySaysSo(t *testing.T) {
 	card := readers(t)
 	card.SetKey(piv.SlotSignature, ecKey(t))
 	data := file(t, "data", []byte("m"))
-	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "signature", data)
+	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "9c", data)
 	if err == nil || !strings.Contains(err.Error(), "--public") {
 		t.Errorf("err = %v", err)
 	}
@@ -119,7 +119,7 @@ func TestKeySignWithAWrongPIN(t *testing.T) {
 	t.Setenv("PIV_PIN", "000000")
 	public := file(t, "public.pem", publicPEM(t, priv.Public()))
 	data := file(t, "data", []byte("m"))
-	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "--public", public, "signature", data)
+	_, err := execute(t, "keys", "sign", "--reader", "Reader 0", "--public", public, "9c", data)
 	if err == nil || err.Error() != "wrong application PIN (80): 2 tries left" {
 		t.Errorf("err = %v", err)
 	}
@@ -135,7 +135,7 @@ func TestKeyDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execute(t, "keys", "decrypt", "--reader", "Reader 0", "--oaep", "key-management", file(t, "ct", ct))
+	out, err := execute(t, "keys", "decrypt", "--reader", "Reader 0", "--oaep", "9d", file(t, "ct", ct))
 	if err != nil || out != "plain" {
 		t.Errorf("decrypt = %q, %v", out, err)
 	}
@@ -152,7 +152,7 @@ func TestKeyAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := execute(t, "keys", "agree", "--reader", "Reader 0", "--public", file(t, "own.pem", publicPEM(t, priv.Public())),
-		"retired-3", file(t, "peer.pem", publicPEM(t, peer.PublicKey())))
+		"84", file(t, "peer.pem", publicPEM(t, peer.PublicKey())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,5 +320,20 @@ func TestCardVerify(t *testing.T) {
 		if !says(out, want) {
 			t.Errorf("verify does not say %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestASlotIsItsKeyReference is a SLOT given by name, which the command does
+// not take: it answers with the key reference to give.
+func TestASlotIsItsKeyReference(t *testing.T) {
+	readers(t)
+	for name, want := range map[string]string{"authentication": "9a", "card-authentication": "9e", "retired-3": "84"} {
+		_, err := execute(t, "certificates", "export", "-r", "Reader 0", name)
+		if exitCode(err) != exitUsage || reason(err) != "give "+name+" as its key reference, "+want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := execute(t, "certificates", "export", "-r", "Reader 0", "9A"); exitCode(err) == exitUsage {
+		t.Errorf("9A in capitals: %v", err)
 	}
 }
