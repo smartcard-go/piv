@@ -77,7 +77,7 @@ func wrapper(object Tag) Tag {
 
 // ErrEmpty is a data object that is there but holds nothing a reader can use.
 // It matches [ErrNotFound], as a missing one does.
-var ErrEmpty error = errEmpty{}
+var ErrEmpty error = emptyError{}
 
 // readAs reads a data object with GET DATA and returns what parse makes of
 // its value, as [Card.Object] returns it.

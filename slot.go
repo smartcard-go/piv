@@ -103,6 +103,8 @@ func (s Slot) CertificateObject() (Tag, bool) {
 		return 0x5FC10B, true
 	case SlotCardAuthentication:
 		return 0x5FC101, true
+	case SlotAdministration, SlotSecureMessaging: // their keys have no certificate object
+		return 0, false
 	}
 	if s >= firstRetired && s <= lastRetired {
 		return 0x5FC10D + Tag(s-firstRetired), true

@@ -26,13 +26,13 @@ func errorf(format string, a ...any) error {
 	return pivError{fmt.Errorf(format, a...)}
 }
 
-// errEmpty is ErrEmpty's type: an object that holds nothing, which matches
+// emptyError is ErrEmpty's type: an object that holds nothing, which matches
 // iso7816.ErrFileNotFound, as a missing one does.
-type errEmpty struct{}
+type emptyError struct{}
 
-func (errEmpty) Error() string { return "the object is empty" }
+func (emptyError) Error() string { return "the object is empty" }
 
-func (errEmpty) Is(target error) bool { return target == iso7816.ErrFileNotFound }
+func (emptyError) Is(target error) bool { return target == iso7816.ErrFileNotFound }
 
 // The types of packages iso7816 and tlv that this package's API is made of,
 // so that a program need import only this one.
@@ -47,7 +47,7 @@ type (
 	// Status is a status word the card answered with: an error that
 	// errors.As finds in what a refused command returns. Its RetriesLeft
 	// says how many tries a wrong PIN leaves.
-	Status = iso7816.Status
+	Status = iso7816.Status //nolint:errname // iso7816's name, which this aliases
 
 	// ChannelOption configures how [Select] speaks to the card.
 	ChannelOption = iso7816.Option

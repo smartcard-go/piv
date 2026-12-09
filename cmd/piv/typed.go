@@ -102,7 +102,8 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 		if err != nil {
 			return prompt.explain(err)
 		}
-		note := piv.Conformance(v.(piv.DataObject)) // shown, with what it lacks
+		object, _ := v.(piv.DataObject)
+		note := piv.Conformance(object) // shown, with what it lacks
 		if record, modality, ok := recordOf(v); ok {
 			out, err := describeRecord(modality, record)
 			if err != nil {

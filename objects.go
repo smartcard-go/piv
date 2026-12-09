@@ -136,7 +136,7 @@ func (PrintedInformation) Tag() Tag { return ObjectPrintedInformation }
 
 // MarshalBinary writes the elements of table 15. One without an expiry
 // date fails, since the element is mandatory.
-func (p PrintedInformation) MarshalBinary() ([]byte, error) {
+func (p PrintedInformation) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject
 	if p.Expiry.IsZero() {
 		return nil, errorf("printed information without its expiration date")
 	}
