@@ -100,9 +100,9 @@ func withCard[T any](ctx context.Context, cmd *cli.Command, r pcsc.Reader, fn fu
 		w := cmd.Root().ErrWriter
 		t.wrap = func(tx piv.Transmitter) piv.Transmitter { return &tracer{t: tx, w: w} }
 	}
-	var opts []piv.ChannelOption
+	var opts []piv.Option
 	if cmd.Root().Bool("extended") {
-		opts = append(opts, piv.WithExtendedLength())
+		opts = append(opts, piv.WithChannel(piv.WithExtendedLength()))
 	}
 	ran := false
 	v, err := piv.Do(ctx, t, func(card *piv.Card) (T, error) {

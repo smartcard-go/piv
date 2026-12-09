@@ -81,7 +81,7 @@ func (k *Key) Public() crypto.PublicKey { return k.public }
 // returned, so a slot whose key is not the one its certificate names fails
 // rather than signing wrongly. A key the card wants a PIN for fails with
 // [ErrSecurityNotSatisfied], unless [WithPIN] gives it.
-func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...KeyOption) ([]byte, error) {
+func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
 	if !k.slot.Signing() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)
 	}
@@ -103,7 +103,7 @@ func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o
 
 // SignMessage signs message as [Key.Sign] does, hashing it first with
 // opts' hash, which it wants: the card signs only digests.
-func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.SignerOpts, o ...KeyOption) ([]byte, error) {
+func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
 	if opts == nil || opts.HashFunc() == 0 {
 		return nil, errorf("sign a message: no hash; give one, such as crypto.SHA256")
 	}
@@ -121,14 +121,14 @@ func (k *Key) SignMessage(ctx context.Context, message []byte, opts crypto.Signe
 // and sign, as [crypto.SignMessage] does: its Sign calls [Key.Sign] with ctx
 // and o, and its SignMessage [Key.SignMessage]. The random source it is
 // given is not used; PSS salts come from crypto/rand.
-func (k *Key) Signer(ctx context.Context, o ...KeyOption) crypto.MessageSigner {
+func (k *Key) Signer(ctx context.Context, o ...Option) crypto.MessageSigner {
 	return signer{key: k, ctx: ctx, opts: o}
 }
 
 type signer struct {
 	key  *Key
 	ctx  context.Context //nolint:containedctx // a crypto.Signer's Sign takes none, so the view carries it
-	opts []KeyOption
+	opts []Option
 }
 
 func (s signer) Public() crypto.PublicKey { return s.key.public }
@@ -151,7 +151,7 @@ func (s signer) SignMessage(_ io.Reader, message []byte, opts crypto.SignerOpts)
 // PKCS1v15DecryptOptions.SessionKeyLen set, a padding failure is not an error
 // at all but a random key of that length, as [rsa.DecryptPKCS1v15SessionKey]
 // recommends against Bleichenbacher's attack.
-func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts, o ...KeyOption) ([]byte, error) {
+func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts, o ...Option) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
 		return nil, errorf("%w: %v decrypts nothing", ErrNotForSlot, k.slot)
 	}
@@ -167,14 +167,14 @@ func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.Decryp
 
 // Decrypter is the key as a [crypto.Decrypter], for code that takes one: its
 // Decrypt calls [Key.Decrypt] with ctx and o.
-func (k *Key) Decrypter(ctx context.Context, o ...KeyOption) crypto.Decrypter {
+func (k *Key) Decrypter(ctx context.Context, o ...Option) crypto.Decrypter {
 	return decrypter{key: k, ctx: ctx, opts: o}
 }
 
 type decrypter struct {
 	key  *Key
 	ctx  context.Context //nolint:containedctx // a crypto.Decrypter's Decrypt takes none, so the view carries it
-	opts []KeyOption
+	opts []Option
 }
 
 func (d decrypter) Public() crypto.PublicKey { return d.key.public }
@@ -187,7 +187,7 @@ func (d decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.Decrypter
 // curve, as SP 800-73-5 part 2 Appendix A.5.2 has it: the card computes the
 // ECC CDH primitive of SP 800-56A §5.7.1.2 with its private key. What a key
 // agreement scheme derives from Z is the caller's; Z is theirs to clear.
-func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...KeyOption) ([]byte, error) {
+func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
 		return nil, errorf("%w: exponentiation is not allowed on %v", ErrNotForSlot, k.slot)
 	}

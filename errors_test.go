@@ -71,7 +71,7 @@ func TestErrorsSayPIVOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte("message"))
-	pin := func(s string) piv.KeyOption {
+	pin := func(s string) piv.Option {
 		return piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte(s), nil })
 	}
 	unsigned := piv.CHUID{FASCN: make([]byte, 25), Expiry: time.Now()}

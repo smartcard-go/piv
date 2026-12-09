@@ -36,9 +36,9 @@ type keyAlgorithm struct {
 	// sign, decrypt and agree have the card use the private key, part 2
 	// Appendix A.4 and A.5, and check what it answers; nil where the
 	// algorithm does not do that. Their errors are wrapped by Key's.
-	sign    func(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []KeyOption) ([]byte, error)
-	decrypt func(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []KeyOption) ([]byte, error)
-	agree   func(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []KeyOption) ([]byte, error)
+	sign    func(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error)
+	decrypt func(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error)
+	agree   func(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error)
 }
 
 // keyAlgorithms are the asymmetric algorithms of SP 800-78-5 table 9.
@@ -94,7 +94,7 @@ func (a *keyAlgorithm) instead() string {
 
 // The algorithms' keys are used through GENERAL AUTHENTICATE, the request
 // in a template of part 2 table 7.
-func (k *Key) challenge(ctx context.Context, o []KeyOption, request wire.KeyTemplate) ([]byte, error) {
+func (k *Key) challenge(ctx context.Context, o []Option, request wire.KeyTemplate) ([]byte, error) {
 	return k.card.withPIN(ctx, o, func() ([]byte, error) {
 		return k.card.response(ctx, k.algorithm.id, byte(k.slot), request)
 	})
@@ -130,7 +130,7 @@ func rsaAlgorithm(id Algorithm, bits int) *keyAlgorithm {
 	}
 }
 
-func signRSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []KeyOption) ([]byte, error) {
+func signRSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
 	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // of told it so
 	var (
 		em  []byte
@@ -191,7 +191,7 @@ func leftPad(b []byte, size int) []byte {
 	return append(make([]byte, size-len(b), size), b...)
 }
 
-func decryptRSA(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []KeyOption) ([]byte, error) {
+func decryptRSA(ctx context.Context, k *Key, ciphertext []byte, opts crypto.DecrypterOpts, o []Option) ([]byte, error) {
 	pub := k.public.(*rsa.PublicKey) //nolint:forcetypeassert // of told it so
 	if len(ciphertext) != pub.Size() {
 		return nil, rsa.ErrDecryption
@@ -246,7 +246,7 @@ func eccAlgorithm(id Algorithm, curve elliptic.Curve, challenge crypto.Hash) *ke
 	}
 }
 
-func signECDSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []KeyOption) ([]byte, error) {
+func signECDSA(ctx context.Context, k *Key, digest []byte, opts crypto.SignerOpts, o []Option) ([]byte, error) {
 	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // of told it so
 	if _, ok := opts.(*rsa.PSSOptions); ok {
 		return nil, errors.New("PSS is RSA's, and the key is ECC")
@@ -272,7 +272,7 @@ func fitDigest(digest []byte, size int) []byte {
 	return append(make([]byte, size-len(digest), size), digest...)
 }
 
-func agreeECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []KeyOption) ([]byte, error) {
+func agreeECDH(ctx context.Context, k *Key, peer *ecdh.PublicKey, o []Option) ([]byte, error) {
 	pub := k.public.(*ecdsa.PublicKey) //nolint:forcetypeassert // of told it so
 	own, err := pub.ECDH()
 	if err != nil {

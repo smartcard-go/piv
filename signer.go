@@ -31,7 +31,8 @@ var (
 // NewSigner is the key in slot s of the card t reaches, a signing slot. Its
 // public key is the slot's certificate's, read in one transaction now, or
 // [WithPublicKey]'s, and then t is not used until the key is. The options
-// are [WithPIN], [WithPublicKey] and [WithChannel].
+// are [WithPIN], [WithPublicKey], [WithChannel], and [WithSecureChannel] or
+// [WithSecureMessaging] to speak to the card through a secure channel.
 //
 // ctx bounds the Signer's life, not only its making: once it is done, an
 // operation under way gives up, whether waiting for the card, for a PIN or
@@ -39,7 +40,7 @@ var (
 // lasts as long as the key is wanted, such as the program's, and cancel it
 // to stop. An operation bounded more closely takes a context of its own,
 // with [Signer.SignContext].
-func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...KeyOption) (*Signer, error) {
+func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...Option) (*Signer, error) {
 	if !s.Signing() {
 		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, s)
 	}
@@ -55,7 +56,7 @@ func NewSigner[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...
 
 // NewDecrypter is the key in slot s of the card t reaches, a key management
 // slot, as [NewSigner] makes a signing one's: ctx bounds its life.
-func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...KeyOption) (*Decrypter, error) {
+func NewDecrypter[T Transmitter](ctx context.Context, t Transport[T], s Slot, o ...Option) (*Decrypter, error) {
 	if !s.KeyEstablishment() {
 		return nil, errorf("%w: %v establishes no keys", ErrNotForSlot, s)
 	}
@@ -142,7 +143,7 @@ type remote struct {
 	slot      Slot
 	public    crypto.PublicKey
 	algorithm *keyAlgorithm
-	pin       []KeyOption
+	pin       []Option
 
 	// The PIN Card.PrimaryPIN found, kept from one transaction to the next
 	// until the card is fresh.
@@ -150,11 +151,11 @@ type remote struct {
 	known   bool
 }
 
-func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []KeyOption) (*remote, error) {
+func newRemote[T Transmitter](ctx context.Context, t Transport[T], s Slot, o []Option) (*remote, error) {
 	opts := optionsOf(o)
-	r := &remote{transact: transact(t, opts.channel), life: ctx, turn: make(chan struct{}, 1), slot: s, public: opts.public}
+	r := &remote{transact: transact(t, opts), life: ctx, turn: make(chan struct{}, 1), slot: s, public: opts.public}
 	if opts.pin != nil {
-		r.pin = []KeyOption{WithPIN(opts.pin)}
+		r.pin = []Option{WithPIN(opts.pin)}
 	}
 	if r.public == nil {
 		err := r.transact(ctx, func(c *Card, _ bool) error {

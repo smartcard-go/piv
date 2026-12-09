@@ -315,3 +315,88 @@ func TestDecrypter(t *testing.T) {
 		t.Error("an ECC key decrypted")
 	}
 }
+
+// Over the contactless interface the PIN is refused but under secure
+// messaging: a Signer given WithSecureMessaging establishes it in each
+// transaction, and signs.
+func TestASignerOverTheContactlessInterface(t *testing.T) {
+	card := pivtest.NewCard()
+	card.SetPIN("123456", 3)
+	priv, _ := card.GenerateKey(piv.SlotAuthentication, piv.ECCP256)
+	root := card.SetUpSecureMessaging(piv.CipherSuite7, false)
+	card.SetPairingCode("12345678", false) // the interface opens under secure messaging alone
+	card.SetContactless(true)
+	ask := piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) { return []byte("123456"), nil })
+	digest := sha256.Sum256([]byte("message"))
+
+	plain, err := piv.NewSigner(t.Context(), card, piv.SlotAuthentication, ask, piv.WithPublicKey(priv.Public()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plain.Sign(rand.Reader, digest[:], crypto.SHA256); err == nil {
+		t.Error("a key the PIN guards signed over the contactless interface, in the clear")
+	}
+
+	tr := &counting{card: card}
+	s, err := piv.NewSigner(t.Context(), tr, piv.SlotAuthentication, ask, piv.WithSecureMessaging(trusting(root)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		sig, err := s.Sign(rand.Reader, digest[:], crypto.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ecdsa.VerifyASN1(&priv.(*ecdsa.PrivateKey).PublicKey, digest[:], sig) {
+			t.Fatal("the signature does not verify")
+		}
+	}
+	if !card.SecureMessaging() || tr.transactions.Load() != 3 {
+		t.Errorf("secure messaging %v, %d transactions", card.SecureMessaging(), tr.transactions.Load())
+	}
+}
+
+// layer is a secure channel of its own that protects nothing, but counts the
+// commands it carries and the times it was set up.
+type layer struct {
+	piv.Transmitter
+
+	instructions *[]byte
+}
+
+func (l layer) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+	*l.instructions = append(*l.instructions, command[1])
+	return l.Transmitter.Transmit(ctx, command)
+}
+
+// WithSecureChannel sets a channel up after SELECT, in the clear, in each
+// transaction, and every command after goes through it.
+func TestWithSecureChannel(t *testing.T) {
+	ctx := t.Context()
+	card := pivtest.NewCard()
+	var opened int
+	var through []byte
+	secure := piv.WithSecureChannel(func(_ context.Context, tx piv.Transmitter) (piv.Transmitter, error) {
+		opened++
+		return layer{tx, &through}, nil
+	})
+	for range 2 {
+		if _, err := piv.Do(ctx, card, func(c *piv.Card) (*piv.Discovery, error) { return c.Discovery(ctx) }, secure); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opened != 2 || string(through) != string([]byte{piv.INSGetData, piv.INSGetData}) {
+		t.Errorf("opened %d times; through the channel: % X, want GET DATA alone, twice", opened, through)
+	}
+
+	failing := piv.WithSecureChannel(func(context.Context, piv.Transmitter) (piv.Transmitter, error) {
+		return nil, errors.New("no keys")
+	})
+	_, err := piv.Do(ctx, card, func(*piv.Card) (struct{}, error) {
+		t.Error("fn ran without its secure channel")
+		return struct{}{}, nil
+	}, failing)
+	if err == nil {
+		t.Error("Do went on without the secure channel it was given")
+	}
+}

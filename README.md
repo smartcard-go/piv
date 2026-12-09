@@ -287,6 +287,21 @@ err = s.VerifyPIN(ctx, piv.ApplicationPIN, pin)                     // then the 
 err = s.VerifyFinger(ctx, piv.PrimaryFingerOCC, minutiae)        // or on-card comparison
 ```
 
+A key for as long as the program runs, or work in `Do`, takes it as an
+option, established afresh in each transaction once PIV is selected:
+
+```go
+sm := piv.WithSecureMessaging(piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: pivRoots}})
+s, err := piv.NewSigner(ctx, t, piv.SlotAuthentication, ask, sm) // over the contactless interface too
+```
+
+Secure messaging is not a `Transport`, but a layer over one: the Transport is
+the way to the card, the layer protects what goes along it. Other secure
+channels fit the same place: `piv.WithSecureChannel` takes a function that
+sets one up over the selected card, such as GlobalPlatform's SCP03 or SCP11,
+which a YubiKey offers in place of PIV's own, from a package that need know
+nothing of PIV.
+
 An issuer generates the key with `GenerateSecureMessagingKey` and signs its
 CVC with `piv.NewCVC`; how the CVC goes onto the card SP 800-73-5 leaves to
 its maker. `VerifyFinger` takes minutiae in the compact on-card comparison

@@ -53,7 +53,7 @@ func ecKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 
 // pin is a WithPIN that gives the default PIN and counts how often it was
 // asked for.
-func pin(asked *int) piv.KeyOption {
+func pin(asked *int) piv.Option {
 	return piv.WithPIN(func(context.Context, piv.Reference) ([]byte, error) {
 		*asked++
 		return []byte("123456"), nil

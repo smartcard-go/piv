@@ -29,12 +29,14 @@ type Transport[T Transmitter] interface {
 // such as authenticating the administrator, generating a key and putting its
 // certificate, with no other program between the steps, and a PIN verified
 // once for all of them. The [Card], and any [Key] taken from it, is good only
-// while fn runs; [NewSigner] is a key for longer.
+// while fn runs; [NewSigner] is a key for longer. The options are
+// [WithChannel], and [WithSecureChannel] or [WithSecureMessaging] to speak to
+// the card through a secure channel.
 //
 // A card without a PIV application fails with [ErrNotFound], before fn runs.
-func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card) (R, error), opts ...ChannelOption) (R, error) {
+func Do[T Transmitter, R any](ctx context.Context, t Transport[T], fn func(*Card) (R, error), opts ...Option) (R, error) {
 	var v R
-	err := transact(t, opts)(ctx, func(c *Card, _ bool) error {
+	err := transact(t, optionsOf(opts))(ctx, func(c *Card, _ bool) error {
 		var err error
 		v, err = fn(c)
 		return err
@@ -53,17 +55,24 @@ type freshTransmitter interface {
 }
 
 // transact is t as a function that selects the PIV application in each
-// transaction, and says whether the card is fresh: reset, or replaced, since
-// the transaction before, where the transmitter says so.
-func transact[T Transmitter](t Transport[T], opts []ChannelOption) func(context.Context, func(*Card, bool) error) error {
+// transaction, sets up the secure channel opts asks for, and says whether the
+// card is fresh: reset, or replaced, since the transaction before, where the
+// transmitter says so.
+func transact[T Transmitter](t Transport[T], opts options) func(context.Context, func(*Card, bool) error) error {
 	return func(ctx context.Context, fn func(*Card, bool) error) error {
 		return t.Transact(ctx, func(tx T) error {
-			card, err := Select(ctx, tx, opts...)
+			card, err := Select(ctx, tx, opts.channel...)
 			if err != nil {
 				return err
 			}
 			f, ok := any(tx).(freshTransmitter)
-			return fn(card, ok && f.Fresh())
+			fresh := ok && f.Fresh()
+			if opts.secure != nil {
+				if card, err = opts.secure(ctx, card, opts.channel); err != nil {
+					return err
+				}
+			}
+			return fn(card, fresh)
 		})
 	}
 }
