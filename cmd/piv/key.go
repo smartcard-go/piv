@@ -4,18 +4,17 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdh"
+	"crypto/ecdsa"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"slices"
-	"strings"
+	"time"
 
-	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -61,6 +60,15 @@ func hashFlag() cli.Flag {
 const slotHelp = "SLOT is a key reference in hex, such as 9c, or a name: authentication, " +
 	"signature, key-management, card-authentication, or retired-1 to retired-20. " +
 	"A PIN the key needs is asked for without echo, or read from PIV_PIN."
+
+// slotArg is the slot the SLOT argument names.
+func slotArg(cmd *cli.Command) (piv.Slot, error) {
+	var s piv.Slot
+	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
+		return 0, explained{msg: reason(err), err: errUsage}
+	}
+	return s, nil
+}
 
 func keyCommand() *cli.Command {
 	return &cli.Command{
@@ -219,26 +227,6 @@ func useKey(ctx context.Context, cmd *cli.Command, binaryOut bool, fn func(*piv.
 	return output(cmd, out)
 }
 
-// pinPrompt asks for the PIN a key wants, and says what a failure means in
-// that PIN's words.
-type pinPrompt struct {
-	ref   piv.Reference
-	asked bool
-}
-
-// ask is a piv.PINPrompt: it asks for ref, without echo, or reads PIV_PIN.
-func (p *pinPrompt) ask(_ context.Context, ref piv.Reference) ([]byte, error) {
-	p.ref, p.asked = ref, true
-	return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
-}
-
-func (p *pinPrompt) explain(err error) error {
-	if p.asked {
-		return explainPIN(p.ref, err)
-	}
-	return err
-}
-
 // keyOf is the key in slot, its public key public where given, else the
 // slot's certificate's.
 func keyOf(ctx context.Context, c *piv.Card, slot piv.Slot, public crypto.PublicKey) (*piv.Key, error) {
@@ -275,166 +263,185 @@ func readPublicKey(path string) (crypto.PublicKey, error) {
 	return nil, fmt.Errorf("%s holds a %s, not a PUBLIC KEY or CERTIFICATE", path, block.Type)
 }
 
-// input is the FILE argument's content, or standard input's where there is
-// none or it is -.
-func input(cmd *cli.Command) ([]byte, error) {
-	if path := cmd.StringArg("file"); path != "" && path != "-" {
-		return os.ReadFile(path)
-	}
-	return io.ReadAll(cmd.Root().Reader)
-}
-
-func cardCommand() *cli.Command {
+func keyPublicCommand() *cli.Command {
 	return &cli.Command{
-		Name:  "card",
-		Usage: "authenticate the card, and check its issuer's signatures",
-		Commands: []*cli.Command{{
-			Name:  "authenticate",
-			Usage: "authenticate the card with FIPS 201-3's PKI-AUTH (9A, with the PIN), PKI-CAK (9E, --card) or SM-AUTH (--sm)",
-			Description: "The slot's certificate is validated against --roots, then the card signs a random " +
-				"challenge that is checked with the certificate's public key. With --sm, the card establishes secure " +
-				"messaging keys with its secure messaging key, whose CVC is checked against the Secure Messaging " +
-				"Certificate Signer, which is validated against --roots. --crl or --fetch-crls checks the path for revoked certificates.",
-			Flags: slices.Concat(trustFlags(), []cli.Flag{
-				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
-				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
-			}, revocationFlags()),
-			Action: cardAuthenticate,
-		}, {
-			Name:  "verify",
-			Usage: "check the issuer's signatures: the CHUID's, and the Security Object's over the objects it hashes",
-			Description: "The CHUID's content signing certificate is validated against --roots. The Security " +
-				"Object hashes objects the PIN guards, so the PIN is asked for, or read from PIV_PIN.",
-			Flags:  append(trustFlags(), revocationFlags()...),
-			Action: cardVerify,
-		}},
+		Name:          "public",
+		Usage:         "write the public key of the key in SLOT, from its certificate, as PEM",
+		ArgsUsage:     "SLOT",
+		Description:   slotHelp + " SP 800-73 has no command that reads a key's public key; its certificate holds it.",
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+		ShellComplete: completeArgs(slots),
+		Flags:         []cli.Flag{outFlag()},
+		Action:        keyPublic,
 	}
 }
 
-func cardVerify(ctx context.Context, cmd *cli.Command) error {
-	verify, err := verifyOptions(cmd)
+func keyPublic(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
 	if err != nil {
 		return err
 	}
-	var prompt pinPrompt
-	var chains [][]*x509.Certificate
+	var der []byte
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
-		chuid, err := c.CHUID(ctx)
-		if err != nil {
-			return fmt.Errorf("the CHUID: %w", err)
-		}
-		signer, cs, err := chuid.VerifySignature(verify)
-		chains = cs
+		key, err := keyOf(ctx, c, slot, nil)
 		if err != nil {
 			return err
 		}
-		w := cmd.Root().Writer
-		_, _ = fmt.Fprintf(w, "CHUID            signed by %s\n", signer.Subject)
-		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, piv.ErrNotFound) {
-			_, err = fmt.Fprintln(w, "Security Object  none")
+		der, err = x509.MarshalPKIXPublicKey(key.Public())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+func keyVerifyCommand() *cli.Command {
+	return &cli.Command{
+		Name:          "verify",
+		Usage:         "check SIGNATURE, of FILE, against the public key of SLOT's certificate, or --public's",
+		ArgsUsage:     "SLOT FILE SIGNATURE",
+		Description:   slotHelp + " --hash and --pss are as key sign took them. No PIN is needed.",
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}, &cli.StringArg{Name: "signature"}},
+		ShellComplete: completeArgs(signingSlots, files, files),
+		Flags:         []cli.Flag{hashFlag(), &cli.BoolFlag{Name: "pss", Usage: "a signature of RSA PSS"}, publicFlag()},
+		Action:        keyVerify,
+	}
+}
+
+func keyVerify(ctx context.Context, cmd *cli.Command) error {
+	h, ok := hashes[cmd.String("hash")]
+	if !ok {
+		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
+	}
+	data, err := os.ReadFile(cmd.StringArg("file"))
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(cmd.StringArg("signature"))
+	if err != nil {
+		return err
+	}
+	public, err := publicArg(cmd)
+	if err != nil {
+		return err
+	}
+	if public == nil {
+		slot, err := slotArg(cmd)
+		if err != nil {
 			return err
 		}
-		if err := verifyPrimary(ctx, c, &prompt); err != nil {
+		if err := onCard(ctx, cmd, func(c *piv.Card) error {
+			key, err := keyOf(ctx, c, slot, nil)
+			if err == nil {
+				public = key.Public()
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	hh := h.New()
+	hh.Write(data)
+	if err := verifySignature(public, h, hh.Sum(nil), sig, cmd.Bool("pss")); err != nil {
+		return explained{msg: "the signature does not hold: " + err.Error(), err: piv.ErrSignature}
+	}
+	_, err = fmt.Fprintln(cmd.Root().Writer, "the signature holds")
+	return err
+}
+
+func verifySignature(public crypto.PublicKey, h crypto.Hash, digest, sig []byte, pss bool) error {
+	switch k := public.(type) {
+	case *ecdsa.PublicKey:
+		if !ecdsa.VerifyASN1(k, digest, sig) {
+			return errors.New("not by this ECC key")
+		}
+		return nil
+	case *rsa.PublicKey:
+		if pss {
+			return rsa.VerifyPSS(k, h, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto})
+		}
+		return rsa.VerifyPKCS1v15(k, h, digest, sig)
+	}
+	return fmt.Errorf("a key of type %T", public)
+}
+
+func keyGenerateCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "generate",
+		Usage:     "generate a key pair in SLOT, 9A, 9C, 9D or 9E, and write its public key as PEM",
+		ArgsUsage: "SLOT",
+		Description: "The key replaces the slot's; its certificate is left as it was. The card's " +
+			"administration key is read, in hex, from PIV_ADMIN_KEY or asked for without echo.",
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+		ShellComplete: completeArgs(generationSlots),
+		Flags: append([]cli.Flag{
+			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
+			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
+			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
+			outFlag(), forceFlag(),
+		}, administrationFlags()...),
+		Action: keyGenerate,
+	}
+}
+
+func keyGenerate(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return err
+	}
+	alg, ok := keyAlgorithms[cmd.String("algorithm")]
+	if !ok {
+		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
+	}
+	var subject *pkix.Name
+	if s := cmd.String("selfsign"); s != "" {
+		n, err := parseName(s)
+		if err != nil {
+			return err
+		}
+		if slot == piv.SlotKeyManagement {
+			return usage("--selfsign: the key management key does not sign, SP 800-73-5 part 2 §3.2.4; request its certificate from a CA")
+		}
+		subject = &n
+	}
+	var der []byte
+	var prompt pinPrompt
+	var cert *x509.Certificate
+	err = administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmReplace(ctx, cmd, c, slot, "replace its key, which cannot be undone"); err != nil {
+			return err
+		}
+		key, err := c.GenerateKey(ctx, slot, alg)
+		if err != nil {
+			return err
+		}
+		if der, err = x509.MarshalPKIXPublicKey(key.Public()); err != nil {
+			return err
+		}
+		if subject == nil {
+			return nil
+		}
+		c.SetPINPrompt(prompt.ask)
+		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days")); err != nil {
 			return prompt.explain(err)
 		}
-		checked, err := c.VerifySecurityObject(ctx, verify)
-		if err != nil {
-			return err
-		}
-		names := make([]string, 0, len(checked))
-		for _, t := range checked {
-			names = append(names, objectName(t))
-		}
-		_, err = fmt.Fprintf(w, "Security Object  signed by the same key; hashes match: %s\n", strings.Join(names, ", "))
-		return err
+		return c.PutCertificate(ctx, slot, cert)
 	})
 	if err != nil {
 		return err
 	}
-	return checkRevocation(ctx, cmd, chains)
+	if cert != nil {
+		_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
+	}
+	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
 
-// objectName is the name the command gives the object tagged t, or its tag.
-func objectName(t tlv.Tag) string {
-	for name, tag := range objects {
-		if tag == t {
-			return name
-		}
-	}
-	return t.String()
-}
-
-func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
-	verify, err := verifyOptions(cmd)
-	if err != nil {
-		return err
-	}
-	verify.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
-	if cmd.Bool("sm") {
-		if cmd.Bool("card") {
-			return usage("--sm and --card are different mechanisms")
-		}
-		verify.KeyUsages = nil // the content signer's purpose is checked apart
-		return cardAuthenticateSM(ctx, cmd, verify)
-	}
-	slot, mechanism := piv.SlotAuthentication, "PKI-AUTH"
-	if cmd.Bool("card") {
-		slot, mechanism = piv.SlotCardAuthentication, "PKI-CAK"
-	}
-	r, err := pickReader(ctx, cmd)
-	if err != nil {
-		return err
-	}
-	var prompt pinPrompt
-	var chains [][]*x509.Certificate
-	cert, err := withCard(ctx, cmd, r, func(c *piv.Card) (*x509.Certificate, error) {
-		c.SetPINPrompt(prompt.ask)
-		cert, cs, err := c.Authenticate(ctx, slot, verify)
-		chains = cs
-		return cert, err
-	})
-	if err != nil {
-		return prompt.explain(err)
-	}
-	if _, err = fmt.Fprintf(cmd.Root().Writer, "%s: the card holds the key of %s, issued by %s\n", mechanism, cert.Subject, cert.Issuer); err != nil {
-		return err
-	}
-	return checkRevocation(ctx, cmd, chains)
-}
-
-// trustFlags are what a certificate's path is validated against: --roots,
-// required, and --intermediates.
-func trustFlags() []cli.Flag {
-	return []cli.Flag{
-		&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
-		&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
-	}
-}
-
-// verifyOptions are the x509.VerifyOptions trustFlags give.
-func verifyOptions(cmd *cli.Command) (x509.VerifyOptions, error) {
-	roots, err := certPool(cmd.String("roots"))
-	if err != nil {
-		return x509.VerifyOptions{}, err
-	}
-	verify := x509.VerifyOptions{Roots: roots}
-	if path := cmd.String("intermediates"); path != "" {
-		if verify.Intermediates, err = certPool(path); err != nil {
-			return x509.VerifyOptions{}, err
-		}
-	}
-	return verify, nil
-}
-
-// certPool reads the PEM certificates in path.
-func certPool(path string) (*x509.CertPool, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(b) {
-		return nil, errors.New(path + " holds no PEM certificates")
-	}
-	return pool, nil
+// keyAlgorithms are what key generate's --algorithm names.
+var keyAlgorithms = map[string]piv.Algorithm{
+	"rsa1024": piv.RSA1024,
+	"rsa2048": piv.RSA2048,
+	"rsa3072": piv.RSA3072,
+	"eccp256": piv.ECCP256,
+	"eccp384": piv.ECCP384,
 }

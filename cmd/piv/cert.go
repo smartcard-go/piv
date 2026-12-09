@@ -10,6 +10,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"math/big"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -19,12 +22,127 @@ import (
 	"github.com/smartcard-go/piv"
 )
 
-func subjectFlag() cli.Flag {
-	return &cli.StringFlag{
-		Name:     "subject",
-		Required: true,
-		Usage:    "the subject, as RFC 4514 writes a name: `NAME` such as CN=A. Person,O=Agency,C=US",
+func certCommand() *cli.Command {
+	return &cli.Command{
+		Name:        "cert",
+		Usage:       "the certificate in a slot: show, get, put, delete, request and selfsign",
+		Description: slotHelp,
+		Commands: []*cli.Command{
+			{
+				Name:          "get",
+				Usage:         "write the certificate in SLOT as PEM",
+				ArgsUsage:     "SLOT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+				ShellComplete: completeArgs(slots),
+				Action:        cert,
+			},
+			{
+				Name:          "put",
+				Usage:         "put the PEM or DER certificate in FILE in SLOT",
+				ArgsUsage:     "SLOT FILE",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}, &cli.StringArg{Name: "file"}},
+				ShellComplete: completeArgs(slots, files),
+				Flags: append([]cli.Flag{
+					&cli.BoolFlag{Name: "compress", Usage: "compress it with gzip, for a certificate too large for the card"},
+					forceFlag(),
+				}, administrationFlags()...),
+				Action: certPut,
+			},
+			{
+				Name:          "delete",
+				Usage:         "empty SLOT's certificate object",
+				ArgsUsage:     "SLOT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+				ShellComplete: completeArgs(slots),
+				Flags:         append([]cli.Flag{forceFlag()}, administrationFlags()...),
+				Action:        certDelete,
+			},
+			{
+				Name:          "show",
+				Usage:         "break SLOT's certificate down: subject, issuer, validity, key, usages, policies, names",
+				ArgsUsage:     "SLOT",
+				Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+				ShellComplete: completeArgs(slots),
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					s, err := slotArg(cmd)
+					if err != nil {
+						return err
+					}
+					return showCertificateObject(ctx, cmd, s)
+				},
+			},
+			certRequestCommand(),
+			certSelfSignCommand(),
+		},
 	}
+}
+
+func cert(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return err
+	}
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		cert, err := c.Certificate(ctx, slot)
+		if errors.Is(err, piv.ErrNotFound) {
+			return explained{msg: fmt.Sprintf("slot %v holds no certificate", slot), err: err}
+		}
+		if err != nil {
+			return err
+		}
+		return report(cmd, certificateOf(c, slot, cert, true), func(w io.Writer) error {
+			return pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+		})
+	})
+}
+
+func certPut(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(cmd.StringArg("file"))
+	if err != nil {
+		return err
+	}
+	if block, _ := pem.Decode(b); block != nil && block.Type == "CERTIFICATE" {
+		b = block.Bytes
+	}
+	cert, err := x509.ParseCertificate(b)
+	if err != nil {
+		return err
+	}
+	return administered(ctx, cmd, func(c *piv.Card) error {
+		if err := confirmReplace(ctx, cmd, c, slot, "replace it"); err != nil {
+			return err
+		}
+		put := c.PutCertificate
+		if cmd.Bool("compress") {
+			put = c.PutCompressedCertificate
+		}
+		if err := put(ctx, slot, cert); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.Root().Writer, "%v: %s\n", slot, cert.Subject)
+		return err
+	})
+}
+
+func certDelete(ctx context.Context, cmd *cli.Command) error {
+	slot, err := slotArg(cmd)
+	if err != nil {
+		return err
+	}
+	return administered(ctx, cmd, func(c *piv.Card) error {
+		cert, err := c.Certificate(ctx, slot)
+		if err != nil {
+			return err // an empty slot has nothing to delete
+		}
+		if err := confirm(cmd, fmt.Sprintf("delete the certificate for %s in slot %v?", cert.Subject, slot)); err != nil {
+			return err
+		}
+		return c.DeleteCertificate(ctx, slot)
+	})
 }
 
 func certRequestCommand() *cli.Command {
@@ -38,23 +156,6 @@ func certRequestCommand() *cli.Command {
 		ShellComplete: completeArgs(signingSlots),
 		Flags:         []cli.Flag{subjectFlag(), publicFlag(), outFlag()},
 		Action:        certRequest,
-	}
-}
-
-func certSelfSignCommand() *cli.Command {
-	return &cli.Command{
-		Name:      "selfsign",
-		Usage:     "make a certificate for the key in SLOT, signed by it, and put it in SLOT: 9A, 9C or 9E",
-		ArgsUsage: "SLOT",
-		Description: slotHelp + " The key's public key is --public's, or its present certificate's. Putting " +
-			"the certificate wants the administration key, read, in hex, from PIV_ADMIN_KEY or asked for.",
-		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
-		ShellComplete: completeArgs(signingSlots),
-		Flags: append([]cli.Flag{
-			subjectFlag(), publicFlag(), forceFlag(),
-			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` it is valid for"},
-		}, administrationFlags()...),
-		Action: certSelfSign,
 	}
 }
 
@@ -86,6 +187,23 @@ func certRequest(ctx context.Context, cmd *cli.Command) error {
 		return prompt.explain(err)
 	}
 	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+}
+
+func certSelfSignCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "selfsign",
+		Usage:     "make a certificate for the key in SLOT, signed by it, and put it in SLOT: 9A, 9C or 9E",
+		ArgsUsage: "SLOT",
+		Description: slotHelp + " The key's public key is --public's, or its present certificate's. Putting " +
+			"the certificate wants the administration key, read, in hex, from PIV_ADMIN_KEY or asked for.",
+		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
+		ShellComplete: completeArgs(signingSlots),
+		Flags: append([]cli.Flag{
+			subjectFlag(), publicFlag(), forceFlag(),
+			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` it is valid for"},
+		}, administrationFlags()...),
+		Action: certSelfSign,
+	}
 }
 
 func certSelfSign(ctx context.Context, cmd *cli.Command) error {
@@ -125,6 +243,36 @@ func certSelfSign(ctx context.Context, cmd *cli.Command) error {
 		return err
 	})
 	return err
+}
+
+// selfSigned is a certificate for key, signed by it, with subject, valid for
+// days.
+func selfSigned(ctx context.Context, key *piv.Key, subject *pkix.Name, days int) (*x509.Certificate, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      *subject,
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.AddDate(0, 0, days),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key.Signer(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
+func subjectFlag() cli.Flag {
+	return &cli.StringFlag{
+		Name:     "subject",
+		Required: true,
+		Usage:    "the subject, as RFC 4514 writes a name: `NAME` such as CN=A. Person,O=Agency,C=US",
+	}
 }
 
 // publicArg is the public key --public names, or nil where there is none:

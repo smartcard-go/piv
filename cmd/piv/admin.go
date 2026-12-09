@@ -2,43 +2,57 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
 )
 
-// administrationAlgorithms are what --admin-algorithm names.
-var administrationAlgorithms = map[string]piv.Algorithm{
-	"3des":   piv.TripleDES,
-	"aes128": piv.AES128,
-	"aes192": piv.AES192,
-	"aes256": piv.AES256,
+func adminCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "admin",
+		Usage: "the card's administrator, who holds the administration key",
+		Commands: []*cli.Command{{
+			Name:  "authenticate",
+			Usage: "check the administration key: authenticate to the card, and the card to you",
+			Description: "Mutual authentication, SP 800-73-5 part 2 Appendix A.2, unless --one-way asks for A.1, " +
+				"which does not authenticate the card. The key is read, in hex, from PIV_ADMIN_KEY or asked for.",
+			Flags: append([]cli.Flag{
+				&cli.BoolFlag{Name: "one-way", Usage: "authenticate to the card only, as Appendix A.1 has it"},
+			}, administrationFlags()...),
+			Action: adminAuthenticate,
+		}},
+	}
 }
 
-// keyAlgorithms are what key generate's --algorithm names.
-var keyAlgorithms = map[string]piv.Algorithm{
-	"rsa1024": piv.RSA1024,
-	"rsa2048": piv.RSA2048,
-	"rsa3072": piv.RSA3072,
-	"eccp256": piv.ECCP256,
-	"eccp384": piv.ECCP384,
-}
-
-func names[V any](m map[string]V) string {
-	return strings.Join(slices.Sorted(maps.Keys(m)), ", ")
+func adminAuthenticate(ctx context.Context, cmd *cli.Command) error {
+	key, err := administrationKey()
+	defer clear(key)
+	if err != nil {
+		return err
+	}
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		if cmd.Bool("one-way") {
+			alg, err := administer(ctx, cmd, c, key, true)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.Root().Writer, "the card takes the administration key (%v); the card was not authenticated\n", alg)
+			return err
+		}
+		if _, err := administer(ctx, cmd, c, key, false); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(cmd.Root().Writer, "the card takes the administration key, and proved it holds it")
+		return err
+	})
 }
 
 func administrationFlags() []cli.Flag {
@@ -51,6 +65,18 @@ func administrationFlags() []cli.Flag {
 		// The name other tools give it, taken still.
 		&cli.StringFlag{Name: "management-algorithm", Hidden: true},
 	}
+}
+
+// administrationAlgorithms are what --admin-algorithm names.
+var administrationAlgorithms = map[string]piv.Algorithm{
+	"3des":   piv.TripleDES,
+	"aes128": piv.AES128,
+	"aes192": piv.AES192,
+	"aes256": piv.AES256,
+}
+
+func names[V any](m map[string]V) string {
+	return strings.Join(slices.Sorted(maps.Keys(m)), ", ")
 }
 
 // adminAlgorithmName is the algorithm --admin-algorithm names, or its older
@@ -162,260 +188,4 @@ func administered(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) erro
 		}
 		return fn(c)
 	})
-}
-
-// slotArg is the slot the SLOT argument names.
-func slotArg(cmd *cli.Command) (piv.Slot, error) {
-	var s piv.Slot
-	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
-		return 0, explained{msg: reason(err), err: errUsage}
-	}
-	return s, nil
-}
-
-func certPut(ctx context.Context, cmd *cli.Command) error {
-	slot, err := slotArg(cmd)
-	if err != nil {
-		return err
-	}
-	b, err := os.ReadFile(cmd.StringArg("file"))
-	if err != nil {
-		return err
-	}
-	if block, _ := pem.Decode(b); block != nil && block.Type == "CERTIFICATE" {
-		b = block.Bytes
-	}
-	cert, err := x509.ParseCertificate(b)
-	if err != nil {
-		return err
-	}
-	return administered(ctx, cmd, func(c *piv.Card) error {
-		if err := confirmReplace(ctx, cmd, c, slot, "replace it"); err != nil {
-			return err
-		}
-		put := c.PutCertificate
-		if cmd.Bool("compress") {
-			put = c.PutCompressedCertificate
-		}
-		if err := put(ctx, slot, cert); err != nil {
-			return err
-		}
-		_, err := fmt.Fprintf(cmd.Root().Writer, "%v: %s\n", slot, cert.Subject)
-		return err
-	})
-}
-
-func certDelete(ctx context.Context, cmd *cli.Command) error {
-	slot, err := slotArg(cmd)
-	if err != nil {
-		return err
-	}
-	return administered(ctx, cmd, func(c *piv.Card) error {
-		cert, err := c.Certificate(ctx, slot)
-		if err != nil {
-			return err // an empty slot has nothing to delete
-		}
-		if err := confirm(cmd, fmt.Sprintf("delete the certificate for %s in slot %v?", cert.Subject, slot)); err != nil {
-			return err
-		}
-		return c.DeleteCertificate(ctx, slot)
-	})
-}
-
-func keyGenerate(ctx context.Context, cmd *cli.Command) error {
-	slot, err := slotArg(cmd)
-	if err != nil {
-		return err
-	}
-	alg, ok := keyAlgorithms[cmd.String("algorithm")]
-	if !ok {
-		return usage("--algorithm %q: one of %s", cmd.String("algorithm"), names(keyAlgorithms))
-	}
-	var subject *pkix.Name
-	if s := cmd.String("selfsign"); s != "" {
-		n, err := parseName(s)
-		if err != nil {
-			return err
-		}
-		if slot == piv.SlotKeyManagement {
-			return usage("--selfsign: the key management key does not sign, SP 800-73-5 part 2 §3.2.4; request its certificate from a CA")
-		}
-		subject = &n
-	}
-	var der []byte
-	var prompt pinPrompt
-	var cert *x509.Certificate
-	err = administered(ctx, cmd, func(c *piv.Card) error {
-		if err := confirmReplace(ctx, cmd, c, slot, "replace its key, which cannot be undone"); err != nil {
-			return err
-		}
-		key, err := c.GenerateKey(ctx, slot, alg)
-		if err != nil {
-			return err
-		}
-		if der, err = x509.MarshalPKIXPublicKey(key.Public()); err != nil {
-			return err
-		}
-		if subject == nil {
-			return nil
-		}
-		c.SetPINPrompt(prompt.ask)
-		if cert, err = selfSigned(ctx, key, subject, cmd.Int("days")); err != nil {
-			return prompt.explain(err)
-		}
-		return c.PutCertificate(ctx, slot, cert)
-	})
-	if err != nil {
-		return err
-	}
-	if cert != nil {
-		_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
-	}
-	return output(cmd, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-}
-
-func keyGenerateCommand() *cli.Command {
-	return &cli.Command{
-		Name:      "generate",
-		Usage:     "generate a key pair in SLOT, 9A, 9C, 9D or 9E, and write its public key as PEM",
-		ArgsUsage: "SLOT",
-		Description: "The key replaces the slot's; its certificate is left as it was. The card's " +
-			"administration key is read, in hex, from PIV_ADMIN_KEY or asked for without echo.",
-		Arguments:     []cli.Argument{&cli.StringArg{Name: "slot"}},
-		ShellComplete: completeArgs(generationSlots),
-		Flags: append([]cli.Flag{
-			&cli.StringFlag{Name: "algorithm", Value: "eccp256", Usage: "the key's `ALGORITHM`: " + names(keyAlgorithms)},
-			&cli.StringFlag{Name: "selfsign", Usage: "put a certificate for the new key in the slot, signed by it, for the subject `NAME`, such as CN=A. Person"},
-			&cli.IntFlag{Name: "days", Value: 365, Usage: "how many `DAYS` the --selfsign certificate is valid for"},
-			outFlag(), forceFlag(),
-		}, administrationFlags()...),
-		Action: keyGenerate,
-	}
-}
-
-// objects are the data objects of SP 800-73-5 part 1 table 3, by the names
-// the command gives them: those of typedObjects, each by its type's tag.
-var objects = func() map[string]tlv.Tag {
-	m := make(map[string]tlv.Tag, len(typedObjects))
-	for name, t := range typedObjects {
-		m[name] = t.fresh().Tag()
-	}
-	return m
-}()
-
-// objectArg is the object the OBJECT argument names, or gives in hex.
-func objectArg(cmd *cli.Command) (tlv.Tag, error) {
-	name := strings.ToLower(cmd.StringArg("object"))
-	if t, ok := objects[name]; ok {
-		return t, nil
-	}
-	if t, ok := parseTag(name); ok {
-		return t, nil
-	}
-	return 0, usage("%q is not an object: a tag in hex, or one of %s", cmd.StringArg("object"), names(objects))
-}
-
-func objectCommand() *cli.Command {
-	desc := "OBJECT is a tag in hex, such as 5fc102, or one of " + names(objects) + ". " +
-		"A value is the object's, without the 53 (or 7E, 7F61) it is wrapped in."
-	return &cli.Command{
-		Name:        "object",
-		Usage:       "the card's data objects: list, show, edit, get and put",
-		Description: desc,
-		Commands: []*cli.Command{
-			{
-				Name:   "list",
-				Usage:  "list the objects the card holds, and their sizes",
-				Action: objectList,
-			},
-			{
-				Name:      "show",
-				Usage:     "show OBJECT decoded, as JSON",
-				ArgsUsage: "OBJECT",
-				Description: "OBJECT is one of " + names(typedObjects) + ". One the PIN guards asks for " +
-					"it, or reads PIV_PIN.",
-				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
-				ShellComplete: completeArgs(shownObjects),
-				Action:        objectShow,
-			},
-			objectEditCommand(),
-			{
-				Name:          "get",
-				Usage:         "write OBJECT's value",
-				ArgsUsage:     "OBJECT",
-				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}},
-				ShellComplete: completeArgs(objectNames),
-				Flags:         []cli.Flag{outFlag()},
-				Action:        objectGet,
-			},
-			{
-				Name:          "put",
-				Usage:         "replace OBJECT's value with FILE's, or standard input's",
-				ArgsUsage:     "OBJECT [FILE]",
-				Description:   desc + " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for.",
-				Arguments:     []cli.Argument{&cli.StringArg{Name: "object"}, &cli.StringArg{Name: "file"}},
-				ShellComplete: completeArgs(objectNames, files),
-				Flags: append([]cli.Flag{
-					&cli.StringFlag{Name: "from-json", Usage: "write the object as `FILE`'s JSON has it, as show writes it"},
-					forceFlag(),
-				}, administrationFlags()...),
-				Action: objectPut,
-			},
-		},
-	}
-}
-
-func objectGet(ctx context.Context, cmd *cli.Command) error {
-	object, err := objectArg(cmd)
-	if err != nil {
-		return err
-	}
-	var value []byte
-	var prompt pinPrompt
-	if err := onCard(ctx, cmd, func(c *piv.Card) error {
-		var err error
-		value, err = readGuarded(ctx, c, &prompt, func() ([]byte, error) { return c.Object(ctx, object) })
-		if err != nil {
-			return prompt.explain(err)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	return outputBinary(cmd, value)
-}
-
-func objectPut(ctx context.Context, cmd *cli.Command) error {
-	if cmd.String("from-json") != "" {
-		return objectPutJSON(ctx, cmd)
-	}
-	object, err := objectArg(cmd)
-	if err != nil {
-		return err
-	}
-	value, err := input(cmd)
-	if err != nil {
-		return err
-	}
-	return administered(ctx, cmd, func(c *piv.Card) error {
-		if err := confirmObject(ctx, cmd, c, object); err != nil {
-			return err
-		}
-		return c.PutObject(ctx, object, value)
-	})
-}
-
-// confirmObject asks before replacing an object that holds something, or
-// that the PIN guards and so may.
-func confirmObject(ctx context.Context, cmd *cli.Command, c *piv.Card, object tlv.Tag) error {
-	value, err := c.Object(ctx, object)
-	switch {
-	case errors.Is(err, piv.ErrSecurityNotSatisfied):
-		return confirm(cmd, fmt.Sprintf("replace %s, which the PIN guards?", objectName(object)))
-	case errors.Is(err, piv.ErrNotFound): // piv.ErrEmpty too
-		return nil
-	case err != nil:
-		return err
-	}
-	return confirm(cmd, fmt.Sprintf("replace the %d bytes of %s?", len(value), objectName(object)))
 }

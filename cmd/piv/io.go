@@ -1,0 +1,90 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
+)
+
+// asJSON reports whether the command writes JSON, with --json.
+func asJSON(cmd *cli.Command) bool { return cmd.Root().Bool("json") }
+
+// report writes v as JSON with --json, and else as text writes it.
+func report(cmd *cli.Command, v any, text func(io.Writer) error) error {
+	if !asJSON(cmd) {
+		return text(cmd.Root().Writer)
+	}
+	enc := json.NewEncoder(cmd.Root().Writer)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// isTerminal reports whether w is a terminal. It is a variable so that the
+// tests can say it is.
+var isTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// output writes b, text such as PEM, to --out, readable by its owner alone,
+// or else to standard output.
+func output(cmd *cli.Command, b []byte) error {
+	if path := cmd.String("out"); path != "" {
+		return os.WriteFile(path, b, 0o600)
+	}
+	_, err := cmd.Root().Writer.Write(b)
+	return err
+}
+
+// outputBinary writes b, bytes such as a signature or plaintext, as output
+// does; but not to a terminal, where it would garble the screen and stay in
+// its scrollback.
+func outputBinary(cmd *cli.Command, b []byte) error {
+	if cmd.String("out") == "" && isTerminal(cmd.Root().Writer) {
+		return usage("the output is binary: give --out FILE, or redirect it")
+	}
+	return output(cmd, b)
+}
+
+// input is the FILE argument's content, or standard input's where there is
+// none or it is -.
+func input(cmd *cli.Command) ([]byte, error) {
+	if path := cmd.StringArg("file"); path != "" && path != "-" {
+		return os.ReadFile(path)
+	}
+	return io.ReadAll(cmd.Root().Reader)
+}
+
+// forceFlag() lets a command replace what it would otherwise ask about.
+func forceFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "force", Usage: "replace what is there without asking"}
+}
+
+// confirm asks whether to go on with what cannot be undone: yes with --force,
+// the answer on a terminal, and no otherwise.
+func confirm(cmd *cli.Command, question string) error {
+	if cmd.Bool("force") {
+		return nil
+	}
+	if !askConfirm(cmd, question) {
+		return usage("%s; give --force to go on", strings.TrimSuffix(question, "?"))
+	}
+	return nil
+}
+
+// askConfirm asks question on the terminal, and reports a yes. It is a
+// variable so that the tests can answer.
+var askConfirm = func(cmd *cli.Command, question string) bool {
+	if f, ok := cmd.Root().Reader.(*os.File); !ok || !term.IsTerminal(int(f.Fd())) {
+		return false
+	}
+	_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s [y/N] ", question)
+	line, _ := bufio.NewReader(cmd.Root().Reader).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
+}

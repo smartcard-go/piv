@@ -32,18 +32,20 @@ func completeArgs(args ...candidates) cli.ShellCompleteFunc {
 		}
 		if i := len(given); i < len(args) {
 			for _, c := range args[i]() {
-				printCandidate(cmd, c)
+				printCandidate(cmd.Root().Writer, c)
 			}
 		}
 	}
 }
 
-func printCandidate(cmd *cli.Command, c candidate) {
+// printCandidate writes c as a shell's completion reads it: the value, and
+// after a colon what it is.
+func printCandidate(w io.Writer, c candidate) {
 	if c.about == "" {
-		_, _ = fmt.Fprintln(cmd.Root().Writer, c.value)
+		_, _ = fmt.Fprintln(w, c.value)
 		return
 	}
-	_, _ = fmt.Fprintf(cmd.Root().Writer, "%s:%s\n", c.value, c.about)
+	_, _ = fmt.Fprintf(w, "%s:%s\n", c.value, c.about)
 }
 
 // slots are the slots, by key reference and by name.
@@ -139,11 +141,7 @@ func completeFlagValue(args []string, w io.Writer) bool {
 		return false
 	}
 	for _, c := range values() {
-		if c.about == "" {
-			_, _ = fmt.Fprintln(w, c.value)
-		} else {
-			_, _ = fmt.Fprintf(w, "%s:%s\n", c.value, c.about)
-		}
+		printCandidate(w, c)
 	}
 	return true
 }

@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/smartcard-go/pcsc"
 	"github.com/urfave/cli/v3"
 
@@ -106,6 +105,14 @@ type objectJSON struct {
 	Name   string `json:"name"`
 	Status string `json:"status"` // "present", "empty", "guarded"
 	Size   int    `json:"size,omitempty"`
+}
+
+func listCommand() *cli.Command {
+	return &cli.Command{
+		Name:   "list",
+		Usage:  "list the readers, and the PIV application in each",
+		Action: list,
+	}
 }
 
 func list(ctx context.Context, cmd *cli.Command) error {
@@ -386,70 +393,4 @@ func (in *infoJSON) write(w io.Writer) error {
 		_, _ = fmt.Fprintf(tw, "%s (%s)\t%s\t%s\t%s\n", c.Slot, c.Name, c.Subject, c.Algorithm, expiry)
 	}
 	return tw.Flush()
-}
-
-func cert(ctx context.Context, cmd *cli.Command) error {
-	slot, err := slotArg(cmd)
-	if err != nil {
-		return err
-	}
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		cert, err := c.Certificate(ctx, slot)
-		if errors.Is(err, piv.ErrNotFound) {
-			return explained{msg: fmt.Sprintf("slot %v holds no certificate", slot), err: err}
-		}
-		if err != nil {
-			return err
-		}
-		return report(cmd, certificateOf(c, slot, cert, true), func(w io.Writer) error {
-			return pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-		})
-	})
-}
-
-func objectList(ctx context.Context, cmd *cli.Command) error {
-	type row struct {
-		tag  tlv.Tag
-		name string
-	}
-	var rows []row
-	for name, tag := range objects {
-		rows = append(rows, row{tag, name})
-	}
-	slices.SortFunc(rows, func(a, b row) int { return strings.Compare(a.name, b.name) })
-	for s := range piv.Slots() {
-		tag, _ := s.CertificateObject()
-		rows = append(rows, row{tag, "certificate " + s.String()})
-	}
-	return onCard(ctx, cmd, func(c *piv.Card) error {
-		out := []objectJSON{}
-		for _, r := range rows {
-			value, err := c.Object(ctx, r.tag)
-			o := objectJSON{Tag: r.tag.String(), Name: r.name}
-			switch {
-			case errors.Is(err, piv.ErrSecurityNotSatisfied):
-				o.Status = "guarded"
-			case errors.Is(err, piv.ErrEmpty):
-				o.Status = "empty"
-			case errors.Is(err, piv.ErrNotFound):
-				continue
-			case err != nil:
-				return err
-			default:
-				o.Status, o.Size = "present", len(value)
-			}
-			out = append(out, o)
-		}
-		return report(cmd, out, func(w io.Writer) error {
-			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-			for _, o := range out {
-				what := map[string]string{"guarded": "the PIN guards it", "empty": "empty"}[o.Status]
-				if o.Status == "present" {
-					what = fmt.Sprintf("%d bytes", o.Size)
-				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", o.Tag, o.Name, what)
-			}
-			return tw.Flush()
-		})
-	})
 }

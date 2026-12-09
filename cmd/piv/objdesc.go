@@ -10,9 +10,8 @@ import (
 
 	"github.com/smartcard-go/iso7816/tlv"
 
-	"github.com/smartcard-go/piv/biometric"
-
 	"github.com/smartcard-go/piv"
+	"github.com/smartcard-go/piv/biometric"
 )
 
 // describeObject breaks one of package piv's objects down, every element in

@@ -52,6 +52,17 @@ func pukCommand() *cli.Command {
 	}
 }
 
+func pinForgetCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "forget",
+		Usage: "have the card forget that a PIN was verified, so that it is asked for again",
+		Description: "VERIFY with P1 FF, SP 800-73-5 part 2 §3.2.1: the PIN's security status is reset, its tries " +
+			"left as they are.",
+		Flags:  pinFlags(),
+		Action: pinForget,
+	}
+}
+
 // chosenPIN is the PIN --global or --application names, or else the card's
 // primary one.
 func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Reference, error) {
@@ -165,4 +176,38 @@ func pinUnblock(ctx context.Context, cmd *cli.Command) error {
 		_, err = fmt.Fprintf(cmd.Root().Writer, "%v set and unblocked\n", piv.ApplicationPIN)
 		return err
 	})
+}
+
+func pinForget(ctx context.Context, cmd *cli.Command) error {
+	return onCard(ctx, cmd, func(c *piv.Card) error {
+		ref, err := chosenPIN(ctx, cmd, c)
+		if err != nil {
+			return err
+		}
+		if err := c.ResetSecurityStatus(ctx, ref); err != nil {
+			return explainPIN(ref, err)
+		}
+		_, err = fmt.Fprintf(cmd.Root().Writer, "%v forgotten\n", ref)
+		return err
+	})
+}
+
+// pinPrompt asks for the PIN a key wants, and says what a failure means in
+// that PIN's words.
+type pinPrompt struct {
+	ref   piv.Reference
+	asked bool
+}
+
+// ask is a piv.PINPrompt: it asks for ref, without echo, or reads PIV_PIN.
+func (p *pinPrompt) ask(_ context.Context, ref piv.Reference) ([]byte, error) {
+	p.ref, p.asked = ref, true
+	return secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
+}
+
+func (p *pinPrompt) explain(err error) error {
+	if p.asked {
+		return explainPIN(p.ref, err)
+	}
+	return err
 }
