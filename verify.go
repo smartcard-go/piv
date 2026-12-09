@@ -183,7 +183,7 @@ func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte)
 // fingerBIT is the BIT of on-card comparison with ref.
 func (c *Card) fingerBIT(ctx context.Context, ref Reference) (*biometric.BIT, error) {
 	group, err := c.Get[BiometricGroup](ctx)
-	if err != nil && !errors.Is(err, ErrNonconformant) {
+	if err != nil {
 		return nil, fmt.Errorf("piv: verify %v: the BIT Group Template: %w", ref, err)
 	}
 	for _, value := range group.BITs {

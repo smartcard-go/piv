@@ -238,7 +238,7 @@ func TestTheVirtualContactInterface(t *testing.T) {
 		t.Fatalf("the PIN over the VCI: %v", err)
 	}
 	p, err := s.Get[piv.PrintedInformation](ctx)
-	if err != nil && !errors.Is(err, piv.ErrNonconformant) {
+	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Name != "Test Card" {
@@ -296,7 +296,7 @@ func TestOnCardComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "PIN or OCC": the printed information, not the facial image.
-	if _, err := c.Get[piv.PrintedInformation](ctx); err != nil && !errors.Is(err, piv.ErrNonconformant) {
+	if _, err := c.Get[piv.PrintedInformation](ctx); err != nil {
 		t.Errorf("printed information after OCC: %v", err)
 	}
 

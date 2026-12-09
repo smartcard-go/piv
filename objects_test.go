@@ -203,15 +203,33 @@ func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := c.Get[piv.PrintedInformation](t.Context())
-	if !errors.Is(err, piv.ErrNonconformant) || p == nil || p.Name != "A. Person" || p.Expiry.Year() != 2030 {
+	if err != nil || p.Name != "A. Person" || p.Expiry.Year() != 2030 {
 		t.Fatalf("Get = %+v, %v", p, err)
 	}
-	if nc, ok := errors.AsType[*piv.NonconformantError](err); !ok || len(nc.Problems) != 3 || !strings.Contains(nc.Problems[0], "employee affiliation (02)") {
+	err = piv.Conformance(p)
+	if nc, ok := errors.AsType[*piv.NonconformantError](err); !ok || !errors.Is(err, piv.ErrNonconformant) ||
+		len(nc.Problems) != 3 || !strings.Contains(nc.Problems[0], "employee affiliation (02)") {
 		t.Errorf("the problems: %v", err)
 	}
 	kh, err := c.Get[piv.KeyHistory](t.Context())
-	if !errors.Is(err, piv.ErrNonconformant) || kh == nil || kh.OnCardCerts != 2 {
-		t.Errorf("Key History = %+v, %v", kh, err)
+	if err != nil || kh.OnCardCerts != 2 || !errors.Is(piv.Conformance(kh), piv.ErrNonconformant) {
+		t.Errorf("Key History = %+v, %v, %v", kh, err, piv.Conformance(kh))
+	}
+	// A CHUID with its card UUID alone lacks its FASC-N, expiry and
+	// signature.
+	guid := make([]byte, 16)
+	guid[0] = 0x42
+	card.SetObject(piv.ObjectCHUID, tlv.Append(nil, 0x34, guid))
+	ch, err := c.CHUID(t.Context())
+	if err != nil || ch.CardUUID[0] != 0x42 {
+		t.Fatalf("CHUID = %+v, %v", ch, err)
+	}
+	if nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(ch)); !ok || len(nc.Problems) != 3 {
+		t.Errorf("the CHUID's problems: %v", piv.Conformance(ch))
+	}
+	// One made, not read, is as made.
+	if err := piv.Conformance(&piv.PrintedInformation{}); err != nil {
+		t.Errorf("Conformance of a new object = %v", err)
 	}
 	// What is written is whole: every element table 15 requires.
 	value, err := (piv.PrintedInformation{Name: "A. Person", Expiry: time.Now()}).MarshalBinary()

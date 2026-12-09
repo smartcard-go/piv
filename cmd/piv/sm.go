@@ -202,7 +202,7 @@ func occStatus(ctx context.Context, cmd *cli.Command) error {
 		if errors.Is(err, iso7816.ErrFileNotFound) {
 			return explained{msg: "the card does no on-card comparison: it has no BIT Group Template", err: err}
 		}
-		if err != nil && !errors.Is(err, piv.ErrNonconformant) {
+		if err != nil {
 			return err
 		}
 		var fingers []occJSON

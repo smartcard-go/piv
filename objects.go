@@ -39,6 +39,8 @@ type CapabilityContainer struct {
 	PKCS15                 []byte // F4: 1 byte, or none
 	DataModel              byte   // F5: DataModelPIV
 	AccessControlRuleTable []byte // F6: 17 bytes, or none
+
+	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Card Capability Container's.
@@ -81,7 +83,8 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 	})
 }
 
-// UnmarshalBinary reads the elements of table 9.
+// UnmarshalBinary reads the elements of table 9. One that leaves the data
+// model number out is read as far as it goes, and [Conformance] says how.
 func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 	var w wire.CapabilityContainer
 	if err := tlv.Unmarshal(value, &w); err != nil {
@@ -102,7 +105,8 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 	} else if w.DataModel != nil {
 		check.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
 	}
-	return check.err()
+	c.conformed = check.result()
+	return nil
 }
 
 // clone is b's copy, or nil for an element of no value.
@@ -123,6 +127,8 @@ type PrintedInformation struct {
 	IssuerIdentification     string    // 06: up to 15
 	OrganizationAffiliation1 string    // 07: up to 20, optional
 	OrganizationAffiliation2 string    // 08: up to 20, optional
+
+	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Printed Information's.
@@ -171,7 +177,7 @@ func optionalText(s string) []byte {
 
 // UnmarshalBinary reads the elements of table 15. One that leaves a
 // mandatory element out, or holds a date that is not YYYYMMMDD, is read as
-// far as it goes, with an error matching ErrNonconformant.
+// far as it goes, and [Conformance] says how.
 func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 	var w wire.PrintedInformation
 	if err := tlv.Unmarshal(value, &w); err != nil {
@@ -198,7 +204,8 @@ func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 		}
 		p.Expiry = expiry
 	}
-	return check.err()
+	p.conformed = check.result()
+	return nil
 }
 
 // parsePrintedDate reads a date as YYYYMMMDD, such as 2030JAN01.
@@ -221,6 +228,8 @@ type KeyHistory struct {
 	OnCardCerts    int    // C1: keys whose certificates are on the card
 	OffCardCerts   int    // C2: keys whose certificates are not
 	OffCardCertURL string // F3: where those are; there if OffCardCerts is not 0
+
+	conformed // how it departs from part 1, as it was read
 }
 
 // Tag is the Key History Object's.
@@ -249,7 +258,8 @@ func (k KeyHistory) MarshalBinary() ([]byte, error) {
 	})
 }
 
-// UnmarshalBinary reads the elements of table 20.
+// UnmarshalBinary reads the elements of table 20. One that leaves a count
+// out is read as far as it goes, and [Conformance] says how.
 func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	var w wire.KeyHistory
 	if err := tlv.Unmarshal(value, &w); err != nil {
@@ -274,7 +284,8 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 			*f.into = int(f.element[0])
 		}
 	}
-	return check.err()
+	k.conformed = check.result()
+	return nil
 }
 
 // DataGroup maps a data group of the LDS Security Object to the PIV data

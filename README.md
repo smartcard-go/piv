@@ -154,8 +154,15 @@ They are `CapabilityContainer`, `CHUID`, `Discovery`, `PrintedInformation`,
 `IrisImages`. Each checks its elements' sizes as the part 1 tables give them,
 and writes the empty ones they require. Reading is as strict, but says rather
 than refuses: an object a card holds that leaves a mandatory element out is
-returned with a `piv.ErrNonconformant` naming what is missing, so it can still
-be read.
+read as far as it goes, with no error, and `piv.Conformance` names what is
+missing:
+
+```go
+printed, err := card.Get[piv.PrintedInformation](ctx)
+if err := piv.Conformance(printed); err != nil {
+	log.Print(err) // piv: object 5FC109 is not as SP 800-73-5 part 1 has it: …
+}
+```
 
 ### The issuer's signatures
 

@@ -40,6 +40,8 @@ type CHUID struct {
 	// a CHUID as it was read, put Raw with [Card.PutObject].
 	// [CHUID.VerifySignature] checks Raw, and that the fields are its.
 	Raw []byte
+
+	conformed // how it departs from part 1, as it was read
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
@@ -83,7 +85,9 @@ const lengthFASCN = 25
 
 // UnmarshalBinary reads the CHUID's data elements, passing over any it does
 // not use, such as the buffer length, organization and DUNS that SP 800-73-5
-// dropped.
+// dropped. One that leaves a mandatory element out, or holds an expiry date
+// that is not YYYYMMDD, is read as far as it goes, and [Conformance] says
+// how.
 func (c *CHUID) UnmarshalBinary(value []byte) error {
 	ch, err := parseCHUID(value)
 	if err != nil {
@@ -103,12 +107,19 @@ func parseCHUID(value []byte) (*CHUID, error) {
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
 	}
-	if w.Expiry != "" {
-		t, err := time.Parse(wire.ExpiryLayout, w.Expiry)
-		if err != nil {
-			return nil, fmt.Errorf("the expiry date %q: %w", w.Expiry, err)
-		}
+	check := conformance{object: ObjectCHUID}
+	check.require("the FASC-N (30)", w.FASCN)
+	if w.FASCN != nil && len(w.FASCN) != lengthFASCN {
+		check.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), lengthFASCN)
+	}
+	if w.Expiry == "" {
+		check.notef("the expiration date (35) is missing")
+	} else if t, err := time.Parse(wire.ExpiryLayout, w.Expiry); err != nil {
+		check.notef("the expiration date (35) %q is not YYYYMMDD", w.Expiry)
+	} else {
 		c.Expiry = t
 	}
+	check.require("the issuer asymmetric signature (3E)", w.Signature)
+	c.conformed = check.result()
 	return &c, nil
 }

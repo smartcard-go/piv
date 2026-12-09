@@ -34,8 +34,8 @@ type dataObject[T any] interface {
 // guards with [iso7816.ErrSecurityNotSatisfied].
 //
 // An object that departs from part 1 but can still be read, such as one that
-// leaves a mandatory element out, is returned with an error matching
-// [ErrNonconformant] that says how.
+// leaves a mandatory element out, is returned as far as it goes, with no
+// error: [Conformance] says how it departs.
 func (c *Card) Get[T any, P dataObject[T]](ctx context.Context) (*T, error) {
 	var v T
 	tag := P(&v).Tag()
@@ -43,10 +43,7 @@ func (c *Card) Get[T any, P dataObject[T]](ctx context.Context) (*T, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch err := P(&v).UnmarshalBinary(value); {
-	case errors.Is(err, ErrNonconformant):
-		return &v, err
-	case err != nil:
+	if err := P(&v).UnmarshalBinary(value); err != nil {
 		return nil, fmt.Errorf("piv: object %v: %w", tag, err)
 	}
 	return &v, nil
@@ -64,7 +61,7 @@ func (c *Card) Put(ctx context.Context, v DataObject) error {
 
 // ErrNonconformant is an object that is not as SP 800-73-5 part 1 lays it
 // out, such as one that leaves a mandatory element out, but that can still be
-// read. [Card.Get] returns such an object with a [*NonconformantError].
+// read: what [Conformance] reports, as a [*NonconformantError].
 var ErrNonconformant = errors.New("piv: the object is not as SP 800-73-5 part 1 has it")
 
 // NonconformantError says how an object departs from SP 800-73-5 part 1.
@@ -79,6 +76,28 @@ func (e *NonconformantError) Error() string {
 
 // Is reports that e is an ErrNonconformant.
 func (e *NonconformantError) Is(target error) bool { return target == ErrNonconformant }
+
+// Conformance reports how v, as its UnmarshalBinary read it, departs from
+// SP 800-73-5 part 1: a [*NonconformantError] that says how, or nil for an
+// object that is as part 1 has it, and for one made rather than read. What
+// v's fields have become since it was read does not change it.
+func Conformance(v DataObject) error {
+	if c, ok := v.(interface{ conformance() error }); ok {
+		return c.conformance()
+	}
+	return nil
+}
+
+// conformed is what an object, as it was read, departs from part 1 in, for
+// Conformance. An object type that checks its elements embeds it.
+type conformed struct{ nonconformant *NonconformantError }
+
+func (c conformed) conformance() error {
+	if c.nonconformant == nil {
+		return nil
+	}
+	return c.nonconformant
+}
 
 // conformance collects how an object departs from part 1.
 type conformance struct {
@@ -97,11 +116,13 @@ func (c *conformance) notef(format string, args ...any) {
 	c.problems = append(c.problems, fmt.Sprintf(format, args...))
 }
 
-func (c *conformance) err() error {
+// result is what Conformance reports of the object: how it departs, or
+// nothing.
+func (c *conformance) result() conformed {
 	if len(c.problems) == 0 {
-		return nil
+		return conformed{}
 	}
-	return &NonconformantError{Object: c.object, Problems: c.problems}
+	return conformed{&NonconformantError{Object: c.object, Problems: c.problems}}
 }
 
 // ErrTooLong is a data element longer than SP 800-73-5 part 1 lets it be.

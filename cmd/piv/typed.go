@@ -99,13 +99,10 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 				v, err = t.get(ctx, c)
 			}
 		}
-		var note error
-		switch {
-		case errors.Is(err, piv.ErrNonconformant):
-			note = err // shown, with what it lacks
-		case err != nil:
+		if err != nil {
 			return prompt.explain(err)
 		}
+		note := piv.Conformance(v.(piv.DataObject)) // shown, with what it lacks
 		if record, modality, ok := recordOf(v); ok {
 			out, err := describeRecord(modality, record)
 			if err != nil {

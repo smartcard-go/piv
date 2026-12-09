@@ -130,7 +130,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	}
 	signer := opts.Signer
 	if signer == nil {
-		if signer, err = c.Get[SecureMessagingSigner](ctx); err != nil && !errors.Is(err, ErrNonconformant) {
+		if signer, err = c.Get[SecureMessagingSigner](ctx); err != nil {
 			return nil, fmt.Errorf("%w: the Secure Messaging Certificate Signer: %w", ErrSecureMessaging, err)
 		}
 	}
