@@ -3,8 +3,6 @@ package piv
 import (
 	"crypto/x509"
 	"encoding/binary"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -60,7 +58,7 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 		{"the access control rule table (F6)", c.AccessControlRuleTable, []int{0, 17}},
 	} {
 		if len(f.value) != f.sizes[0] && len(f.value) != f.sizes[1] {
-			return nil, fmt.Errorf("%w: %s of %d bytes, not %d or %d", ErrLength, f.name, len(f.value), f.sizes[0], f.sizes[1])
+			return nil, errorf("%w: %s of %d bytes, not %d or %d", ErrLength, f.name, len(f.value), f.sizes[0], f.sizes[1])
 		}
 	}
 	if err := limit("the applications CardURL (F3)", c.ApplicationsCardURL, 128); err != nil {
@@ -138,7 +136,7 @@ func (PrintedInformation) Tag() tlv.Tag { return ObjectPrintedInformation }
 // date fails, since the element is mandatory.
 func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 	if p.Expiry.IsZero() {
-		return nil, errors.New("piv: printed information without its expiration date")
+		return nil, errorf("printed information without its expiration date")
 	}
 	for _, f := range []struct {
 		name, value string
@@ -211,12 +209,12 @@ func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 // parsePrintedDate reads a date as YYYYMMMDD, such as 2030JAN01.
 func parsePrintedDate(s string) (time.Time, error) {
 	if len(s) != len(wire.PrintedExpiryLayout) {
-		return time.Time{}, fmt.Errorf("the expiration date %q is not YYYYMMMDD", s)
+		return time.Time{}, errorf("the expiration date %q is not YYYYMMMDD", s)
 	}
 	// time.Parse takes the month as Jan, the card holds JAN.
 	t, err := time.Parse(wire.PrintedExpiryLayout, s[:4]+s[4:5]+strings.ToLower(s[5:7])+s[7:])
 	if err != nil {
-		return time.Time{}, fmt.Errorf("the expiration date %q is not YYYYMMMDD", s)
+		return time.Time{}, errorf("the expiration date %q is not YYYYMMMDD", s)
 	}
 	return t, nil
 }
@@ -241,11 +239,11 @@ func (KeyHistory) Tag() tlv.Tag { return ObjectKeyHistory }
 func (k KeyHistory) MarshalBinary() ([]byte, error) {
 	switch {
 	case k.OnCardCerts < 0 || k.OffCardCerts < 0 || k.OnCardCerts+k.OffCardCerts > lastRetired-firstRetired+1:
-		return nil, fmt.Errorf("piv: key history of %d and %d keys; the card has 20 retired slots", k.OnCardCerts, k.OffCardCerts)
+		return nil, errorf("key history of %d and %d keys; the card has 20 retired slots", k.OnCardCerts, k.OffCardCerts)
 	case k.OffCardCerts > 0 && k.OffCardCertURL == "":
-		return nil, errors.New("piv: key history with certificates off the card, and no URL for them")
+		return nil, errorf("key history with certificates off the card, and no URL for them")
 	case k.OnCardCerts == 0 && k.OffCardCerts == 0 && k.OffCardCertURL != "":
-		return nil, errors.New("piv: key history with a URL, and no keys")
+		return nil, errorf("key history with a URL, and no keys")
 	}
 	if err := limit("the off-card certificate URL (F3)", []byte(k.OffCardCertURL), 118); err != nil {
 		return nil, err
@@ -324,7 +322,7 @@ func (s *SecurityObject) UnmarshalBinary(value []byte) error {
 		return err
 	}
 	if len(w.Mapping)%3 != 0 {
-		return fmt.Errorf("a mapping of %d bytes, not three for each object", len(w.Mapping))
+		return errorf("a mapping of %d bytes, not three for each object", len(w.Mapping))
 	}
 	*s = SecurityObject{SignedData: clone(w.SignedData)}
 	for g := range len(w.Mapping) / 3 {
@@ -348,7 +346,7 @@ func (BiometricGroup) Tag() tlv.Tag { return ObjectBiometricGroup }
 // MarshalBinary writes the elements of table 42.
 func (g BiometricGroup) MarshalBinary() ([]byte, error) {
 	if len(g.BITs) < 1 || len(g.BITs) > 2 {
-		return nil, fmt.Errorf("piv: a BIT group of %d BITs, not one or two", len(g.BITs))
+		return nil, errorf("a BIT group of %d BITs, not one or two", len(g.BITs))
 	}
 	return tlv.Marshal(wire.BiometricGroup{Fingers: g.Fingers, BITs: g.BITs})
 }
@@ -382,7 +380,7 @@ func (SecureMessagingSigner) Tag() tlv.Tag { return ObjectSecureMessagingSigner 
 // uncompressed.
 func (s SecureMessagingSigner) MarshalBinary() ([]byte, error) {
 	if s.Certificate == nil {
-		return nil, errors.New("piv: a secure messaging signer without its certificate")
+		return nil, errorf("a secure messaging signer without its certificate")
 	}
 	return tlv.Marshal(wire.SecureMessagingSigner{Certificate: s.Certificate.Raw, IntermediateCVC: s.IntermediateCVC, ErrorDetection: empty})
 }
@@ -415,7 +413,7 @@ func (PairingCode) Tag() tlv.Tag { return ObjectPairingCode }
 // MarshalBinary writes the element of table 44.
 func (p PairingCode) MarshalBinary() ([]byte, error) {
 	if !pairingCode(p.Code) {
-		return nil, fmt.Errorf("%w: a pairing code is eight ASCII digits", ErrReferenceData)
+		return nil, errorf("%w: a pairing code is eight ASCII digits", ErrReferenceData)
 	}
 	return tlv.Marshal(wire.PairingCode{Code: p.Code, ErrorDetection: empty})
 }
@@ -427,7 +425,7 @@ func (p *PairingCode) UnmarshalBinary(value []byte) error {
 		return err
 	}
 	if !pairingCode(w.Code) {
-		return fmt.Errorf("a pairing code of %q, not eight ASCII digits", w.Code)
+		return errorf("a pairing code of %q, not eight ASCII digits", w.Code)
 	}
 	*p = PairingCode{Code: w.Code}
 	return nil

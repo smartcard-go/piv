@@ -44,7 +44,7 @@ func (c *Card) Get[T any, P dataObject[T]](ctx context.Context) (*T, error) {
 		return nil, err
 	}
 	if err := P(&v).UnmarshalBinary(value); err != nil {
-		return nil, fmt.Errorf("piv: object %v: %w", tag, err)
+		return nil, errorf("object %v: %w", tag, err)
 	}
 	return &v, nil
 }
@@ -54,7 +54,7 @@ func (c *Card) Get[T any, P dataObject[T]](ctx context.Context) (*T, error) {
 func (c *Card) Put(ctx context.Context, v DataObject) error {
 	value, err := v.MarshalBinary()
 	if err != nil {
-		return fmt.Errorf("piv: put object %v: %w", v.Tag(), err)
+		return errorf("put object %v: %w", v.Tag(), err)
 	}
 	return c.PutObject(ctx, v.Tag(), value)
 }
@@ -62,7 +62,7 @@ func (c *Card) Put(ctx context.Context, v DataObject) error {
 // ErrNonconformant is an object that is not as SP 800-73-5 part 1 lays it
 // out, such as one that leaves a mandatory element out, but that can still be
 // read: what [Conformance] reports, as a [*NonconformantError].
-var ErrNonconformant = errors.New("piv: the object is not as SP 800-73-5 part 1 has it")
+var ErrNonconformant = errors.New("the object is not as SP 800-73-5 part 1 has it")
 
 // NonconformantError says how an object departs from SP 800-73-5 part 1.
 type NonconformantError struct {
@@ -127,12 +127,12 @@ func (c *conformance) result() conformed {
 
 // ErrLength is a data element of a length SP 800-73-5 part 1 does not let it
 // have: longer than its most, or not one of the sizes it is fixed at.
-var ErrLength = errors.New("piv: a data element of a length SP 800-73-5 does not allow")
+var ErrLength = errors.New("a data element of a length SP 800-73-5 does not allow")
 
 // limit checks that a data element is no longer than its limit.
 func limit(name string, value []byte, most int) error {
 	if len(value) > most {
-		return fmt.Errorf("%w: %s of %d bytes, at most %d", ErrLength, name, len(value), most)
+		return errorf("%w: %s of %d bytes, at most %d", ErrLength, name, len(value), most)
 	}
 	return nil
 }

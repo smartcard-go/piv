@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 
 	"github.com/smartcard-go/piv/internal/wire"
 )
@@ -16,7 +15,7 @@ import (
 // ErrAdministratorNotAuthenticated is a card that failed to prove it holds the
 // administration key in mutual authentication: its answer to the challenge was
 // not the challenge encrypted with the key.
-var ErrAdministratorNotAuthenticated = errors.New("piv: the card's answer to the challenge is not the administration key's")
+var ErrAdministratorNotAuthenticated = errors.New("the card's answer to the challenge is not the administration key's")
 
 // administrationCipher is the block cipher of the PIV Card Application
 // Administration Key: 3DES or AES, SP 800-78-5 table 8.
@@ -25,9 +24,9 @@ func administrationCipher(alg Algorithm, key []byte) (cipher.Block, error) {
 	n, ok := want[alg]
 	switch {
 	case !ok:
-		return nil, fmt.Errorf("%w: %v is not an administration key's algorithm", ErrUnsupportedKey, alg)
+		return nil, errorf("%w: %v is not an administration key's algorithm", ErrUnsupportedKey, alg)
 	case len(key) != n:
-		return nil, fmt.Errorf("%w: an %v key of %d bytes, not %d", ErrUnsupportedKey, alg, len(key), n)
+		return nil, errorf("%w: an %v key of %d bytes, not %d", ErrUnsupportedKey, alg, len(key), n)
 	case alg == TripleDES:
 		return des.NewTripleDESCipher(key) //nolint:gosec // as SP 800-78-5 table 8 allows
 	default:
@@ -54,11 +53,11 @@ func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key
 	}
 	answer, err := c.generalAuthenticate(ctx, alg, wire.AdministrationKey, wire.AuthenticationTemplate{Witness: wire.Request})
 	if err != nil {
-		return fmt.Errorf("piv: authenticate the administrator: %w", err)
+		return errorf("authenticate the administrator: %w", err)
 	}
 	encrypted := answer.Witness
 	if len(encrypted) != block.BlockSize() {
-		return fmt.Errorf("piv: authenticate the administrator: a witness of %d bytes, not %d", len(encrypted), block.BlockSize())
+		return errorf("authenticate the administrator: a witness of %d bytes, not %d", len(encrypted), block.BlockSize())
 	}
 	witness := make([]byte, block.BlockSize())
 	defer clear(witness)
@@ -69,7 +68,7 @@ func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key
 	answer, err = c.generalAuthenticate(ctx, alg, wire.AdministrationKey,
 		wire.AuthenticationTemplate{Witness: witness, Challenge: challenge, Response: wire.Request})
 	if err != nil {
-		return fmt.Errorf("piv: authenticate the administrator: %w", err)
+		return errorf("authenticate the administrator: %w", err)
 	}
 	response := answer.Response
 	want := make([]byte, block.BlockSize())
@@ -91,16 +90,16 @@ func (c *Card) AuthenticateAdministratorOneWay(ctx context.Context, alg Algorith
 	}
 	answer, err := c.generalAuthenticate(ctx, alg, wire.AdministrationKey, wire.AuthenticationTemplate{Challenge: wire.Request})
 	if err != nil {
-		return fmt.Errorf("piv: authenticate the administrator: %w", err)
+		return errorf("authenticate the administrator: %w", err)
 	}
 	challenge := answer.Challenge
 	if len(challenge) != block.BlockSize() {
-		return fmt.Errorf("piv: authenticate the administrator: a challenge of %d bytes, not %d", len(challenge), block.BlockSize())
+		return errorf("authenticate the administrator: a challenge of %d bytes, not %d", len(challenge), block.BlockSize())
 	}
 	response := make([]byte, block.BlockSize())
 	block.Encrypt(response, challenge)
 	if _, err := c.generalAuthenticate(ctx, alg, wire.AdministrationKey, wire.AuthenticationTemplate{Response: response}); err != nil {
-		return fmt.Errorf("piv: authenticate the administrator: %w", err)
+		return errorf("authenticate the administrator: %w", err)
 	}
 	return nil
 }

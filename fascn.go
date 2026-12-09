@@ -2,7 +2,6 @@ package piv
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -59,19 +58,19 @@ var fascnLayout = []struct {
 // ErrFASCN is 25 bytes that are not a FASC-N: a character of even parity, a
 // sentinel or separator out of place, a digit that is not one, or a
 // longitudinal redundancy character that does not match.
-var ErrFASCN = errors.New("piv: not a FASC-N")
+var ErrFASCN = errors.New("not a FASC-N")
 
 // ParseFASCN reads a FASC-N, as the CHUID's 30 or a pivFASC-N holds it.
 func ParseFASCN(b []byte) (FASCN, error) {
 	if len(b) != fascnLength {
-		return FASCN{}, fmt.Errorf("%w: %d bytes, not %d", ErrFASCN, len(b), fascnLength)
+		return FASCN{}, errorf("%w: %d bytes, not %d", ErrFASCN, len(b), fascnLength)
 	}
 	chars := make([]byte, fascnCharacters)
 	var lrc byte
 	for i := range chars {
 		c := fascnCharacter(b, i)
 		if bitsSet(c)%2 != 1 {
-			return FASCN{}, fmt.Errorf("%w: character %d has even parity", ErrFASCN, i+1)
+			return FASCN{}, errorf("%w: character %d has even parity", ErrFASCN, i+1)
 		}
 		chars[i] = c & 0x0F
 		if i < fascnCharacters-1 {
@@ -79,14 +78,14 @@ func ParseFASCN(b []byte) (FASCN, error) {
 		}
 	}
 	if chars[fascnCharacters-1] != lrc {
-		return FASCN{}, fmt.Errorf("%w: its longitudinal redundancy character is %X, not %X", ErrFASCN, chars[fascnCharacters-1], lrc)
+		return FASCN{}, errorf("%w: its longitudinal redundancy character is %X, not %X", ErrFASCN, chars[fascnCharacters-1], lrc)
 	}
 	var f FASCN
 	i := 0
 	for _, l := range fascnLayout {
 		if l.field == nil {
 			if chars[i] != l.sep {
-				return FASCN{}, fmt.Errorf("%w: character %d is %X, not a %s", ErrFASCN, i+1, chars[i], separatorName(l.sep))
+				return FASCN{}, errorf("%w: character %d is %X, not a %s", ErrFASCN, i+1, chars[i], separatorName(l.sep))
 			}
 			i++
 			continue
@@ -94,7 +93,7 @@ func ParseFASCN(b []byte) (FASCN, error) {
 		var digits strings.Builder
 		for range l.digits {
 			if chars[i] > 9 {
-				return FASCN{}, fmt.Errorf("%w: character %d is %X, not a digit", ErrFASCN, i+1, chars[i])
+				return FASCN{}, errorf("%w: character %d is %X, not a digit", ErrFASCN, i+1, chars[i])
 			}
 			digits.WriteByte('0' + chars[i])
 			i++
@@ -142,7 +141,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 		}
 		v := *l.field(&f)
 		if len(v) != l.digits || strings.Trim(v, "0123456789") != "" {
-			return nil, fmt.Errorf("%w: a field of %q, not %d digits", ErrFASCN, v, l.digits)
+			return nil, errorf("%w: a field of %q, not %d digits", ErrFASCN, v, l.digits)
 		}
 		for _, d := range []byte(v) {
 			chars = append(chars, d-'0')

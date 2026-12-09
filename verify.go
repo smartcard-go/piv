@@ -3,7 +3,6 @@ package piv
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/smartcard-go/iso7816"
 
@@ -29,7 +28,7 @@ import (
 // [iso7816.ErrReferenceDataNotFound].
 func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
 	if ref == PUK {
-		return fmt.Errorf("%w: VERIFY does not take the PUK", ErrWrongReference)
+		return errorf("%w: VERIFY does not take the PUK", ErrWrongReference)
 	}
 	data, err := appendReferenceData(make([]byte, 0, maxPIN), ref, value)
 	if err != nil {
@@ -37,7 +36,7 @@ func (c *Card) Verify(ctx context.Context, ref Reference, value []byte) error {
 	}
 	defer clear(data)
 	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P2: byte(ref), Data: data}); err != nil {
-		return fmt.Errorf("piv: verify %v: %w", ref, err)
+		return errorf("verify %v: %w", ref, err)
 	}
 	return nil
 }
@@ -67,7 +66,7 @@ func (c *Card) VerificationStatus(ctx context.Context, ref Reference) (Verificat
 	if s, ok := RefusalOf(err); ok {
 		return s, nil
 	}
-	return VerificationStatus{}, fmt.Errorf("piv: status of %v: %w", ref, err)
+	return VerificationStatus{}, errorf("status of %v: %w", ref, err)
 }
 
 // RefusalOf is what err says of a reference the card refused, from
@@ -91,7 +90,7 @@ func RefusalOf(err error) (s VerificationStatus, ok bool) {
 // retry counter is unchanged.
 func (c *Card) ResetSecurityStatus(ctx context.Context, ref Reference) error {
 	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P1: wire.VerifyResetStatus, P2: byte(ref)}); err != nil {
-		return fmt.Errorf("piv: reset the security status of %v: %w", ref, err)
+		return errorf("reset the security status of %v: %w", ref, err)
 	}
 	return nil
 }
@@ -110,7 +109,7 @@ func (c *Card) ChangeReferenceData(ctx context.Context, ref Reference, current, 
 		return err
 	}
 	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSChangeReference, P2: byte(ref), Data: data}); err != nil {
-		return fmt.Errorf("piv: change %v: %w", ref, err)
+		return errorf("change %v: %w", ref, err)
 	}
 	return nil
 }
@@ -129,7 +128,7 @@ func (c *Card) ResetRetryCounter(ctx context.Context, puk, newPIN []byte) error 
 		return err
 	}
 	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSResetRetryCounter, P2: byte(ApplicationPIN), Data: data}); err != nil {
-		return fmt.Errorf("piv: reset the retry counter of %v: %w", ApplicationPIN, err)
+		return errorf("reset the retry counter of %v: %w", ApplicationPIN, err)
 	}
 	return nil
 }
@@ -161,7 +160,7 @@ func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
 // alone, on a [SecureSession]'s Card.
 func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte) error {
 	if ref != PrimaryFingerOCC && ref != SecondaryFingerOCC {
-		return fmt.Errorf("%w: %v is not a finger", ErrWrongReference, ref)
+		return errorf("%w: %v is not a finger", ErrWrongReference, ref)
 	}
 	bit, err := c.fingerBIT(ctx, ref)
 	if err != nil {
@@ -169,13 +168,13 @@ func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte)
 	}
 	n := len(minutiae) / biometric.CompactMinutiaLength
 	if len(minutiae) == 0 || len(minutiae)%biometric.CompactMinutiaLength != 0 {
-		return fmt.Errorf("%w: OCC data of %d bytes, not 3 a minutia", ErrReferenceData, len(minutiae))
+		return errorf("%w: OCC data of %d bytes, not 3 a minutia", ErrReferenceData, len(minutiae))
 	}
 	if p := bit.Header.Parameters; p != nil && p.Minutiae != [2]byte{} && (n < int(p.Minutiae[0]) || n > int(p.Minutiae[1])) {
-		return fmt.Errorf("%w: %d minutiae, where the BIT takes %d to %d", ErrReferenceData, n, p.Minutiae[0], p.Minutiae[1])
+		return errorf("%w: %d minutiae, where the BIT takes %d to %d", ErrReferenceData, n, p.Minutiae[0], p.Minutiae[1])
 	}
 	if _, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSVerify, P2: byte(ref), Data: minutiae}); err != nil {
-		return fmt.Errorf("piv: verify %v: %w", ref, err)
+		return errorf("verify %v: %w", ref, err)
 	}
 	return nil
 }
@@ -184,12 +183,12 @@ func (c *Card) VerifyFinger(ctx context.Context, ref Reference, minutiae []byte)
 func (c *Card) fingerBIT(ctx context.Context, ref Reference) (*biometric.BIT, error) {
 	group, err := c.Get[BiometricGroup](ctx)
 	if err != nil {
-		return nil, fmt.Errorf("piv: verify %v: the BIT Group Template: %w", ref, err)
+		return nil, errorf("verify %v: the BIT Group Template: %w", ref, err)
 	}
 	for _, value := range group.BITs {
 		if bit, err := biometric.ParseBIT(value); err == nil && bit.Reference == byte(ref) {
 			return bit, nil
 		}
 	}
-	return nil, fmt.Errorf("piv: verify %v: the BIT Group Template has no BIT for it: %w", ref, iso7816.ErrReferenceDataNotFound)
+	return nil, errorf("verify %v: the BIT Group Template has no BIT for it: %w", ref, iso7816.ErrReferenceDataNotFound)
 }

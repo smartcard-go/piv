@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/x509"
-	"fmt"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -33,7 +32,7 @@ func (c *Card) PutObject(ctx context.Context, object tlv.Tag, value []byte) erro
 	}
 	cmd := iso7816.Command{INS: wire.INSPutData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data}
 	if _, err := c.ch.Send(ctx, cmd); err != nil {
-		return fmt.Errorf("piv: put object %v: %w", object, err)
+		return errorf("put object %v: %w", object, err)
 	}
 	return nil
 }
@@ -61,7 +60,7 @@ func (c *Card) PutCompressedCertificate(ctx context.Context, s Slot, cert *x509.
 func (c *Card) putCertificate(ctx context.Context, s Slot, der []byte, info byte) error {
 	object, ok := s.CertificateObject()
 	if !ok {
-		return fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
+		return errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	value, err := tlv.Marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request})
 	if err != nil {
@@ -74,7 +73,7 @@ func (c *Card) putCertificate(ctx context.Context, s Slot, der []byte, info byte
 func (c *Card) DeleteCertificate(ctx context.Context, s Slot) error {
 	object, ok := s.CertificateObject()
 	if !ok {
-		return fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
+		return errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	return c.PutObject(ctx, object, nil)
 }

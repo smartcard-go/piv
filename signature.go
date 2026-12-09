@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/smartcard-go/cms"
@@ -46,10 +45,10 @@ var (
 
 // ErrSignature is a signature on a data object that is not as SP 800-73-5
 // part 1 §3.1.2.1 and FIPS 201-3 §4.2.1 have it, or that does not verify.
-var ErrSignature = errors.New("piv: the object's signature does not hold")
+var ErrSignature = errors.New("the object's signature does not hold")
 
 // errUnsigned is an object with no signature to check.
-var errUnsigned = fmt.Errorf("%w: the object is not signed", ErrSignature)
+var errUnsigned = errorf("%w: the object is not signed", ErrSignature)
 
 // signedContent is what the signature of an object signs: its elements,
 // each with its tag and length as the card holds them, without those tagged
@@ -100,13 +99,13 @@ func (c CHUID) VerifySignature(opts x509.VerifyOptions) (signer *x509.Certificat
 			return nil, nil, err
 		}
 	} else if err := c.matchesRaw(); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return nil, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	var contents [][]byte
 	for _, drop := range [][]tlv.Tag{{tagCHUIDSignature}, {tagCHUIDSignature, tagErrorDetection}} {
 		content, err := signedContent(value, drop...)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+			return nil, nil, errorf("%w: %w", ErrSignature, err)
 		}
 		contents = append(contents, content)
 	}
@@ -118,7 +117,7 @@ func (c CHUID) matchesRaw() error { //nolint:gocritic // a value receiver, as a 
 	r, err := parseCHUID(c.Raw)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the CHUID's raw value: %w", err)
+		return errorf("the CHUID's raw value: %w", err)
 	case !bytes.Equal(c.FASCN, r.FASCN), c.CardUUID != r.CardUUID, c.CardholderUUID != r.CardholderUUID,
 		!c.Expiry.Equal(r.Expiry), !bytes.Equal(c.Signature, r.Signature):
 		return errors.New("the CHUID's fields are not those of its raw value, which the signature signs")
@@ -143,21 +142,21 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 ) (signer *x509.Certificate, chains [][]*x509.Certificate, err error) {
 	sd, err := cms.Parse(der)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return nil, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	switch {
 	case sd.Version != 3:
-		return nil, nil, fmt.Errorf("%w: a SignedData of version %d, not 3", ErrSignature, sd.Version)
+		return nil, nil, errorf("%w: a SignedData of version %d, not 3", ErrSignature, sd.Version)
 	case !sd.ContentType.Equal(contentType):
-		return nil, nil, fmt.Errorf("%w: content of type %v, not %v", ErrSignature, sd.ContentType, contentType)
+		return nil, nil, errorf("%w: content of type %v, not %v", ErrSignature, sd.ContentType, contentType)
 	case sd.Content != nil:
-		return nil, nil, fmt.Errorf("%w: the content is in the signature, not omitted", ErrSignature)
+		return nil, nil, errorf("%w: the content is in the signature, not omitted", ErrSignature)
 	case len(sd.Signers) != 1:
-		return nil, nil, fmt.Errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
+		return nil, nil, errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
 	case len(sd.Certificates) > 1 || (len(sd.Certificates) == 0 && len(extra) == 0):
-		return nil, nil, fmt.Errorf("%w: %d certificates, not one", ErrSignature, len(sd.Certificates))
+		return nil, nil, errorf("%w: %d certificates, not one", ErrSignature, len(sd.Certificates))
 	case sd.Signers[0].Issuer == nil:
-		return nil, nil, fmt.Errorf("%w: a signer not named by issuer and serial number", ErrSignature)
+		return nil, nil, errorf("%w: a signer not named by issuer and serial number", ErrSignature)
 	}
 
 	for _, content := range contents {
@@ -168,23 +167,23 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 		}
 	}
 	if signer == nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return nil, nil, errorf("%w: %w", ErrSignature, err)
 	}
 
 	dn, ok := sd.Signers[0].Attribute(OIDSignerDN)
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: no pivSigner-DN attribute", ErrSignature)
+		return nil, nil, errorf("%w: no pivSigner-DN attribute", ErrSignature)
 	}
 	if len(dn.Values) != 1 || !bytes.Equal(dn.Values[0].FullBytes, signer.RawSubject) {
-		return nil, nil, fmt.Errorf("%w: the pivSigner-DN is not the signer's subject", ErrSignature)
+		return nil, nil, errorf("%w: the pivSigner-DN is not the signer's subject", ErrSignature)
 	}
 	if check != nil {
 		if err := check(sd.Signers[0]); err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+			return nil, nil, errorf("%w: %w", ErrSignature, err)
 		}
 	}
 	if chains, err = verifyContentSigner(signer, opts); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return nil, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	return signer, chains, nil
 }
@@ -202,7 +201,7 @@ func verifyContentSigner(cert *x509.Certificate, opts x509.VerifyOptions) ([][]*
 	}
 	chains, err := cert.Verify(opts)
 	if err != nil {
-		return nil, fmt.Errorf("the content signing certificate: %w", err)
+		return nil, errorf("the content signing certificate: %w", err)
 	}
 	return chains, nil
 }
@@ -248,7 +247,7 @@ func signProfile(content []byte, contentType asn1.ObjectIdentifier, cert *x509.C
 		OmitCertificates: omit,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("piv: sign: %w", err)
+		return nil, errorf("sign: %w", err)
 	}
 	return sig, nil
 }

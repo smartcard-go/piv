@@ -5,7 +5,6 @@ import (
 	"crypto"
 	"crypto/x509"
 	"encoding/asn1"
-	"fmt"
 
 	"github.com/smartcard-go/cms"
 
@@ -58,19 +57,19 @@ func (i IrisImages) VerifySignature(chuid CHUID, opts x509.VerifyOptions) (*x509
 func verifyBiometric(raw []byte, t biometric.Type, chuid CHUID, opts x509.VerifyOptions) (*x509.Certificate, error) { //nolint:gocritic // a CHUID, as its methods take it
 	r, err := biometric.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return nil, errorf("%w: %w", ErrSignature, err)
 	}
 	switch {
 	case r.Header.SecurityOptions != biometric.SecuritySigned && r.Header.SecurityOptions != biometric.SecuritySignedEncrypted:
-		return nil, fmt.Errorf("%w: security options %#02x say it is not signed", ErrSignature, r.Header.SecurityOptions)
+		return nil, errorf("%w: security options %#02x say it is not signed", ErrSignature, r.Header.SecurityOptions)
 	case r.Header.Type != t:
-		return nil, fmt.Errorf("%w: a record of biometric type %06X, not %06X", ErrSignature, r.Header.Type, t)
+		return nil, errorf("%w: a record of biometric type %06X, not %06X", ErrSignature, r.Header.Type, t)
 	case !bytes.Equal(r.Header.FASCN[:], chuid.FASCN):
-		return nil, fmt.Errorf("%w: the record's FASC-N is not the CHUID's", ErrSignature)
+		return nil, errorf("%w: the record's FASC-N is not the CHUID's", ErrSignature)
 	}
 	chuidSigner, _, err := chuid.VerifySignature(opts)
 	if err != nil {
-		return nil, fmt.Errorf("the CHUID: %w", err)
+		return nil, errorf("the CHUID: %w", err)
 	}
 	content, err := r.Signed()
 	if err != nil {
@@ -91,14 +90,14 @@ func verifyBiometric(raw []byte, t biometric.Type, chuid CHUID, opts x509.Verify
 func attributeIs(s *cms.SignerInfo, t asn1.ObjectIdentifier, want []byte) error {
 	a, ok := s.Attribute(t)
 	if !ok {
-		return fmt.Errorf("no %v attribute", t)
+		return errorf("no %v attribute", t)
 	}
 	var got []byte
 	if err := a.Unmarshal(&got); err != nil {
 		return err
 	}
 	if !bytes.Equal(got, want) {
-		return fmt.Errorf("the %v attribute is not the CHUID's", t)
+		return errorf("the %v attribute is not the CHUID's", t)
 	}
 	return nil
 }
@@ -111,7 +110,7 @@ func attributeIs(s *cms.SignerInfo, t asn1.ObjectIdentifier, want []byte) error 
 // otherwise cert goes in.
 func SignBiometric(r *biometric.Record, chuid CHUID, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) error { //nolint:gocritic // a CHUID, as its methods take it
 	if len(chuid.FASCN) != lengthFASCN {
-		return fmt.Errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), lengthFASCN)
+		return errorf("%w: a CHUID with a FASC-N of %d bytes, not %d", ErrLength, len(chuid.FASCN), lengthFASCN)
 	}
 	copy(r.Header.FASCN[:], chuid.FASCN)
 	if r.Header.SecurityOptions == 0 {

@@ -56,12 +56,12 @@ func (r Reference) String() string {
 // §2.4.3 lays it out: a PIN of 6 to 8 ASCII digits, a pairing code of
 // exactly 8, or a PUK of exactly 8 bytes; or OCC data that is not 3 bytes a
 // minutia, as many as the finger's BIT allows. Nothing is sent to the card.
-var ErrReferenceData = errors.New("piv: reference data not as SP 800-73-5 §2.4.3 has it")
+var ErrReferenceData = errors.New("reference data not as SP 800-73-5 §2.4.3 has it")
 
 // ErrWrongReference is a reference the command does not take, such as the
 // PUK to VERIFY, or a PIN to [Card.VerifyFinger]. Nothing is sent to the
 // card.
-var ErrWrongReference = errors.New("piv: the command does not take this reference")
+var ErrWrongReference = errors.New("the command does not take this reference")
 
 const (
 	minPIN    = 6
@@ -88,10 +88,10 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 	switch ref {
 	case ApplicationPIN, GlobalPIN:
 		if len(value) < minPIN || len(value) > maxPIN {
-			return b, fmt.Errorf("%w: a PIN of %d bytes, not 6 to 8", ErrReferenceData, len(value))
+			return b, errorf("%w: a PIN of %d bytes, not 6 to 8", ErrReferenceData, len(value))
 		}
 		if !digits(value) {
-			return b, fmt.Errorf("%w: a PIN holds only the digits 0 to 9", ErrReferenceData)
+			return b, errorf("%w: a PIN holds only the digits 0 to 9", ErrReferenceData)
 		}
 		b = append(b, value...)
 		for range maxPIN - len(value) {
@@ -99,17 +99,17 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 		}
 		return b, nil
 	case PrimaryFingerOCC, SecondaryFingerOCC:
-		return b, fmt.Errorf("%w: a finger's minutiae are not reference data of §2.4.3", ErrWrongReference)
+		return b, errorf("%w: a finger's minutiae are not reference data of §2.4.3", ErrWrongReference)
 	case PairingCodeReference:
 		if len(value) != lengthPairingCode || !digits(value) {
-			return b, fmt.Errorf("%w: a pairing code is exactly 8 digits", ErrReferenceData)
+			return b, errorf("%w: a pairing code is exactly 8 digits", ErrReferenceData)
 		}
 		return append(b, value...), nil
 	case PUK:
 		if len(value) != lengthPUK {
-			return b, fmt.Errorf("%w: a PUK of %d bytes, not 8", ErrReferenceData, len(value))
+			return b, errorf("%w: a PUK of %d bytes, not 8", ErrReferenceData, len(value))
 		}
 		return append(b, value...), nil
 	}
-	return b, fmt.Errorf("%w: %v", ErrWrongReference, ref)
+	return b, errorf("%w: %v", ErrWrongReference, ref)
 }

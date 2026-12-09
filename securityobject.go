@@ -9,7 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -99,10 +98,10 @@ type ObjectHash struct {
 func (s SecurityObject) Contents() (crypto.Hash, []ObjectHash, error) {
 	sd, err := cms.Parse(s.SignedData)
 	if err != nil {
-		return 0, nil, fmt.Errorf("piv: the Security Object: %w", err)
+		return 0, nil, errorf("the Security Object: %w", err)
 	}
 	if !ldsContent(sd.ContentType) || sd.Content == nil {
-		return 0, nil, fmt.Errorf("piv: the Security Object: content of type %v, not an LDS Security Object", sd.ContentType)
+		return 0, nil, errorf("the Security Object: content of type %v, not an LDS Security Object", sd.ContentType)
 	}
 	return s.hashes(sd.Content)
 }
@@ -111,7 +110,7 @@ func (s SecurityObject) Contents() (crypto.Hash, []ObjectHash, error) {
 func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error) {
 	var lds ldsSecurityObject
 	if rest, err := asn1.Unmarshal(content, &lds); err != nil || len(rest) > 0 {
-		return 0, nil, fmt.Errorf("%w: the LDS Security Object: %w", ErrSignature, cmp.Or(err, errors.New("trailing data")))
+		return 0, nil, errorf("%w: the LDS Security Object: %w", ErrSignature, cmp.Or(err, errors.New("trailing data")))
 	}
 	var h crypto.Hash
 	for hash, oid := range securityHashes {
@@ -120,17 +119,17 @@ func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error
 		}
 	}
 	if h == 0 {
-		return 0, nil, fmt.Errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, lds.HashAlgorithm.Algorithm)
+		return 0, nil, errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, lds.HashAlgorithm.Algorithm)
 	}
 	hashes := make([]ObjectHash, 0, len(s.Mapping))
 	for _, g := range s.Mapping {
 		object, ok := containers[g.Container]
 		if !ok {
-			return 0, nil, fmt.Errorf("%w: data group %d maps container %04X, which SP 800-73-5 does not have", ErrSignature, g.Number, g.Container)
+			return 0, nil, errorf("%w: data group %d maps container %04X, which SP 800-73-5 does not have", ErrSignature, g.Number, g.Container)
 		}
 		i := slices.IndexFunc(lds.DataGroupHashValues, func(d dataGroupHash) bool { return d.Number == int(g.Number) })
 		if i < 0 {
-			return 0, nil, fmt.Errorf("%w: data group %d has no hash", ErrSignature, g.Number)
+			return 0, nil, errorf("%w: data group %d has no hash", ErrSignature, g.Number)
 		}
 		hashes = append(hashes, ObjectHash{Object: object, Hash: lds.DataGroupHashValues[i].Hash})
 	}
@@ -151,20 +150,20 @@ func ContainerObject(id uint16) (tlv.Tag, bool) {
 func (s SecurityObject) VerifySignature(signer *x509.Certificate) (crypto.Hash, []ObjectHash, error) {
 	sd, err := cms.Parse(s.SignedData)
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return 0, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	if !ldsContent(sd.ContentType) || sd.Content == nil {
-		return 0, nil, fmt.Errorf("%w: content of type %v, not an LDS Security Object", ErrSignature, sd.ContentType)
+		return 0, nil, errorf("%w: content of type %v, not an LDS Security Object", ErrSignature, sd.ContentType)
 	}
 	if len(sd.Signers) != 1 {
-		return 0, nil, fmt.Errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
+		return 0, nil, errorf("%w: %d signers, not one", ErrSignature, len(sd.Signers))
 	}
 	signers, err := sd.Verify(cms.VerifyOptions{Certificates: []*x509.Certificate{signer}})
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+		return 0, nil, errorf("%w: %w", ErrSignature, err)
 	}
 	if !signers[0].Equal(signer) {
-		return 0, nil, fmt.Errorf("%w: signed by %v, not the CHUID's signer", ErrSignature, signers[0].Subject)
+		return 0, nil, errorf("%w: signed by %v, not the CHUID's signer", ErrSignature, signers[0].Subject)
 	}
 
 	return s.hashes(sd.Content)
@@ -187,7 +186,7 @@ func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions
 	}
 	signer, _, err := chuid.VerifySignature(opts)
 	if err != nil {
-		return nil, fmt.Errorf("the CHUID: %w", err)
+		return nil, errorf("the CHUID: %w", err)
 	}
 	so, err := c.Get[SecurityObject](ctx)
 	if err != nil {
@@ -195,16 +194,16 @@ func (c *Card) VerifySecurityObject(ctx context.Context, opts x509.VerifyOptions
 	}
 	h, hashes, err := so.VerifySignature(signer)
 	if err != nil {
-		return nil, fmt.Errorf("the Security Object: %w", err)
+		return nil, errorf("the Security Object: %w", err)
 	}
 	checked := make([]tlv.Tag, 0, len(hashes))
 	for _, oh := range hashes {
 		value, err := c.Object(ctx, oh.Object)
 		if err != nil {
-			return checked, fmt.Errorf("piv: object %v, which the Security Object hashes: %w", oh.Object, err)
+			return checked, errorf("object %v, which the Security Object hashes: %w", oh.Object, err)
 		}
 		if !hashedAs(h, oh.Hash, value, tlv.Append(nil, wrapper(oh.Object), value)) {
-			return checked, fmt.Errorf("%w: object %v is not what the Security Object hashed", ErrSignature, oh.Object)
+			return checked, errorf("%w: object %v is not what the Security Object hashed", ErrSignature, oh.Object)
 		}
 		checked = append(checked, oh.Object)
 	}
@@ -231,7 +230,7 @@ func hashedAs(h crypto.Hash, want []byte, encodings ...[]byte) bool {
 func NewSecurityObject(objects map[tlv.Tag][]byte, cert *x509.Certificate, key crypto.Signer, h crypto.Hash) (*SecurityObject, error) {
 	oid, ok := securityHashes[h]
 	if !ok {
-		return nil, fmt.Errorf("piv: a Security Object hashed with %v, which SP 800-78-5 does not list", h)
+		return nil, errorf("a Security Object hashed with %v, which SP 800-78-5 does not list", h)
 	}
 	type entry struct {
 		container uint16
@@ -241,7 +240,7 @@ func NewSecurityObject(objects map[tlv.Tag][]byte, cert *x509.Certificate, key c
 	for _, t := range slices.Sorted(maps.Keys(objects)) {
 		id, ok := containerOf(t)
 		if !ok {
-			return nil, fmt.Errorf("piv: object %v has no container ID", t)
+			return nil, errorf("object %v has no container ID", t)
 		}
 		entries = append(entries, entry{id, t})
 	}
@@ -266,7 +265,7 @@ func NewSecurityObject(objects map[tlv.Tag][]byte, cert *x509.Certificate, key c
 		OmitCertificates: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("piv: sign the Security Object: %w", err)
+		return nil, errorf("sign the Security Object: %w", err)
 	}
 	return so, nil
 }

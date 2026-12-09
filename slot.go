@@ -139,7 +139,7 @@ func (s *Slot) UnmarshalText(text []byte) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("piv: %q is not a slot", text)
+	return errorf("%q is not a slot", text)
 }
 
 // MarshalText writes the slot as its key reference in hex.

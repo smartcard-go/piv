@@ -15,7 +15,7 @@ import (
 // with an error of secure messaging, §4.2.7, or with an answer that does not
 // verify, and §4.3 has the keys destroyed. A new session takes key
 // establishment again.
-var ErrSession = errors.New("piv: the secure messaging session has ended")
+var ErrSession = errors.New("the secure messaging session has ended")
 
 // Session is the client's side of a secure messaging session, §4.2: an
 // iso7816.Transmitter that sends each command it is given under secure
@@ -72,7 +72,7 @@ func (s *Session) Transmit(ctx context.Context, command []byte) ([]byte, error) 
 		return nil, err
 	}
 	if cmd.CLA != 0 {
-		return nil, fmt.Errorf("piv: a command of class %02X under secure messaging, which takes class 00", cmd.CLA)
+		return nil, fmt.Errorf("a command of class %02X under secure messaging, which takes class 00", cmd.CLA)
 	}
 
 	// §4.2.2 to §4.2.4: encrypt the data, MAC the whole, then fragment.

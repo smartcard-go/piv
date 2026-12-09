@@ -18,14 +18,14 @@ import (
 // ErrUnsupportedKey is a public key of a kind or size SP 800-78-5 does not
 // list for a PIV key: RSA of 1024, 2048 or 3072 bits, or ECC on P-256 or
 // P-384. It matches [errors.ErrUnsupported].
-var ErrUnsupportedKey = fmt.Errorf("piv: a key SP 800-78-5 does not list: %w", errors.ErrUnsupported)
+var ErrUnsupportedKey = fmt.Errorf("a key SP 800-78-5 does not list: %w", errors.ErrUnsupported)
 
 // ErrNotForSlot is an operation SP 800-73-5 part 2 §3.2.4 does not give a
 // slot's key: signing is for the authentication and digital signature keys,
 // 9A, 9C and 9E; RSA decryption and ECDH for the key management keys, 9D and
 // the retired 82 to 95. A slot that is no key slot at all, holding neither
 // key nor certificate, is one too.
-var ErrNotForSlot = errors.New("piv: the slot's key is not for this")
+var ErrNotForSlot = errors.New("the slot's key is not for this")
 
 // Key is the private key in a slot, used through the card: it signs, decrypts
 // or agrees a secret with GENERAL AUTHENTICATE. Like the [Card] it came from,
@@ -55,7 +55,7 @@ func (c *Card) Key(ctx context.Context, s Slot) (*Key, error) {
 // the slot holds the key: an operation with it fails if not.
 func (c *Card) KeyFor(s Slot, public crypto.PublicKey) (*Key, error) {
 	if _, ok := s.CertificateObject(); !ok {
-		return nil, fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
+		return nil, errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	alg, err := algorithmOf(public)
 	if err != nil {
@@ -76,7 +76,7 @@ func algorithmOf(public crypto.PublicKey) (Algorithm, error) {
 		case 3072:
 			return RSA3072, nil
 		}
-		return 0, fmt.Errorf("%w: RSA of %d bits", ErrUnsupportedKey, pub.N.BitLen())
+		return 0, errorf("%w: RSA of %d bits", ErrUnsupportedKey, pub.N.BitLen())
 	case *ecdsa.PublicKey:
 		switch pub.Curve {
 		case elliptic.P256():
@@ -84,9 +84,9 @@ func algorithmOf(public crypto.PublicKey) (Algorithm, error) {
 		case elliptic.P384():
 			return ECCP384, nil
 		}
-		return 0, fmt.Errorf("%w: ECC on %s", ErrUnsupportedKey, pub.Curve.Params().Name)
+		return 0, errorf("%w: ECC on %s", ErrUnsupportedKey, pub.Curve.Params().Name)
 	}
-	return 0, fmt.Errorf("%w: %T", ErrUnsupportedKey, public)
+	return 0, errorf("%w: %T", ErrUnsupportedKey, public)
 }
 
 // Slot is the slot the key is in.
@@ -120,13 +120,13 @@ func (s Slot) forSigning() bool {
 // [iso7816.ErrSecurityNotSatisfied], unless [WithPIN] gives it.
 func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o ...Option) ([]byte, error) {
 	if !k.slot.forSigning() {
-		return nil, fmt.Errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)
+		return nil, errorf("%w: %v signs nothing", ErrNotForSlot, k.slot)
 	}
 	if opts == nil {
-		return nil, errors.New("piv: sign: no options; give the hash, such as crypto.SHA256")
+		return nil, errorf("sign: no options; give the hash, such as crypto.SHA256")
 	}
 	if h := opts.HashFunc(); h != 0 && len(digest) != h.Size() {
-		return nil, fmt.Errorf("piv: sign: a digest of %d bytes, not the %d of %v", len(digest), h.Size(), h)
+		return nil, errorf("sign: a digest of %d bytes, not the %d of %v", len(digest), h.Size(), h)
 	}
 	var (
 		sig []byte
@@ -139,7 +139,7 @@ func (k *Key) Sign(ctx context.Context, digest []byte, opts crypto.SignerOpts, o
 		sig, err = k.signRSA(ctx, pub, digest, opts, o)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("piv: sign with %v: %w", k.slot, err)
+		return nil, errorf("sign with %v: %w", k.slot, err)
 	}
 	return sig, nil
 }
@@ -196,7 +196,7 @@ func (k *Key) signRSA(ctx context.Context, pub *rsa.PublicKey, digest []byte, op
 		return nil, err
 	}
 	if len(sig) > pub.Size() {
-		return nil, fmt.Errorf("a signature of %d bytes from a key of %d", len(sig), pub.Size())
+		return nil, errorf("a signature of %d bytes from a key of %d", len(sig), pub.Size())
 	}
 	sig = leftPad(sig, pub.Size())
 	if isPSS {
@@ -219,7 +219,7 @@ func saltLength(opts *rsa.PSSOptions) (int, error) {
 	case n == rsa.PSSSaltLengthAuto, n == rsa.PSSSaltLengthEqualsHash:
 		return hLen, nil
 	case n < 0 || n > hLen:
-		return 0, fmt.Errorf("a PSS salt of %d bytes; FIPS 186-5 allows 0 to %d", n, hLen)
+		return 0, errorf("a PSS salt of %d bytes; FIPS 186-5 allows 0 to %d", n, hLen)
 	default:
 		return n, nil
 	}
@@ -264,24 +264,24 @@ func (s signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte
 // recommends against Bleichenbacher's attack.
 func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.DecrypterOpts, o ...Option) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
-		return nil, fmt.Errorf("%w: %v decrypts nothing", ErrNotForSlot, k.slot)
+		return nil, errorf("%w: %v decrypts nothing", ErrNotForSlot, k.slot)
 	}
 	pub, ok := k.public.(*rsa.PublicKey)
 	if !ok {
-		return nil, fmt.Errorf("piv: decrypt with %v: the key is ECC; agree a secret with ECDH", k.slot)
+		return nil, errorf("decrypt with %v: the key is ECC; agree a secret with ECDH", k.slot)
 	}
 	if len(ciphertext) != pub.Size() {
-		return nil, fmt.Errorf("piv: decrypt with %v: %w", k.slot, rsa.ErrDecryption)
+		return nil, errorf("decrypt with %v: %w", k.slot, rsa.ErrDecryption)
 	}
 	em, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
 		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Challenge: ciphertext})
 	})
 	defer clear(em)
 	if err != nil {
-		return nil, fmt.Errorf("piv: decrypt with %v: %w", k.slot, err)
+		return nil, errorf("decrypt with %v: %w", k.slot, err)
 	}
 	if len(em) > pub.Size() {
-		return nil, fmt.Errorf("piv: decrypt with %v: %w", k.slot, rsa.ErrDecryption)
+		return nil, errorf("decrypt with %v: %w", k.slot, rsa.ErrDecryption)
 	}
 	padded := leftPad(em, pub.Size())
 	if len(em) < pub.Size() {
@@ -303,7 +303,7 @@ func (k *Key) Decrypt(ctx context.Context, ciphertext []byte, opts crypto.Decryp
 		}
 		return pkcs1.DecodeOAEP(padded, opts.Hash, mgf, opts.Label)
 	}
-	return nil, fmt.Errorf("piv: decrypt: options %T are neither PKCS #1 v1.5's nor OAEP's", opts)
+	return nil, errorf("decrypt: options %T are neither PKCS #1 v1.5's nor OAEP's", opts)
 }
 
 // Decrypter is the key as a [crypto.Decrypter], for code that takes one: its
@@ -330,28 +330,28 @@ func (d decrypter) Decrypt(_ io.Reader, ciphertext []byte, opts crypto.Decrypter
 // agreement scheme derives from Z is the caller's; Z is theirs to clear.
 func (k *Key) ECDH(ctx context.Context, peer *ecdh.PublicKey, o ...Option) ([]byte, error) {
 	if !k.slot.KeyEstablishment() {
-		return nil, fmt.Errorf("%w: exponentiation is not allowed on %v", ErrNotForSlot, k.slot)
+		return nil, errorf("%w: exponentiation is not allowed on %v", ErrNotForSlot, k.slot)
 	}
 	pub, ok := k.public.(*ecdsa.PublicKey)
 	if !ok {
-		return nil, fmt.Errorf("piv: ECDH with %v: the key is RSA; decrypt with it", k.slot)
+		return nil, errorf("ECDH with %v: the key is RSA; decrypt with it", k.slot)
 	}
 	own, err := pub.ECDH()
 	if err != nil {
-		return nil, fmt.Errorf("piv: ECDH with %v: %w", k.slot, err)
+		return nil, errorf("ECDH with %v: %w", k.slot, err)
 	}
 	if own.Curve() != peer.Curve() {
-		return nil, fmt.Errorf("piv: ECDH with %v: the peer's key is on another curve", k.slot)
+		return nil, errorf("ECDH with %v: the peer's key is on another curve", k.slot)
 	}
 	z, err := k.card.withPIN(ctx, o, func() ([]byte, error) {
 		return k.card.response(ctx, k.alg, byte(k.slot), wire.KeyTemplate{Exponentiation: peer.Bytes()})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("piv: ECDH with %v: %w", k.slot, err)
+		return nil, errorf("ECDH with %v: %w", k.slot, err)
 	}
 	if size := (pub.Curve.Params().BitSize + 7) / 8; len(z) != size {
 		clear(z)
-		return nil, fmt.Errorf("piv: ECDH with %v: a shared secret of %d bytes, not %d", k.slot, len(z), size)
+		return nil, errorf("ECDH with %v: a shared secret of %d bytes, not %d", k.slot, len(z), size)
 	}
 	return z, nil
 }

@@ -3,7 +3,6 @@ package piv
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -31,7 +30,7 @@ func (c *Card) generalAuthenticate[T any](ctx context.Context, alg Algorithm, re
 	var answer wire.Authentication[wire.AuthenticationTemplate]
 	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
 		clear(resp.Data)
-		return wire.AuthenticationTemplate{}, fmt.Errorf("the card's answer: %w", err)
+		return wire.AuthenticationTemplate{}, errorf("the card's answer: %w", err)
 	}
 	return answer.Template, nil
 }
@@ -85,7 +84,7 @@ func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error
 	pin, err := opts.pin(ref)
 	defer clear(pin)
 	if err != nil {
-		return nil, fmt.Errorf("piv: the %v: %w", ref, err)
+		return nil, errorf("the %v: %w", ref, err)
 	}
 	if err := c.Verify(ctx, ref, pin); err != nil {
 		return nil, err

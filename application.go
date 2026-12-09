@@ -40,7 +40,7 @@ func parseApplication(data []byte) (Application, error) {
 	if err := tlv.Unmarshal(data, &answer); errors.Is(err, tlv.ErrMissing) {
 		return Application{}, ErrNoApplicationTemplate
 	} else if err != nil {
-		return Application{}, fmt.Errorf("piv: select: %w", err)
+		return Application{}, errorf("select: %w", err)
 	}
 	t := answer.Template
 	app := Application{Label: t.Label, URL: t.URL}
@@ -66,4 +66,4 @@ func parseApplication(data []byte) (Application, error) {
 // ErrNoApplicationTemplate is a card that answered SELECT of the PIV
 // application without the application property template SP 800-73-5 part 2
 // §3.1.1 has it answer with.
-var ErrNoApplicationTemplate = errors.New("piv: select: no application property template")
+var ErrNoApplicationTemplate = errors.New("select: no application property template")

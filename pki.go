@@ -7,7 +7,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"fmt"
 )
 
 // Authenticate authenticates the card as FIPS 201-3 §6.2.3 does with a key
@@ -23,7 +22,7 @@ import (
 // and its chains. Revocation is the caller's to check, with the chains.
 func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptions, o ...Option) (cert *x509.Certificate, chains [][]*x509.Certificate, err error) {
 	if s != SlotAuthentication && s != SlotCardAuthentication {
-		return nil, nil, fmt.Errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
+		return nil, nil, errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
 	}
 	cert, err = c.Certificate(ctx, s)
 	if err != nil {
@@ -31,7 +30,7 @@ func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptio
 	}
 	chains, err = cert.Verify(verify)
 	if err != nil {
-		return nil, nil, fmt.Errorf("piv: the certificate in %v: %w", s, err)
+		return nil, nil, errorf("the certificate in %v: %w", s, err)
 	}
 	key, err := c.KeyFor(s, cert.PublicKey)
 	if err != nil {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 
@@ -25,7 +24,7 @@ const maxCertificate = 1 << 20
 func (c *Card) Certificate(ctx context.Context, s Slot) (*x509.Certificate, error) {
 	object, ok := s.CertificateObject()
 	if !ok {
-		return nil, fmt.Errorf("%w: %v is not a key slot", ErrNotForSlot, s)
+		return nil, errorf("%w: %v is not a key slot", ErrNotForSlot, s)
 	}
 	return c.Read(ctx, object, parseCertificate)
 }
@@ -78,7 +77,7 @@ func certificateOf(der []byte, info byte) (*x509.Certificate, error) {
 	if info&wire.CertInfoCompressed != 0 {
 		var err error
 		if der, err = gunzip(der); err != nil {
-			return nil, fmt.Errorf("the compressed certificate: %w", err)
+			return nil, errorf("the compressed certificate: %w", err)
 		}
 	}
 	return x509.ParseCertificate(der)
@@ -94,7 +93,7 @@ func gunzip(b []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(der) > maxCertificate {
-		return nil, fmt.Errorf("it inflates past %d bytes", maxCertificate)
+		return nil, errorf("it inflates past %d bytes", maxCertificate)
 	}
 	return der, zr.Close()
 }

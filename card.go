@@ -2,7 +2,6 @@ package piv
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -27,7 +26,7 @@ func Select(ctx context.Context, t iso7816.Transmitter, opts ...iso7816.Option) 
 	ch := iso7816.NewChannel(t, opts...)
 	resp, err := ch.Send(ctx, iso7816.Select(wire.AID))
 	if err != nil {
-		return nil, fmt.Errorf("piv: select: %w", err)
+		return nil, errorf("select: %w", err)
 	}
 	app, err := parseApplication(resp.Data)
 	if err != nil {
@@ -73,7 +72,7 @@ func wrapper(object tlv.Tag) tlv.Tag {
 
 // ErrEmpty is a data object that is there but holds nothing a reader can use.
 // It matches [iso7816.ErrFileNotFound], as a missing one does.
-var ErrEmpty = fmt.Errorf("piv: the object is empty: %w", iso7816.ErrFileNotFound)
+var ErrEmpty error = errEmpty{}
 
 // Read reads a data object with GET DATA and returns what parse makes of its
 // value: the contents of its 53 wrapper, or of the 7E or 7F61 that the
@@ -88,7 +87,7 @@ func (c *Card) Read[T any](ctx context.Context, object tlv.Tag, parse func(value
 	}
 	v, err := parse(value)
 	if err != nil {
-		return zero, fmt.Errorf("piv: object %v: %w", object, err)
+		return zero, errorf("object %v: %w", object, err)
 	}
 	return v, nil
 }
@@ -106,19 +105,19 @@ func (c *Card) read(ctx context.Context, object tlv.Tag) ([]byte, error) {
 	cmd := iso7816.Command{INS: wire.INSGetData, P1: wire.GetDataP1, P2: wire.GetDataP2, Data: data, Ne: iso7816.MaxNe}
 	resp, err := c.ch.Send(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("piv: object %v: %w", object, err)
+		return nil, errorf("object %v: %w", object, err)
 	}
 	want := wrapper(object)
 	obj, _, err := tlv.Decode(resp.Data)
 	switch {
 	case err != nil && len(resp.Data) == 0:
-		return nil, fmt.Errorf("piv: object %v: %w", object, ErrEmpty)
+		return nil, errorf("object %v: %w", object, ErrEmpty)
 	case err != nil:
-		return nil, fmt.Errorf("piv: object %v: %w", object, err)
+		return nil, errorf("object %v: %w", object, err)
 	case obj.Tag != want:
-		return nil, fmt.Errorf("piv: object %v: answered with tag %v, not %v", object, obj.Tag, want)
+		return nil, errorf("object %v: answered with tag %v, not %v", object, obj.Tag, want)
 	case len(obj.Value) == 0:
-		return nil, fmt.Errorf("piv: object %v: %w", object, ErrEmpty)
+		return nil, errorf("object %v: %w", object, ErrEmpty)
 	}
 	return obj.Value, nil
 }
