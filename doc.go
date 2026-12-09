@@ -44,8 +44,9 @@
 //   - SP 800-73-5 part 1, the data model: the data objects of table 3 and
 //     GET DATA, card.go; reading and writing each as a type, object.go;
 //     each object of part 1's tables, objects.go, chuid.go (table 10),
-//     discovery.go (table 18), securityobject.go (table 13) and
-//     certificate.go; the key references, slot.go; the issuer's
+//     discovery.go (table 19), securityobject.go (table 13) and
+//     certificate.go (tables 11, 16 to 18, and 21 to 40); the key
+//     references (table 5), slot.go; the issuer's
 //     signatures of §3.1.2.1, signature.go and biometrics.go; the FASC-N,
 //     fascn.go.
 //   - SP 800-73-5 part 2, the commands: SELECT (§3.1.1), card.go and
@@ -53,8 +54,12 @@
 //     REFERENCE DATA and RESET RETRY COUNTER (§3.2.1 to §3.2.3), verify.go;
 //     GENERAL AUTHENTICATE (§3.2.4), authenticate.go and key.go; PUT DATA
 //     (§3.3.1), put.go; GENERATE ASYMMETRIC KEY PAIR (§3.3.2), generate.go;
-//     secure messaging (§4), securemessaging.go and cvc.go; the
-//     instructions, instructions.go.
+//     secure messaging (§4), securemessaging.go and cvc.go, with the
+//     session keys' derivation (§4.1.6), the key confirmation cryptogram
+//     (§4.1.7) and the channel itself (§4.2) in internal/sm, and its MAC in
+//     internal/cmac; the instructions, instructions.go; each command's data
+//     as a struct, its tags as the standard prints them, internal/wire.
+//   - RFC 8017, RSA's padding, which the card does not apply: internal/pkcs1.
 //   - SP 800-73-5 part 2 Appendix A, the keys used: the administrator (A.1
 //     and A.2), admin.go; authentication (A.3), pki.go; signing (A.4),
 //     sign.go; key establishment (A.5), keyestablishment.go.

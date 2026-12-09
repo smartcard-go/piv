@@ -41,7 +41,7 @@ func (c *Card) PutObject(ctx context.Context, object Tag, value []byte) error {
 }
 
 // PutCertificate puts cert in slot s, as a certificate object of SP 800-73-5
-// part 1 table 10.
+// part 1 table 11 and the like.
 func (c *Card) PutCertificate(ctx context.Context, s Slot, cert *x509.Certificate) error {
 	return c.putCertificate(ctx, s, cert.Raw, 0)
 }

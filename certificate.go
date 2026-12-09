@@ -57,7 +57,7 @@ func (c *Card) Certificates(ctx context.Context) iter.Seq2[SlotCertificate, erro
 }
 
 // StoredCertificate is a certificate object as the card holds it, SP
-// 800-73-5 part 1 table 10 and the like: the certificate, compressed or not,
+// 800-73-5 part 1 table 11 and the like: the certificate, compressed or not,
 // and the MSCUID a card may keep beside it. [Card.Certificate] reads the
 // certificate itself; this is for a program that shows how it is stored.
 type StoredCertificate struct {

@@ -98,7 +98,7 @@ type AlgorithmsTemplate struct {
 // AlgorithmID is an algorithm identifier, one byte.
 type AlgorithmID byte
 
-// CHUID is the Card Holder Unique Identifier, part 1 table 9.
+// CHUID is the Card Holder Unique Identifier, part 1 table 10.
 type CHUID struct {
 	FASCN          []byte   `tlv:"30,optional"`
 	GUID           [16]byte `tlv:"34"`
@@ -111,7 +111,7 @@ type CHUID struct {
 // ExpiryLayout is the CHUID's expiration date, as time.Parse takes it.
 const ExpiryLayout = "20060102"
 
-// Discovery is the Discovery Object, part 1 table 18.
+// Discovery is the Discovery Object, part 1 table 19.
 type Discovery struct {
 	AID       []byte  `tlv:"4F,optional"`
 	PINPolicy [2]byte `tlv:"5F2F"`
@@ -133,7 +133,8 @@ const (
 	PolicyApplicationPINFirst = 0x10
 )
 
-// Certificate is a certificate object, part 1 table 10.
+// Certificate is a certificate object, part 1 tables 11, 16 to 18, and 21
+// to 40.
 type Certificate struct {
 	Certificate    []byte `tlv:"70"`
 	CertInfo       byte   `tlv:"71,optional"`
