@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/x509"
-	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -230,7 +229,7 @@ func describeCertificateObject(s piv.Slot, value []byte, cert *x509.Certificate,
 func bitLine(b []byte) string {
 	bit, err := biometric.ParseBIT(b)
 	if err != nil {
-		return strings.ToUpper(hex.EncodeToString(b))
+		return hexOf(b)
 	}
 	s := fmt.Sprintf("reference %02X, finger %d, format %04X:%04X", bit.Reference, bit.Header.Subtype, bit.Header.FormatOwner, bit.Header.FormatType)
 	if p := bit.Header.Parameters; p != nil {

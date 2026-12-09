@@ -30,6 +30,20 @@ type Discovery struct {
 	GlobalPINPrimary bool
 }
 
+// PINs are the PINs that satisfy the application's access rules, as the PIN
+// usage policy names them, SP 800-73-5 part 1 §3.3.2, the one to ask the
+// cardholder for first: the application PIN, which every card has, and the
+// Global PIN where the card has one, first where GlobalPINPrimary says so.
+func (d Discovery) PINs() []Reference {
+	switch {
+	case d.GlobalPIN && d.GlobalPINPrimary:
+		return []Reference{GlobalPIN, ApplicationPIN}
+	case d.GlobalPIN:
+		return []Reference{ApplicationPIN, GlobalPIN}
+	}
+	return []Reference{ApplicationPIN}
+}
+
 // Discovery reads the card's Discovery Object: Get[Discovery].
 func (c *Card) Discovery(ctx context.Context) (*Discovery, error) {
 	return c.Get[Discovery](ctx)

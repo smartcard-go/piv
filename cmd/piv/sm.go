@@ -5,7 +5,6 @@ import (
 	"crypto"
 	"crypto/ecdh"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -215,7 +214,7 @@ func occStatus(ctx context.Context, cmd *cli.Command) error {
 			ref := piv.Reference(bit.Reference)
 			f := occJSON{
 				Reference: fmt.Sprintf("%02X", bit.Reference),
-				Name:      strings.TrimSuffix(ref.String(), fmt.Sprintf(" (%02X)", bit.Reference)),
+				Name:      nameWithoutCode(ref),
 				Finger:    bit.Header.Subtype,
 			}
 			if p := bit.Header.Parameters; p != nil {
@@ -320,7 +319,7 @@ func issueCVC(ctx context.Context, cmd *cli.Command) error {
 	case cmd.String("generate") != "" && cmd.String("public-key") != "":
 		return usage("--generate and --public-key name different keys")
 	case cmd.String("public-key") != "":
-		if pub, err = readECDHKey(cmd.String("public-key")); err != nil {
+		if pub, err = readECDHPublicKey(cmd.String("public-key")); err != nil {
 			return err
 		}
 	case cmd.String("generate") == "":
@@ -402,25 +401,4 @@ func generateSecureMessagingKey(ctx context.Context, cmd *cli.Command, c *piv.Ca
 		return nil, err
 	}
 	return c.GenerateSecureMessagingKey(ctx, alg)
-}
-
-// readECDHKey reads a PEM public key on P-256 or P-384.
-func readECDHKey(path string) (*ecdh.PublicKey, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	block, _ := pem.Decode(b)
-	if block == nil {
-		return nil, usage("%s holds no PEM", path)
-	}
-	key, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	k, ok := key.(ecdhPublicKey)
-	if !ok {
-		return nil, usage("%s holds a %T, not an EC key", path, key)
-	}
-	return k.ECDH()
 }

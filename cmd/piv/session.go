@@ -46,6 +46,22 @@ var (
 // begins with, for a message of the command's own.
 func reason(err error) string { return strings.TrimPrefix(err.Error(), "piv: ") }
 
+// nameWithoutCode is what a slot's or a reference's String says of it,
+// without its key reference in hex: "PIV authentication" of "9A (PIV
+// authentication)", "application PIN" of "application PIN (80)".
+func nameWithoutCode(v fmt.Stringer) string {
+	s := v.String()
+	open := strings.LastIndex(s, " (")
+	if open < 0 || !strings.HasSuffix(s, ")") {
+		return s
+	}
+	outer, inner := s[:open], s[open+2:len(s)-1]
+	if _, err := hex.DecodeString(outer); err == nil { // a slot: its reference, then its name
+		return inner
+	}
+	return outer
+}
+
 // usage is a mistake in how the command was called.
 func usage(format string, args ...any) error {
 	return explained{msg: fmt.Sprintf(format, args...), err: errUsage}

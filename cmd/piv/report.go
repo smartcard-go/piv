@@ -143,19 +143,18 @@ func list(ctx context.Context, cmd *cli.Command) error {
 
 // pinStatuses are the card's PINs, the one asked for first leading.
 func pinStatuses(ctx context.Context, c *piv.Card) ([]pinJSON, error) {
-	// The Discovery Object says which PINs there are, and which comes first,
-	// as Card.PrimaryPIN reads it.
-	refs, primary := []piv.Reference{piv.ApplicationPIN}, piv.ApplicationPIN
+	// The Discovery Object says which PINs there are, and which comes first;
+	// a card without one has the application PIN alone.
+	refs := []piv.Reference{piv.ApplicationPIN}
 	d, err := c.Discovery(ctx)
 	switch {
 	case errors.Is(err, piv.ErrNotFound):
 	case err != nil:
 		return nil, err
-	case d.GlobalPIN && d.GlobalPINPrimary:
-		refs, primary = []piv.Reference{piv.GlobalPIN, piv.ApplicationPIN}, piv.GlobalPIN
-	case d.GlobalPIN:
-		refs = []piv.Reference{piv.ApplicationPIN, piv.GlobalPIN}
+	default:
+		refs = d.PINs()
 	}
+	primary := refs[0]
 	out := make([]pinJSON, 0, len(refs))
 	for _, ref := range refs {
 		st, err := c.VerificationStatus(ctx, ref)
@@ -164,7 +163,7 @@ func pinStatuses(ctx context.Context, c *piv.Card) ([]pinJSON, error) {
 		}
 		p := pinJSON{
 			Reference: fmt.Sprintf("%02X", byte(ref)),
-			Name:      strings.TrimSuffix(ref.String(), fmt.Sprintf(" (%02X)", byte(ref))),
+			Name:      nameWithoutCode(ref),
 			Primary:   ref == primary,
 			Verified:  st.Verified,
 			Blocked:   st.Blocked,
@@ -216,7 +215,7 @@ func certificateOf(c *piv.Card, s piv.Slot, cert *x509.Certificate, withPEM bool
 	}
 	j := certificateJSON{
 		Slot:      fmt.Sprintf("%02X", byte(s)),
-		Name:      strings.TrimSuffix(strings.TrimPrefix(s.String(), fmt.Sprintf("%02X (", byte(s))), ")"),
+		Name:      nameWithoutCode(s),
 		Subject:   cert.Subject.String(),
 		Issuer:    cert.Issuer.String(),
 		Serial:    cert.SerialNumber.Text(16),

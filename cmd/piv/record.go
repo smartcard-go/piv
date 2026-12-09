@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"strconv"
@@ -271,5 +270,5 @@ func fascnText(b []byte) string {
 	if f, err := piv.ParseFASCN(b); err == nil {
 		return f.String()
 	}
-	return strings.ToUpper(hex.EncodeToString(b))
+	return hexOf(b)
 }

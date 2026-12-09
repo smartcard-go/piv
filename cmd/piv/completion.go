@@ -51,8 +51,7 @@ func slots() []candidate {
 	var out []candidate
 	for s := range piv.Slots() {
 		ref, _ := s.MarshalText()
-		about := strings.TrimSuffix(strings.TrimPrefix(s.String(), string(ref)+" ("), ")")
-		out = append(out, candidate{strings.ToLower(string(ref)), about})
+		out = append(out, candidate{strings.ToLower(string(ref)), nameWithoutCode(s)})
 	}
 	for _, name := range []string{"authentication", "signature", "key-management", "card-authentication"} {
 		out = append(out, candidate{value: name})

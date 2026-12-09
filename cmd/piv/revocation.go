@@ -73,7 +73,7 @@ func checkRevocation(ctx context.Context, cmd *cli.Command, chains [][]*x509.Cer
 		return nil
 	}
 	if len(chains) == 0 {
-		return explained{msg: "revocation: no path to check: the certificate was not validated", err: errUsage}
+		return usage("revocation: no path to check: the certificate was not validated")
 	}
 	var given []*x509.RevocationList
 	for _, path := range files {

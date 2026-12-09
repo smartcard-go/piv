@@ -148,11 +148,7 @@ func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 }
 
 func keyAgree(ctx context.Context, cmd *cli.Command) error {
-	public, err := readPublicKey(cmd.StringArg("peer"))
-	if err != nil {
-		return err
-	}
-	peer, err := ecdhKey(public)
+	peer, err := readECDHPublicKey(cmd.StringArg("peer"))
 	if err != nil {
 		return err
 	}
@@ -172,11 +168,16 @@ type ecdhPublicKey interface {
 	ECDH() (*ecdh.PublicKey, error)
 }
 
-// ecdhKey is public as crypto/ecdh has it.
-func ecdhKey(public crypto.PublicKey) (*ecdh.PublicKey, error) {
+// readECDHPublicKey reads a PEM public key, or certificate, of an ECC key, as
+// crypto/ecdh has it.
+func readECDHPublicKey(path string) (*ecdh.PublicKey, error) {
+	public, err := readPublicKey(path)
+	if err != nil {
+		return nil, err
+	}
 	k, ok := public.(ecdhPublicKey)
 	if !ok {
-		return nil, fmt.Errorf("the peer's key is %T, not an ECC key", public)
+		return nil, usage("%s holds a %T, not an ECC key", path, public)
 	}
 	return k.ECDH()
 }

@@ -3,6 +3,7 @@ package piv_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +273,22 @@ func TestAStoredCertificate(t *testing.T) {
 	}
 	if _, err := piv.ParseStoredCertificate(nil); !errors.Is(err, piv.ErrEmpty) {
 		t.Errorf("an empty object: %v", err)
+	}
+}
+
+// The PIN usage policy says which PINs the card has, and which to ask for
+// first, part 1 §3.3.2.
+func TestDiscoveryPINs(t *testing.T) {
+	for _, tc := range []struct {
+		d    piv.Discovery
+		want []piv.Reference
+	}{
+		{piv.Discovery{ApplicationPIN: true}, []piv.Reference{piv.ApplicationPIN}},
+		{piv.Discovery{ApplicationPIN: true, GlobalPIN: true}, []piv.Reference{piv.ApplicationPIN, piv.GlobalPIN}},
+		{piv.Discovery{ApplicationPIN: true, GlobalPIN: true, GlobalPINPrimary: true}, []piv.Reference{piv.GlobalPIN, piv.ApplicationPIN}},
+	} {
+		if got := tc.d.PINs(); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: PINs = %v, want %v", tc.d, got, tc.want)
+		}
 	}
 }

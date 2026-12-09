@@ -165,10 +165,8 @@ func (c *Card) PrimaryPIN(ctx context.Context) (Reference, error) {
 		c.primary.ref = ApplicationPIN
 	case err != nil:
 		return 0, err
-	case d.GlobalPIN && d.GlobalPINPrimary:
-		c.primary.ref = GlobalPIN
 	default:
-		c.primary.ref = ApplicationPIN
+		c.primary.ref = d.PINs()[0]
 	}
 	c.primary.known = true
 	return c.primary.ref, nil

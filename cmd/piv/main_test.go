@@ -199,3 +199,21 @@ func TestFlagsAreNotShared(t *testing.T) {
 	walk(1, "piv", newApp())
 	walk(2, "piv", newApp())
 }
+
+func TestNameWithoutCode(t *testing.T) {
+	retired, _ := piv.RetiredSlot(3)
+	for _, tc := range []struct {
+		v    fmt.Stringer
+		want string
+	}{
+		{piv.SlotAuthentication, "PIV authentication"},
+		{retired, "retired key management 3"},
+		{piv.ApplicationPIN, "application PIN"},
+		{piv.PrimaryFingerOCC, "primary finger OCC"},
+		{piv.Slot(0x05), "05"},
+	} {
+		if got := nameWithoutCode(tc.v); got != tc.want {
+			t.Errorf("nameWithoutCode(%v) = %q, want %q", tc.v, got, tc.want)
+		}
+	}
+}
