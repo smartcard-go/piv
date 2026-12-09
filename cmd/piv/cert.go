@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -143,7 +142,7 @@ func publicArg(cmd *cli.Command) (crypto.PublicKey, error) {
 func confirmReplace(ctx context.Context, cmd *cli.Command, c *piv.Card, slot piv.Slot, what string) error {
 	cert, err := c.Certificate(ctx, slot)
 	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
+	case errors.Is(err, piv.ErrNotFound):
 		return nil
 	case err != nil:
 		return err

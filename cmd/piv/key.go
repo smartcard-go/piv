@@ -12,10 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
@@ -30,15 +28,6 @@ var hashes = map[string]crypto.Hash{
 	"sha3-256": crypto.SHA3_256,
 	"sha3-384": crypto.SHA3_384,
 	"sha3-512": crypto.SHA3_512,
-}
-
-func hashNames() string {
-	names := make([]string, 0, len(hashes))
-	for n := range hashes {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return strings.Join(names, ", ")
 }
 
 // The flags several commands share. Each command gets flags of its own, made
@@ -64,7 +53,7 @@ func hashFlag() cli.Flag {
 	return &cli.StringFlag{
 		Name:  "hash",
 		Value: "sha256",
-		Usage: "the `HASH`: " + hashNames(),
+		Usage: "the `HASH`: " + names(hashes),
 	}
 }
 
@@ -120,7 +109,7 @@ func keyCommand() *cli.Command {
 func keySign(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
-		return usage("--hash %q: one of %s", cmd.String("hash"), hashNames())
+		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
 	}
 	data, err := input(cmd)
 	if err != nil {
@@ -142,7 +131,7 @@ func keySign(ctx context.Context, cmd *cli.Command) error {
 func keyDecrypt(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
-		return usage("--hash %q: one of %s", cmd.String("hash"), hashNames())
+		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
 	}
 	ciphertext, err := input(cmd)
 	if err != nil {
@@ -350,7 +339,7 @@ func cardVerify(ctx context.Context, cmd *cli.Command) error {
 		}
 		w := cmd.Root().Writer
 		_, _ = fmt.Fprintf(w, "CHUID            signed by %s\n", signer.Subject)
-		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, iso7816.ErrFileNotFound) {
+		if _, err := c.Get[piv.SecurityObject](ctx); errors.Is(err, piv.ErrNotFound) {
 			_, err = fmt.Fprintln(w, "Security Object  none")
 			return err
 		}

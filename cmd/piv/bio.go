@@ -13,7 +13,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/smartcard-go/iso7816"
 	_ "github.com/smartcard-go/jpeg2000" // a facial or iris image in JPEG 2000, for --png
 	"github.com/urfave/cli/v3"
 
@@ -127,7 +126,7 @@ func bioCommand() *cli.Command {
 // with.
 func readBiometricRaw(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) ([]byte, error) {
 	raw, err := m.read(ctx, c)
-	if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 		if err = verifyPrimary(ctx, c, prompt); err == nil {
 			raw, err = m.read(ctx, c)
 		}
@@ -268,7 +267,7 @@ func bioVerify(ctx context.Context, cmd *cli.Command) error {
 			res := bioVerifyJSON{Modality: m.name}
 			raw, err := m.read(ctx, c)
 			switch {
-			case errors.Is(err, iso7816.ErrFileNotFound):
+			case errors.Is(err, piv.ErrNotFound):
 				results = append(results, res)
 				continue
 			case err != nil:

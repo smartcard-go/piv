@@ -123,7 +123,7 @@ func describeFASCN(label string, b []byte) node {
 	}
 	f, err := piv.ParseFASCN(b)
 	if err != nil {
-		return leaf(label, fmt.Sprintf("%s (%s)", hexOf(b), strings.TrimPrefix(err.Error(), "piv: ")))
+		return leaf(label, fmt.Sprintf("%s (%s)", hexOf(b), reason(err)))
 	}
 	agency := f.AgencyCode + " (AC): the agency that issued the card, as SP 800-87 codes it"
 	identifier := f.Identifier() + ": agency, system and credential, which together name the card, part 1 §3.1.2"

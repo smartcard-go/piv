@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/smartcard-go/pcsc"
 	"github.com/urfave/cli/v3"
@@ -149,7 +148,7 @@ func pinStatuses(ctx context.Context, c *piv.Card) ([]pinJSON, error) {
 	refs, primary := []piv.Reference{piv.ApplicationPIN}, piv.ApplicationPIN
 	d, err := c.Discovery(ctx)
 	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
+	case errors.Is(err, piv.ErrNotFound):
 	case err != nil:
 		return nil, err
 	case d.GlobalPIN && d.GlobalPINPrimary:
@@ -281,7 +280,7 @@ func describe(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Veri
 	}
 	ch, err := c.CHUID(ctx)
 	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
+	case errors.Is(err, piv.ErrNotFound):
 	case err != nil:
 		return in, fmt.Errorf("the CHUID: %w", err)
 	default:
@@ -318,7 +317,7 @@ func signatures(ctx context.Context, c *piv.Card, ch *piv.CHUID, verify x509.Ver
 	chuid = &signatureJSON{Valid: true, Signer: signer.Subject.String()}
 	obj, err := c.Get[piv.SecurityObject](ctx)
 	switch {
-	case errors.Is(err, iso7816.ErrFileNotFound):
+	case errors.Is(err, piv.ErrNotFound):
 		return chuid, nil
 	case err != nil:
 		return chuid, &signatureJSON{Error: err.Error()}
@@ -397,7 +396,7 @@ func cert(ctx context.Context, cmd *cli.Command) error {
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		cert, err := c.Certificate(ctx, slot)
-		if errors.Is(err, iso7816.ErrFileNotFound) {
+		if errors.Is(err, piv.ErrNotFound) {
 			return explained{msg: fmt.Sprintf("slot %v holds no certificate", slot), err: err}
 		}
 		if err != nil {
@@ -429,11 +428,11 @@ func objectList(ctx context.Context, cmd *cli.Command) error {
 			value, err := c.Object(ctx, r.tag)
 			o := objectJSON{Tag: r.tag.String(), Name: r.name}
 			switch {
-			case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
+			case errors.Is(err, piv.ErrSecurityNotSatisfied):
 				o.Status = "guarded"
 			case errors.Is(err, piv.ErrEmpty):
 				o.Status = "empty"
-			case errors.Is(err, iso7816.ErrFileNotFound):
+			case errors.Is(err, piv.ErrNotFound):
 				continue
 			case err != nil:
 				return err

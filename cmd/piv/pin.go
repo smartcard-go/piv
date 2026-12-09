@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -71,7 +70,7 @@ func chosenPIN(ctx context.Context, cmd *cli.Command, c *piv.Card) (piv.Referenc
 func explainPIN(ref piv.Reference, err error) error {
 	say := func(format string, args ...any) error { return explained{msg: fmt.Sprintf(format, args...), err: err} }
 	switch r, _ := piv.VerificationStatusOf(err); {
-	case errors.Is(err, iso7816.ErrVerificationFailed):
+	case errors.Is(err, piv.ErrVerificationFailed):
 		if r.Blocked && ref == piv.ApplicationPIN {
 			return say("wrong %v, which is now blocked: set a new one with piv pin unblock", ref)
 		}
@@ -79,13 +78,13 @@ func explainPIN(ref piv.Reference, err error) error {
 			return say("wrong %v, which is now blocked", ref)
 		}
 		return say("wrong %v: %d tries left", ref, r.Retries)
-	case errors.Is(err, iso7816.ErrAuthenticationBlocked) && ref == piv.ApplicationPIN:
+	case errors.Is(err, piv.ErrBlocked) && ref == piv.ApplicationPIN:
 		return say("the %v is blocked: set a new one with piv pin unblock", ref)
-	case errors.Is(err, iso7816.ErrAuthenticationBlocked):
+	case errors.Is(err, piv.ErrBlocked):
 		return say("the %v is blocked", ref)
-	case errors.Is(err, iso7816.ErrReferenceDataNotFound):
+	case errors.Is(err, piv.ErrReferenceDataNotFound):
 		return say("the card has no %v", ref)
-	case errors.Is(err, iso7816.ErrIncorrectData):
+	case errors.Is(err, piv.ErrIncorrectData):
 		return say("the card does not accept the new %v", ref)
 	}
 	return err

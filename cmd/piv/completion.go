@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -80,13 +81,7 @@ var (
 // objectNames are the objects, by name.
 func objectNames() []candidate {
 	out := make([]candidate, 0, len(objects))
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for n := range objects {
-			if !yield(n) {
-				return
-			}
-		}
-	}) {
+	for _, name := range slices.Sorted(maps.Keys(objects)) {
 		out = append(out, candidate{name, objects[name].String()})
 	}
 	return out
@@ -126,13 +121,7 @@ var flagValues = map[string]candidates{
 
 func namesOf[V fmt.Stringer](m map[string]V) []candidate {
 	out := make([]candidate, 0, len(m))
-	for _, k := range slices.Sorted(func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}) {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		out = append(out, candidate{k, m[k].String()})
 	}
 	return out

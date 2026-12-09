@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/urfave/cli/v3"
 
 	"github.com/smartcard-go/piv"
@@ -41,13 +40,13 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 	var prompt pinPrompt
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
 		v, err := t.get(ctx, c)
-		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 			if err = verifyPrimary(ctx, c, &prompt); err == nil {
 				v, err = t.get(ctx, c)
 			}
 		}
 		switch {
-		case errors.Is(err, iso7816.ErrFileNotFound):
+		case errors.Is(err, piv.ErrNotFound):
 			before = t.fresh()
 			return nil
 		case err != nil:
@@ -93,7 +92,7 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 		return usage("the edited %s: %v", cmd.StringArg("object"), err)
 	}
 	if _, err := v.MarshalBinary(); err != nil {
-		return usage("the edited %s: %v", cmd.StringArg("object"), strings.TrimPrefix(err.Error(), "piv: "))
+		return usage("the edited %s: %v", cmd.StringArg("object"), reason(err))
 	}
 	return administered(ctx, cmd, func(c *piv.Card) error {
 		if err := c.Put(ctx, v); err != nil {

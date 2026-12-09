@@ -16,7 +16,6 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv"
@@ -70,7 +69,7 @@ func secure(ctx context.Context, cmd *cli.Command, c *piv.Card) (*piv.Card, erro
 		}
 		if err := s.VerifyPIN(ctx, piv.PairingCodeReference, code); err != nil {
 			msg := "the pairing code: " + explain(err)
-			if errors.Is(err, iso7816.ErrAuthenticationFailed) {
+			if errors.Is(err, piv.ErrAuthenticationFailed) {
 				msg = "the pairing code is wrong: the virtual contact interface stays closed"
 			}
 			return nil, explained{msg: msg, err: err}
@@ -152,14 +151,14 @@ func describeIntermediateCVC(value []byte, signer *x509.Certificate) node {
 	}
 	c, err := piv.ParseCVC(tlv.Append(nil, 0x7F21, value))
 	if err != nil {
-		return leaf("intermediate CVC", fmt.Sprintf("%d bytes: %s", len(value), strings.TrimPrefix(err.Error(), "piv: ")))
+		return leaf("intermediate CVC", fmt.Sprintf("%d bytes: %s", len(value), reason(err)))
 	}
 	n := describeCVC("intermediate CVC", c)
 	check := "verifies with the content signing certificate's key"
 	if signer == nil {
 		check = "not checked: no certificate"
 	} else if err := c.CheckSignatureFrom(signer.PublicKey); err != nil {
-		check = strings.TrimPrefix(err.Error(), "piv: ")
+		check = reason(err)
 	}
 	n.children = append(n.children, leaf("checked", check))
 	return n
@@ -201,7 +200,7 @@ type occJSON struct {
 func occStatus(ctx context.Context, cmd *cli.Command) error {
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		group, err := c.Get[piv.BiometricGroup](ctx)
-		if errors.Is(err, iso7816.ErrFileNotFound) {
+		if errors.Is(err, piv.ErrNotFound) {
 			return explained{msg: "the card does no on-card comparison: it has no BIT Group Template", err: err}
 		}
 		if err != nil {
@@ -280,7 +279,7 @@ func occVerify(ctx context.Context, cmd *cli.Command) error {
 	}
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		if err := c.VerifyFinger(ctx, ref, minutiae); err != nil {
-			if r, _ := piv.VerificationStatusOf(err); errors.Is(err, iso7816.ErrVerificationFailed) {
+			if r, _ := piv.VerificationStatusOf(err); errors.Is(err, piv.ErrVerificationFailed) {
 				return explained{msg: fmt.Sprintf("the finger does not match: %d tries left", r.Retries), err: err}
 			}
 			return err

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/urfave/cli/v3"
@@ -30,7 +29,7 @@ func run() int {
 	}
 	code := exitCode(err)
 	if code != exitInterrupted { // an interruption is not a failure worth a message
-		_, _ = fmt.Fprintln(os.Stderr, "piv:", strings.TrimPrefix(err.Error(), "piv: "))
+		_, _ = fmt.Fprintln(os.Stderr, "piv:", reason(err))
 	}
 	return code
 }

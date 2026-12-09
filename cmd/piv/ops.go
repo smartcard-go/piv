@@ -69,7 +69,7 @@ func keyVerifyCommand() *cli.Command {
 func keyVerify(ctx context.Context, cmd *cli.Command) error {
 	h, ok := hashes[cmd.String("hash")]
 	if !ok {
-		return usage("--hash %q: one of %s", cmd.String("hash"), hashNames())
+		return usage("--hash %q: one of %s", cmd.String("hash"), names(hashes))
 	}
 	data, err := os.ReadFile(cmd.StringArg("file"))
 	if err != nil {

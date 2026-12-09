@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
@@ -88,7 +87,7 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		v, err := t.get(ctx, c)
-		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 			// The PIN guards it: ask, verify, and read it again.
 			if err = verifyPrimary(ctx, c, &prompt); err == nil {
 				v, err = t.get(ctx, c)
@@ -110,7 +109,7 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 			return err
 		}
 		if note != nil {
-			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", strings.TrimPrefix(note.Error(), "piv: "))
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "note: %s\n", reason(note))
 		}
 		return nil
 	})

@@ -42,6 +42,10 @@ var (
 	errWrongSecret = errors.New("wrong secret")
 )
 
+// reason is err's message without the "piv: " every error of the library's
+// begins with, for a message of the command's own.
+func reason(err error) string { return strings.TrimPrefix(err.Error(), "piv: ") }
+
 // usage is a mistake in how the command was called.
 func usage(format string, args ...any) error {
 	return explained{msg: fmt.Sprintf(format, args...), err: errUsage}
@@ -66,11 +70,11 @@ func exitCode(err error) int {
 		return exitUsage
 	case blocked(err):
 		return exitBlocked
-	case errors.Is(err, iso7816.ErrVerificationFailed), errors.Is(err, errWrongSecret):
+	case errors.Is(err, piv.ErrVerificationFailed), errors.Is(err, errWrongSecret):
 		return exitWrongSecret
 	case errors.Is(err, errNoCard), errors.Is(err, pcsc.ErrNoSmartcard), errors.Is(err, pcsc.ErrNoReadersAvailable):
 		return exitNoCard
-	case errors.Is(err, iso7816.ErrFileNotFound), errors.Is(err, piv.ErrEmpty):
+	case errors.Is(err, piv.ErrNotFound), errors.Is(err, piv.ErrEmpty):
 		return exitEmpty
 	case errors.Is(err, piv.ErrSignature), errors.Is(err, cms.ErrVerification), errors.Is(err, piv.ErrAdministratorNotAuthenticated),
 		errors.Is(err, errRevoked), errors.Is(err, piv.ErrSecureMessaging):
@@ -208,7 +212,7 @@ func explain(err error) string {
 	switch {
 	case errors.Is(err, pcsc.ErrNoSmartcard):
 		return "no card"
-	case errors.Is(err, errNoCard), errors.Is(err, iso7816.ErrFileNotFound):
+	case errors.Is(err, errNoCard), errors.Is(err, piv.ErrNotFound):
 		return "no PIV application"
 	case errors.Is(err, pcsc.ErrSharingViolation):
 		return "another application holds the card exclusively"

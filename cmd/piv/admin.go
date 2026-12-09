@@ -8,13 +8,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/urfave/cli/v3"
 
@@ -39,12 +39,7 @@ var keyAlgorithms = map[string]piv.Algorithm{
 }
 
 func names[V any](m map[string]V) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return strings.Join(keys, ", ")
+	return strings.Join(slices.Sorted(maps.Keys(m)), ", ")
 }
 
 func administrationFlags() []cli.Flag {
@@ -146,9 +141,9 @@ func explainAdministration(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
+	case errors.Is(err, piv.ErrSecurityNotSatisfied):
 		return explained{msg: "the card does not take that administration key", err: errors.Join(errWrongSecret, err)}
-	case errors.Is(err, iso7816.ErrIncorrectP1P2), errors.Is(err, iso7816.ErrIncorrectData):
+	case errors.Is(err, piv.ErrIncorrectP1P2), errors.Is(err, piv.ErrIncorrectData):
 		return fmt.Errorf("the card refuses the administration key's algorithm, or its exchange: set --admin-algorithm (%w)", err)
 	}
 	return err
@@ -174,7 +169,7 @@ func administered(ctx context.Context, cmd *cli.Command, fn func(*piv.Card) erro
 func slotArg(cmd *cli.Command) (piv.Slot, error) {
 	var s piv.Slot
 	if err := s.UnmarshalText([]byte(cmd.StringArg("slot"))); err != nil {
-		return 0, explained{msg: strings.TrimPrefix(err.Error(), "piv: "), err: errUsage}
+		return 0, explained{msg: reason(err), err: errUsage}
 	}
 	return s, nil
 }
@@ -388,7 +383,7 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 	if err := onCard(ctx, cmd, func(c *piv.Card) error {
 		var err error
 		value, err = c.Object(ctx, object)
-		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 			// The PIN guards it: ask, verify, and read it again, as show does.
 			if err = verifyPrimary(ctx, c, &prompt); err == nil {
 				value, err = c.Object(ctx, object)
@@ -429,9 +424,9 @@ func objectPut(ctx context.Context, cmd *cli.Command) error {
 func confirmObject(ctx context.Context, cmd *cli.Command, c *piv.Card, object tlv.Tag) error {
 	value, err := c.Object(ctx, object)
 	switch {
-	case errors.Is(err, iso7816.ErrSecurityNotSatisfied):
+	case errors.Is(err, piv.ErrSecurityNotSatisfied):
 		return confirm(cmd, fmt.Sprintf("replace %s, which the PIN guards?", objectName(object)))
-	case errors.Is(err, iso7816.ErrFileNotFound): // piv.ErrEmpty too
+	case errors.Is(err, piv.ErrNotFound): // piv.ErrEmpty too
 		return nil
 	case err != nil:
 		return err
