@@ -140,7 +140,7 @@ func list(ctx context.Context, cmd *cli.Command) error {
 	return report(cmd, rows, func(w io.Writer) error {
 		s := newSheet(w)
 		for _, r := range rows {
-			what := "PIV " + r.PIV
+			what := "PIV card" // the version is every PIV card's, 1.0: --json and info have it
 			if r.PIV == "" {
 				what = r.Status
 			}
@@ -321,7 +321,7 @@ func (in *infoJSON) write(w io.Writer) error {
 	now := time.Now()
 	s := newSheet(w)
 	s.row("Reader", in.Reader)
-	s.row("PIV", in.Version+", AID "+strings.ToUpper(in.AID))
+	s.row("PIV AID", strings.ToUpper(in.AID)+" (application version "+in.Version+")")
 	if len(in.Algorithms) > 0 {
 		s.row("Algorithms", strings.Join(in.Algorithms, ", "))
 	}
