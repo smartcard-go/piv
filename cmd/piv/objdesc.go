@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,33 +11,35 @@ import (
 
 	"github.com/smartcard-go/iso7816/tlv"
 
+	"github.com/smartcard-go/piv/biometric"
+
 	"github.com/smartcard-go/piv"
 )
 
 // describeObject breaks one of package piv's objects down, every element in
 // words: SP 800-73-5 part 1 tables 9 to 44.
-func describeObject(v any) ([]node, bool) {
+func describeObject(v any) []node {
 	switch o := v.(type) {
 	case *piv.CHUID:
-		return describeCHUID(o), true
+		return describeCHUID(o)
 	case *piv.Discovery:
-		return describeDiscovery(o), true
+		return describeDiscovery(o)
 	case *piv.CapabilityContainer:
-		return describeCapability(o), true
+		return describeCapability(o)
 	case *piv.PrintedInformation:
-		return describePrinted(o), true
+		return describePrinted(o)
 	case *piv.KeyHistory:
-		return describeKeyHistory(o), true
+		return describeKeyHistory(o)
 	case *piv.SecurityObject:
-		return describeSecurityObject(o), true
+		return describeSecurityObject(o)
 	case *piv.BiometricGroup:
-		return describeBITGroup(o), true
+		return describeBITGroup(o)
 	case *piv.SecureMessagingSigner:
-		return describeSMSigner(o), true
+		return describeSMSigner(o)
 	case *piv.PairingCode:
-		return []node{leaf("pairing code", o.Code+" (eight digits, which pair a client with the virtual contact interface)")}, true
+		return []node{leaf("pairing code", o.Code+" (eight digits, which pair a client with the virtual contact interface)")}
 	}
-	return nil, false
+	return nil
 }
 
 func describeCHUID(c *piv.CHUID) []node {
@@ -245,4 +248,17 @@ func describeCertificateObject(s piv.Slot, value []byte, cert *x509.Certificate,
 		return append(out, leaf("certificate", certErr.Error()))
 	}
 	return append(out, describeCertificate("certificate", cert))
+}
+
+// bitLine is a BIT of on-card comparison, as SP 800-76-2 table 7 has it.
+func bitLine(b []byte) string {
+	bit, err := biometric.ParseBIT(b)
+	if err != nil {
+		return strings.ToUpper(hex.EncodeToString(b))
+	}
+	s := fmt.Sprintf("reference %02X, finger %d, format %04X:%04X", bit.Reference, bit.Header.Subtype, bit.Header.FormatOwner, bit.Header.FormatType)
+	if p := bit.Header.Parameters; p != nil {
+		s += fmt.Sprintf(", %d to %d minutiae", p.Minutiae[0], p.Minutiae[1])
+	}
+	return s
 }

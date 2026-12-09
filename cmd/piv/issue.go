@@ -15,7 +15,6 @@ func signerFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{Name: "signer-cert", Required: true, Usage: "the content signing certificate, PEM in `FILE`"},
 		&cli.StringFlag{Name: "signer-key", Required: true, Usage: "its private key, PEM in `FILE`: PKCS #8, or an EC or RSA key"},
-		&cli.StringFlag{Name: "digest", Value: "sha256", Usage: "the signature's `HASH`: sha256, sha384 or sha512"},
 	}
 }
 
@@ -23,18 +22,9 @@ func signerFlags() []cli.Flag {
 type contentSigner struct {
 	cert *x509.Certificate
 	key  crypto.Signer
-	hash crypto.Hash
 }
 
 func signerOf(cmd *cli.Command) (contentSigner, error) {
-	digest := cmd.String("digest")
-	if digest == "" { // a command whose signature's hash is the suite's
-		digest = "sha256"
-	}
-	h, ok := map[string]crypto.Hash{"sha256": crypto.SHA256, "sha384": crypto.SHA384, "sha512": crypto.SHA512}[digest]
-	if !ok {
-		return contentSigner{}, usage("--digest %q: sha256, sha384 or sha512", cmd.String("digest"))
-	}
 	b, err := os.ReadFile(cmd.String("signer-cert"))
 	if err != nil {
 		return contentSigner{}, err
@@ -54,7 +44,7 @@ func signerOf(cmd *cli.Command) (contentSigner, error) {
 	if pub, ok := key.Public().(publicKey); !ok || !pub.Equal(cert.PublicKey) {
 		return contentSigner{}, usage("--signer-key is not the key of --signer-cert")
 	}
-	return contentSigner{cert: cert, key: key, hash: h}, nil
+	return contentSigner{cert: cert, key: key}, nil
 }
 
 // readPrivateKey reads a PEM private key: PKCS #8, SEC 1 or PKCS #1.

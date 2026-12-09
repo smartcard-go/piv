@@ -306,19 +306,9 @@ func issueCVCCommand() *cli.Command {
 			&cli.StringFlag{Name: "intermediate", Usage: "the intermediate CVC that signs it, in `FILE`, as the Secure Messaging Certificate Signer holds it"},
 			&cli.StringFlag{Name: "intermediate-key", Usage: "the intermediate CVC's private key, PEM in `FILE`"},
 			&cli.StringFlag{Name: "out", Usage: "write the CVC to `FILE`"},
-		}, append(slicesWithout(signerFlags(), "digest"), administrationFlags()...)...),
+		}, append(signerFlags(), administrationFlags()...)...),
 		Action: issueCVC,
 	}
-}
-
-func slicesWithout(flags []cli.Flag, name string) []cli.Flag {
-	var out []cli.Flag
-	for _, f := range flags {
-		if f.Names()[0] != name {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 func issueCVC(ctx context.Context, cmd *cli.Command) error {

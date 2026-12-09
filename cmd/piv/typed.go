@@ -106,12 +106,7 @@ func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 			}
 			return report(cmd, out, out.write)
 		}
-		if err := report(cmd, v, func(w io.Writer) error {
-			if nodes, ok := describeObject(v); ok {
-				return writeTree(w, nodes)
-			}
-			return writeFields(w, v)
-		}); err != nil {
+		if err := report(cmd, v, func(w io.Writer) error { return writeTree(w, describeObject(v)) }); err != nil {
 			return err
 		}
 		if note != nil {
