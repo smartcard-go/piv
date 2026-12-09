@@ -195,30 +195,6 @@ func describeSMSigner(s *piv.SecureMessagingSigner) []node {
 	return []node{describeCertificate("content signing certificate", s.Certificate), describeIntermediateCVC(s.IntermediateCVC, s.Certificate)}
 }
 
-// certificateObjects are the 24 certificate objects, by the names object
-// takes: cert-9a, cert-authentication, cert-retired-1...
-func certificateObjects() map[string]tlv.Tag {
-	out := make(map[string]tlv.Tag)
-	for s := range piv.Slots() {
-		tag, _ := s.CertificateObject()
-		ref, _ := s.MarshalText()
-		out["cert-"+strings.ToLower(string(ref))] = tag
-	}
-	for name, s := range map[string]piv.Slot{
-		"authentication": piv.SlotAuthentication, "signature": piv.SlotSignature,
-		"key-management": piv.SlotKeyManagement, "card-authentication": piv.SlotCardAuthentication,
-	} {
-		tag, _ := s.CertificateObject()
-		out["cert-"+name] = tag
-	}
-	for n := 1; n <= 20; n++ {
-		s, _ := piv.RetiredSlot(n)
-		tag, _ := s.CertificateObject()
-		out[fmt.Sprintf("cert-retired-%d", n)] = tag
-	}
-	return out
-}
-
 // slotOfObject is the slot whose certificate object tag is.
 func slotOfObject(tag tlv.Tag) (piv.Slot, bool) {
 	for s := range piv.Slots() {

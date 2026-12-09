@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/smartcard-go/iso7816/tlv"
@@ -293,37 +294,26 @@ func cardCommand() *cli.Command {
 				"challenge that is checked with the certificate's public key. With --sm, the card establishes secure " +
 				"messaging keys with its secure messaging key, whose CVC is checked against the Secure Messaging " +
 				"Certificate Signer, which is validated against --roots. --crl or --fetch-crls checks the path for revoked certificates.",
-			Flags: append([]cli.Flag{
-				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
-				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
+			Flags: slices.Concat(trustFlags(), []cli.Flag{
 				&cli.BoolFlag{Name: "card", Usage: "PKI-CAK with the card authentication key, which needs no PIN"},
 				&cli.BoolFlag{Name: "sm", Usage: "SM-AUTH with the secure messaging key, which needs no PIN, and shows the card's CVC"},
-			}, revocationFlags()...),
+			}, revocationFlags()),
 			Action: cardAuthenticate,
 		}, {
 			Name:  "verify",
 			Usage: "check the issuer's signatures: the CHUID's, and the Security Object's over the objects it hashes",
 			Description: "The CHUID's content signing certificate is validated against --roots. The Security " +
 				"Object hashes objects the PIN guards, so the PIN is asked for, or read from PIV_PIN.",
-			Flags: append([]cli.Flag{
-				&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
-				&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
-			}, revocationFlags()...),
+			Flags:  append(trustFlags(), revocationFlags()...),
 			Action: cardVerify,
 		}},
 	}
 }
 
 func cardVerify(ctx context.Context, cmd *cli.Command) error {
-	roots, err := certPool(cmd.String("roots"))
+	verify, err := verifyOptions(cmd)
 	if err != nil {
 		return err
-	}
-	verify := x509.VerifyOptions{Roots: roots}
-	if path := cmd.String("intermediates"); path != "" {
-		if verify.Intermediates, err = certPool(path); err != nil {
-			return err
-		}
 	}
 	var prompt pinPrompt
 	var chains [][]*x509.Certificate
@@ -374,16 +364,11 @@ func objectName(t tlv.Tag) string {
 }
 
 func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
-	roots, err := certPool(cmd.String("roots"))
+	verify, err := verifyOptions(cmd)
 	if err != nil {
 		return err
 	}
-	verify := x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}
-	if path := cmd.String("intermediates"); path != "" {
-		if verify.Intermediates, err = certPool(path); err != nil {
-			return err
-		}
-	}
+	verify.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
 	if cmd.Bool("sm") {
 		if cmd.Bool("card") {
 			return usage("--sm and --card are different mechanisms")
@@ -414,6 +399,30 @@ func cardAuthenticate(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return checkRevocation(ctx, cmd, chains)
+}
+
+// trustFlags are what a certificate's path is validated against: --roots,
+// required, and --intermediates.
+func trustFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
+		&cli.StringFlag{Name: "intermediates", Usage: "intermediate CA certificates, as PEM in `FILE`"},
+	}
+}
+
+// verifyOptions are the x509.VerifyOptions trustFlags give.
+func verifyOptions(cmd *cli.Command) (x509.VerifyOptions, error) {
+	roots, err := certPool(cmd.String("roots"))
+	if err != nil {
+		return x509.VerifyOptions{}, err
+	}
+	verify := x509.VerifyOptions{Roots: roots}
+	if path := cmd.String("intermediates"); path != "" {
+		if verify.Intermediates, err = certPool(path); err != nil {
+			return x509.VerifyOptions{}, err
+		}
+	}
+	return verify, nil
 }
 
 // certPool reads the PEM certificates in path.

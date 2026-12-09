@@ -113,10 +113,8 @@ func bioCommand() *cli.Command {
 				Name:        "verify",
 				Usage:       "check each biometric record's signature against the CHUID, as SP 800-76-2 §9.3 has it",
 				Description: "The CHUID's content signing certificate is validated against --roots." + pinNote,
-				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "roots", Required: true, Usage: "the trust anchors, as PEM certificates in `FILE`"},
-				},
-				Action: bioVerify,
+				Flags:       trustFlags(),
+				Action:      bioVerify,
 			},
 		},
 	}
@@ -125,12 +123,7 @@ func bioCommand() *cli.Command {
 // readBiometricRaw reads m's record, verifying the PIN the card guards it
 // with.
 func readBiometricRaw(ctx context.Context, c *piv.Card, m modality, prompt *pinPrompt) ([]byte, error) {
-	raw, err := m.read(ctx, c)
-	if errors.Is(err, piv.ErrSecurityNotSatisfied) {
-		if err = verifyPrimary(ctx, c, prompt); err == nil {
-			raw, err = m.read(ctx, c)
-		}
-	}
+	raw, err := readGuarded(ctx, c, prompt, func() ([]byte, error) { return m.read(ctx, c) })
 	if err != nil {
 		return nil, prompt.explain(err)
 	}
@@ -247,11 +240,10 @@ type bioVerifyJSON struct {
 }
 
 func bioVerify(ctx context.Context, cmd *cli.Command) error {
-	roots, err := certPool(cmd.String("roots"))
+	opts, err := verifyOptions(cmd)
 	if err != nil {
 		return err
 	}
-	opts := x509.VerifyOptions{Roots: roots}
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
 		chuid, err := c.CHUID(ctx)

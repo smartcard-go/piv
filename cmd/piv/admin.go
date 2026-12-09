@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -294,22 +293,15 @@ func keyGenerateCommand() *cli.Command {
 	}
 }
 
-// objects are SP 800-73-5 part 1 table 3's data objects, by the names the
-// command takes; a certificate object is named by its tag in hex.
-var objects = map[string]tlv.Tag{
-	"capability":          piv.ObjectCapability,
-	"chuid":               piv.ObjectCHUID,
-	"fingerprints":        piv.ObjectFingerprints,
-	"security-object":     piv.ObjectSecurityObject,
-	"facial-image":        piv.ObjectFacialImage,
-	"printed-information": piv.ObjectPrintedInformation,
-	"discovery":           piv.ObjectDiscovery,
-	"key-history":         piv.ObjectKeyHistory,
-	"iris-images":         piv.ObjectIrisImages,
-	"biometric-group":     piv.ObjectBiometricGroup,
-	"sm-signer":           piv.ObjectSecureMessagingSigner,
-	"pairing-code":        piv.ObjectPairingCode,
-}
+// objects are the data objects of SP 800-73-5 part 1 table 3, by the names
+// the command gives them: those of typedObjects, each by its type's tag.
+var objects = func() map[string]tlv.Tag {
+	m := make(map[string]tlv.Tag, len(typedObjects))
+	for name, t := range typedObjects {
+		m[name] = t.fresh().Tag()
+	}
+	return m
+}()
 
 // objectArg is the object the OBJECT argument names, or gives in hex.
 func objectArg(cmd *cli.Command) (tlv.Tag, error) {
@@ -317,8 +309,8 @@ func objectArg(cmd *cli.Command) (tlv.Tag, error) {
 	if t, ok := objects[name]; ok {
 		return t, nil
 	}
-	if n, err := strconv.ParseUint(strings.TrimPrefix(name, "0x"), 16, 32); err == nil && n > 0 {
-		return tlv.Tag(n), nil
+	if t, ok := parseTag(name); ok {
+		return t, nil
 	}
 	return 0, usage("%q is not an object: a tag in hex, or one of %s", cmd.StringArg("object"), names(objects))
 }
@@ -382,13 +374,7 @@ func objectGet(ctx context.Context, cmd *cli.Command) error {
 	var prompt pinPrompt
 	if err := onCard(ctx, cmd, func(c *piv.Card) error {
 		var err error
-		value, err = c.Object(ctx, object)
-		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
-			// The PIN guards it: ask, verify, and read it again, as show does.
-			if err = verifyPrimary(ctx, c, &prompt); err == nil {
-				value, err = c.Object(ctx, object)
-			}
-		}
+		value, err = readGuarded(ctx, c, &prompt, func() ([]byte, error) { return c.Object(ctx, object) })
 		if err != nil {
 			return prompt.explain(err)
 		}

@@ -39,12 +39,7 @@ func objectEdit(ctx context.Context, cmd *cli.Command) error {
 	var before any
 	var prompt pinPrompt
 	err = onCard(ctx, cmd, func(c *piv.Card) error {
-		v, err := t.get(ctx, c)
-		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
-			if err = verifyPrimary(ctx, c, &prompt); err == nil {
-				v, err = t.get(ctx, c)
-			}
-		}
+		v, err := readGuarded(ctx, c, &prompt, func() (any, error) { return t.get(ctx, c) })
 		switch {
 		case errors.Is(err, piv.ErrNotFound):
 			before = t.fresh()

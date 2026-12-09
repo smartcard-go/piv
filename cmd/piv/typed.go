@@ -57,8 +57,10 @@ func typedArg(cmd *cli.Command) (typed, error) {
 
 func objectShow(ctx context.Context, cmd *cli.Command) error {
 	name := strings.ToLower(cmd.StringArg("object"))
-	tag, isTag := parseTag(name)
-	if isTag { // a tag in hex: by the name it has
+	if tag, ok := parseTag(name); ok { // a tag in hex: a certificate's, or by the name it has
+		if s, ok := slotOfObject(tag); ok {
+			return showCertificateObject(ctx, cmd, s)
+		}
 		for n, t := range objects {
 			if t == tag {
 				name = n
@@ -68,10 +70,8 @@ func objectShow(ctx context.Context, cmd *cli.Command) error {
 	if t, ok := typedObjects[name]; ok {
 		return showTyped(ctx, cmd, t)
 	}
-	if t, ok := certificateObjects()[name]; ok {
-		tag, isTag = t, true
-	}
-	if s, ok := slotOfObject(tag); isTag && ok {
+	var s piv.Slot // cert- and a slot, as Slot.UnmarshalText reads one: cert-9a, cert-authentication
+	if slot, ok := strings.CutPrefix(name, "cert-"); ok && s.UnmarshalText([]byte(slot)) == nil {
 		return showCertificateObject(ctx, cmd, s)
 	}
 	return usage("%q is not an object: one of %s, or cert-9a and the like for a certificate", cmd.StringArg("object"), names(typedObjects))
@@ -86,13 +86,7 @@ func parseTag(s string) (tlv.Tag, bool) {
 func showTyped(ctx context.Context, cmd *cli.Command, t typed) error {
 	var prompt pinPrompt
 	return onCard(ctx, cmd, func(c *piv.Card) error {
-		v, err := t.get(ctx, c)
-		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
-			// The PIN guards it: ask, verify, and read it again.
-			if err = verifyPrimary(ctx, c, &prompt); err == nil {
-				v, err = t.get(ctx, c)
-			}
-		}
+		v, err := readGuarded(ctx, c, &prompt, func() (any, error) { return t.get(ctx, c) })
 		if err != nil {
 			return prompt.explain(err)
 		}
@@ -151,13 +145,24 @@ func verifyPrimary(ctx context.Context, c *piv.Card, prompt *pinPrompt) error {
 	if err != nil {
 		return err
 	}
-	prompt.ref, prompt.asked = ref, true
-	pin, err := secret("PIV_PIN", fmt.Sprintf("%v: ", ref))
+	pin, err := prompt.ask(ctx, ref)
+	defer clear(pin)
 	if err != nil {
 		return err
 	}
-	defer clear(pin)
 	return c.VerifyPIN(ctx, ref, pin)
+}
+
+// readGuarded runs read and, where the card answers that the PIN guards
+// what it reads, asks for the PIN, verifies it, and runs read again.
+func readGuarded[T any](ctx context.Context, c *piv.Card, prompt *pinPrompt, read func() (T, error)) (T, error) {
+	v, err := read()
+	if errors.Is(err, piv.ErrSecurityNotSatisfied) {
+		if err = verifyPrimary(ctx, c, prompt); err == nil {
+			v, err = read()
+		}
+	}
+	return v, err
 }
 
 func objectPutJSON(ctx context.Context, cmd *cli.Command) error {
