@@ -120,6 +120,16 @@ func ParsePublicKey(alg Algorithm, elements []byte) (crypto.PublicKey, error) {
 	return public, nil
 }
 
+// ParsePublicKey is [ParsePublicKey], also checking custom key algorithms
+// attached to c via [WithKeyAlgorithm] or [Card.AddKeyAlgorithm].
+func (c *Card) ParsePublicKey(alg Algorithm, elements []byte) (crypto.PublicKey, error) {
+	public, err := parsePublicKey(alg, elements, c.keyAlgs...)
+	if err != nil {
+		return nil, errorf("the public key: %w", err)
+	}
+	return public, nil
+}
+
 func parsePublicKey(alg Algorithm, elements []byte, extra ...*KeyAlgorithm) (crypto.PublicKey, error) {
 	var w wire.PublicKeyTemplate
 	if err := tlv.Unmarshal(elements, &w); err != nil {

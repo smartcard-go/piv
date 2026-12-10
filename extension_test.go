@@ -352,4 +352,10 @@ func TestScopedKeyAlgorithmValidation(t *testing.T) {
 	if err != nil || k.Algorithm() != 0xF6 {
 		t.Errorf("KeyFor scoped = %v, %v", k, err)
 	}
+	rawPub := tlv.Append(nil, 0x86, make([]byte, ed25519.PublicKeySize))
+	if parsed, err := c.ParsePublicKey(0xF6, rawPub); err != nil {
+		t.Errorf("Card.ParsePublicKey scoped = %v", err)
+	} else if _, ok := parsed.(scopedEd25519Key); !ok {
+		t.Errorf("Card.ParsePublicKey type = %T", parsed)
+	}
 }
