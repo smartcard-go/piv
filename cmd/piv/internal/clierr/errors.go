@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/smartcard-go/clikit/clierr"
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/pcsc"
 
@@ -36,26 +37,19 @@ const Summary = `Exit codes:
 // Sentinel causes the CLI adds to package piv's errors for exit-code mapping.
 var (
 	ErrUsage       = errors.New("usage")
-	ErrNoCard      = errors.New("no card")
-	ErrWrongSecret = errors.New("wrong secret")
-	ErrNoTerminal  = errors.New("no terminal to ask on")
-	ErrRevoked     = errors.New("revoked")
+	ErrNoCard      = clierr.ErrNoCard
+	ErrWrongSecret = clierr.ErrWrongSecret
+	ErrNoTerminal  = clierr.ErrNoTerminal
+	ErrRevoked     = clierr.ErrRevoked
 )
 
 // Explained is an error phrased in the CLI's words while preserving its cause
 // for errors.Is and errors.As.
-type Explained struct {
-	Msg string
-	Err error
-}
-
-func (e Explained) Error() string { return e.Msg }
-
-func (e Explained) Unwrap() error { return e.Err }
+type Explained = clierr.Explained
 
 // Explain wraps err with a human-readable CLI message.
 func Explain(msg string, err error) error {
-	return Explained{Msg: msg, Err: err}
+	return clierr.Explain(msg, err)
 }
 
 // Usage returns a usage error matching ErrUsage.
@@ -82,7 +76,7 @@ func ExitCode(err error) int {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return ExitInterrupted
-	case errors.Is(err, ErrUsage):
+	case errors.Is(err, ErrUsage), errors.As(err, new(clierr.UsageError)):
 		return ExitUsage
 	case isBlocked(err):
 		return ExitBlocked

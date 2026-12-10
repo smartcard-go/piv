@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
@@ -11,8 +10,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/smartcard-go/clikit/termio"
 	"github.com/smartcard-go/iso7816/tlv"
-	"golang.org/x/term"
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/cmd/piv/internal/clierr"
@@ -20,54 +19,16 @@ import (
 )
 
 // DefaultAskSecret prompts on the controlling terminal without echo.
-func DefaultAskSecret(prompt string) ([]byte, error) {
-	in, out, err := openTerminal()
-	if err != nil {
-		return nil, clierr.ErrNoTerminal
-	}
-	defer closeTerminal(in, out)
-	if !term.IsTerminal(int(in.Fd())) {
-		return nil, clierr.ErrNoTerminal
-	}
-	_, _ = fmt.Fprint(out, prompt)
-	b, err := term.ReadPassword(int(in.Fd()))
-	_, _ = fmt.Fprintln(out)
-	return b, err
-}
+func DefaultAskSecret(prompt string) ([]byte, error) { return termio.DefaultAskSecret(prompt) }
 
 // DefaultAskConfirm asks a yes/no question on the controlling terminal.
-func DefaultAskConfirm(question string) bool {
-	in, out, err := openTerminal()
-	if err != nil {
-		return false
-	}
-	defer closeTerminal(in, out)
-	if !term.IsTerminal(int(in.Fd())) {
-		return false
-	}
-	_, _ = fmt.Fprintf(out, "%s [y/N] ", question)
-	line, _ := bufio.NewReader(in).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
-}
+func DefaultAskConfirm(question string) bool { return termio.DefaultAskConfirm(question) }
 
 // DefaultIsTerminal reports whether w is connected to a terminal.
-func DefaultIsTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
-}
+func DefaultIsTerminal(w io.Writer) bool { return termio.DefaultIsTerminal(w) }
 
 // IsTerminalReader reports whether r is connected to a terminal.
-func IsTerminalReader(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
-}
-
-func closeTerminal(in, out *os.File) {
-	_ = in.Close()
-	if out != in {
-		_ = out.Close()
-	}
-}
+func IsTerminalReader(r io.Reader) bool { return termio.IsTerminalReader(r) }
 
 func cleartextLabel(env string) string {
 	switch env {

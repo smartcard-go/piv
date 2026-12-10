@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
@@ -17,6 +18,19 @@ import (
 
 	"github.com/smartcard-go/piv"
 )
+
+func parseDottedOID(s string) (asn1.ObjectIdentifier, bool) {
+	parts := strings.Split(s, ".")
+	oid := make(asn1.ObjectIdentifier, 0, len(parts))
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, false
+		}
+		oid = append(oid, n)
+	}
+	return oid, len(oid) > 0
+}
 
 func trimPIV(err error) string {
 	return strings.TrimPrefix(err.Error(), "piv: ")
@@ -288,8 +302,8 @@ func DescribeCertificate(label string, c *x509.Certificate) Node {
 	}
 	for _, p := range c.Policies {
 		policy := p.String()
-		if name, ok := oidNames[policy]; ok {
-			policy = fmt.Sprintf("%s (%s)", name, policy)
+		if oid, ok := parseDottedOID(policy); ok {
+			policy = OIDName(oid)
 		}
 		n.Children = append(n.Children, Detailed(Leaf("policy", policy)))
 	}

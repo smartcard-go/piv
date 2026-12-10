@@ -76,6 +76,17 @@ func (c *Card) AddKeyAlgorithm(a KeyAlgorithm) error {
 // does not send itself, such as a vendor's.
 func (c *Card) Channel() *iso7816.Channel { return c.ch }
 
+// WithTransmitter returns a copy of c that sends all subsequent APDUs through
+// t (for example a GlobalPlatform SCP03 or SCP11 session established after
+// selecting the PIV application), preserving the selected Application metadata,
+// primary PIN cache, PIN prompt, and scoped key algorithms without re-sending
+// SELECT.
+func (c *Card) WithTransmitter(t Transmitter) *Card {
+	cp := *c
+	cp.ch = iso7816.NewChannel(t, c.chOpts...)
+	return &cp
+}
+
 // The data objects of SP 800-73-5 part 1, table 3, for [Card.Object]. The
 // certificate of each key slot is [Slot.CertificateObject]. The card releases
 // those marked PIN only after the PIN is verified.
