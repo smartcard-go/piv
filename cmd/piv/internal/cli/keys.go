@@ -65,6 +65,7 @@ func (a *App) keysGenerateCmd() *cobra.Command {
 		Short: "generate a new key pair in SLOT, and write its public key as PEM",
 		Long: "The key replaces the slot's; its certificate is left as it was, unless --selfsign, with --subject, " +
 			"puts one for the new key there.",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeGenerationSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -154,6 +155,7 @@ func (a *App) keysExportCmd() *cobra.Command {
 		Use:               "export SLOT",
 		Short:             "write the public key in SLOT, as PEM or DER, from the slot's certificate",
 		Long:              "SP 800-73 has no command that reads a key's public key; the slot's certificate holds it.",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -193,6 +195,7 @@ func (a *App) keysSignCmd() *cobra.Command {
 		Short: "sign FILE, or standard input, with the key in SLOT",
 		Long: "The data is hashed with --hash, then signed: ECDSA as ASN.1 " +
 			"DER, RSA as PKCS #1 v1.5 or, with --pss, PSS with a salt the hash's size.",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeSigningSlots, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -235,6 +238,7 @@ func (a *App) keysVerifyCmd() *cobra.Command {
 		Use:               "verify SLOT FILE SIGNATURE",
 		Short:             "check that SIGNATURE, of FILE, was made by the key in SLOT",
 		Long:              "The public key is the slot's certificate's, or --public's. --hash and --pss are as keys sign took them. No PIN is needed.",
+		Args:              cobra.RangeArgs(1, 3),
 		ValidArgsFunction: completeArgs(completeSigningSlots, completeFiles, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -282,6 +286,7 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 		Long: "The public key is the slot's certificate's, or --public's; the card is not asked to do " +
 			"anything, as encrypting needs no private key. The plaintext is padded as PKCS #1 v1.5 or, with " +
 			"--oaep, OAEP with --hash for both the label and MGF1. SLOT is 9d, or 82 to 95.",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -332,6 +337,7 @@ func (a *App) keysDecryptCmd() *cobra.Command {
 		Short: "decrypt FILE, or standard input, with the RSA key in SLOT",
 		Long: "The ciphertext is PKCS #1 v1.5 or, with --oaep, OAEP with " +
 			"--hash for both the label and MGF1.",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -369,6 +375,7 @@ func (a *App) keysECDHCommand() *cobra.Command {
 		Short: "the shared secret of the ECC key in SLOT and PEER's public key",
 		Long: "PEER is a PEM public key or certificate. The shared secret, " +
 			"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)

@@ -68,21 +68,37 @@ func Main(args []string) int {
 		return clierr.ExitOK
 	}
 	code := clierr.ExitCode(err)
-	if code != clierr.ExitInterrupted {
+	if code != clierr.ExitInterrupted && clierr.Reason(err) != "" {
 		_, _ = fmt.Fprintln(a.Err, "piv:", clierr.Reason(err))
 	}
 	return code
 }
 
+var errHelpShown = clierr.Usage("")
+
 // Execute builds a fresh Cobra command tree for a and runs args.
 func (a *App) Execute(ctx context.Context, args []string) error {
 	root := a.NewRootCmd()
 	root.SetArgs(args)
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
 		return nil
 	}
-	return normalizeCobraError(root, err)
+	if cmd == nil {
+		cmd = root
+	}
+	if isMissingArgsError(err) {
+		cmd.SetOut(a.Err)
+		_ = cmd.Help()
+		return errHelpShown
+	}
+	return normalizeCobraError(cmd, err)
+}
+
+func isMissingArgsError(err error) bool {
+	msg := err.Error()
+	return (strings.HasPrefix(msg, "accepts ") && strings.HasSuffix(msg, "received 0")) ||
+		(strings.HasPrefix(msg, "requires at least ") && strings.HasSuffix(msg, "only received 0"))
 }
 
 // NewRootCmd constructs a fresh Cobra command tree bound to a.
@@ -125,6 +141,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.BoolVar(&a.Extended, "extended", a.Extended, "send long commands as extended APDUs, where the card and reader take them (env PIV_EXTENDED)")
 
 	_ = root.RegisterFlagCompletionFunc("reader", completeReaders)
+	_ = root.MarkPersistentFlagFilename("sm-roots", "pem", "crt", "cer")
 
 	root.AddCommand(
 		a.readersCmd(),
@@ -165,7 +182,7 @@ func envBool(name string) bool {
 
 var cobraRequiredFlag = regexp.MustCompile(`^required flag\(s\) "([^"]+)" not set$`)
 
-func normalizeCobraError(root *cobra.Command, err error) error {
+func normalizeCobraError(cmd *cobra.Command, err error) error {
 	if clierr.ExitCode(err) == clierr.ExitUsage {
 		return err
 	}
@@ -182,7 +199,7 @@ func normalizeCobraError(root *cobra.Command, err error) error {
 		strings.HasPrefix(msg, "accepts ") ||
 		strings.HasPrefix(msg, "requires ") ||
 		strings.HasPrefix(msg, "unknown help topic ") {
-		return clierr.Usage("%s; see %s --help", msg, root.Name())
+		return clierr.Usage("%s; see %s --help", msg, cmd.CommandPath())
 	}
 	return err
 }

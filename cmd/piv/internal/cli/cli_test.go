@@ -428,8 +428,15 @@ func TestCobraShellCompletion(t *testing.T) {
 		{[]string{"__complete", "keys", "sign", ""}, []string{"9c\tdigital signature"}, []string{"9d\t", "82\t"}},
 		{[]string{"__complete", "keys", "decrypt", ""}, []string{"9d\tkey management", "82\tretired key management 1"}, []string{"9a\t"}},
 		{[]string{"__complete", "keys", "generate", ""}, []string{"9d\t"}, []string{"82\t"}},
-		{[]string{"__complete", "objects", "show", ""}, []string{"chuid\t5FC102", "discovery\t7E"}, nil},
-		{[]string{"__complete", "biometrics", "export", ""}, []string{"face\tthe facial image"}, nil},
+		{[]string{"__complete", "objects", "show", ""}, []string{
+			"chuid\tCard Holder Unique Identifier (5FC102)",
+			"capability\tCard Capability Container (5FC107)",
+			"discovery\tDiscovery Object (7E)",
+			"biometric-group\tBiometric Information Templates Group Template (7F61)",
+			"sm-signer\tSecure Messaging Certificate Signer (5FC122)",
+			"pairing-code\tPairing Code Reference Data Container (5FC123, PIN)",
+		}, nil},
+		{[]string{"__complete", "biometrics", "export", ""}, []string{"face\tCardholder Facial Image (5FC108)"}, nil},
 		{[]string{"__complete", "certificates", "export", "9a", ""}, nil, []string{"9a\t"}},
 		{[]string{"__complete", "--reader", ""}, []string{"Reader 0\treader 2"}, nil},
 		{[]string{"__complete", "access", "status", "-r", ""}, []string{"Other card\treader 1"}, nil},
@@ -450,6 +457,35 @@ func TestCobraShellCompletion(t *testing.T) {
 			if strings.Contains(out, n) {
 				t.Errorf("%v: %q in\n%s", tc.args, n, out)
 			}
+		}
+	}
+}
+
+func TestMissingArgsShowsSubcommandHelp(t *testing.T) {
+	for _, args := range [][]string{
+		{"objects", "show"},
+		{"objects", "export"},
+		{"certificates", "show"},
+		{"keys", "generate"},
+		{"biometrics", "show"},
+	} {
+		var outBuf, errBuf bytes.Buffer
+		a := cli.New()
+		a.In = bytes.NewReader(nil)
+		a.Out = &outBuf
+		a.Err = &errBuf
+		err := a.Execute(t.Context(), args)
+		if clierr.ExitCode(err) != clierr.ExitUsage {
+			t.Errorf("piv %v: exit = %d (%v), want ExitUsage", args, clierr.ExitCode(err), err)
+		}
+		if clierr.Reason(err) != "" {
+			t.Errorf("piv %v: expected silent error reason after help shown, got %q", args, clierr.Reason(err))
+		}
+		if outBuf.Len() != 0 {
+			t.Errorf("piv %v: expected stdout empty, got %q", args, outBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "Usage:") || !strings.Contains(errBuf.String(), strings.Join(args, " ")) {
+			t.Errorf("piv %v: expected subcommand help on stderr, got:\n%s", args, errBuf.String())
 		}
 	}
 }

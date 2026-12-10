@@ -103,6 +103,7 @@ func (a *App) biometricsShowCmd() *cobra.Command {
 		Use:               "show fingerprints|face|iris",
 		Short:             "show a biometric record: its CBEFF header, and what it holds",
 		Long:              "The fingerprints are minutiae, the face and iris images." + bioPINNote,
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeModalities),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := parseModalityArg(args)
@@ -138,6 +139,7 @@ func (a *App) biometricsExportCmd() *cobra.Command {
 		Long: "--index picks among the images of a record that holds more than one; the image is " +
 			"binary, so it goes to --out or a redirect. --png writes the image decoded, as PNG, JPEG 2000 " +
 			"included, for a viewer that reads no JPEG 2000." + bioPINNote,
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeModalities),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := parseModalityArg(args)

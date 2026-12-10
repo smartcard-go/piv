@@ -51,18 +51,22 @@ var (
 )
 
 func completeObjects() ([]string, cobra.ShellCompDirective) {
-	out := make([]string, 0, len(objectTags))
-	for _, name := range slices.Sorted(maps.Keys(objectTags)) {
-		out = append(out, fmt.Sprintf("%s\t%s", name, objectTags[name].String()))
+	out := make([]string, 0, len(pivObjectSpecs))
+	for _, s := range pivObjectSpecs {
+		desc := fmt.Sprintf("%s (%s)", s.specName, s.tag.String())
+		if s.pin {
+			desc = fmt.Sprintf("%s (%s, PIN)", s.specName, s.tag.String())
+		}
+		out = append(out, fmt.Sprintf("%s\t%s", s.name, desc))
 	}
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 func completeModalities() ([]string, cobra.ShellCompDirective) {
 	return []string{
-		"fingerprints\tminutiae",
-		"face\tthe facial image",
-		"iris\tthe iris images",
+		"fingerprints\tCardholder Fingerprints (5FC103)",
+		"face\tCardholder Facial Image (5FC108)",
+		"iris\tCardholder Iris Images (5FC121)",
 	}, cobra.ShellCompDirectiveNoFileComp
 }
 

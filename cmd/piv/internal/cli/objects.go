@@ -47,6 +47,40 @@ var typedObjects = map[string]typedObject{
 	"pairing-code":        typedOf[piv.PairingCode](),
 }
 
+type objectSpec struct {
+	name     string
+	specName string // Official NIST SP 800-73-5 Part 1, Table 3 name
+	tag      tlv.Tag
+	pin      bool
+	aliases  []string
+}
+
+var pivObjectSpecs = []objectSpec{
+	{"biometric-group", "Biometric Information Templates Group Template", piv.ObjectBiometricGroup, false, []string{"biometric-information-templates-group-template", "bit-group", "bitgt"}},
+	{"capability", "Card Capability Container", piv.ObjectCapability, false, []string{"card-capability-container", "ccc"}},
+	{"chuid", "Card Holder Unique Identifier", piv.ObjectCHUID, false, []string{"card-holder-unique-identifier"}},
+	{"discovery", "Discovery Object", piv.ObjectDiscovery, false, []string{"discovery-object"}},
+	{"facial-image", "Cardholder Facial Image", piv.ObjectFacialImage, true, []string{"cardholder-facial-image"}},
+	{"fingerprints", "Cardholder Fingerprints", piv.ObjectFingerprints, true, []string{"cardholder-fingerprints"}},
+	{"iris-images", "Cardholder Iris Images", piv.ObjectIrisImages, true, []string{"cardholder-iris-images"}},
+	{"key-history", "Key History Object", piv.ObjectKeyHistory, false, []string{"key-history-object"}},
+	{"pairing-code", "Pairing Code Reference Data Container", piv.ObjectPairingCode, true, []string{"pairing-code-reference-data-container"}},
+	{"printed-information", "Printed Information", piv.ObjectPrintedInformation, true, nil},
+	{"security-object", "Security Object", piv.ObjectSecurityObject, false, nil},
+	{"sm-signer", "Secure Messaging Certificate Signer", piv.ObjectSecureMessagingSigner, false, []string{"secure-messaging-certificate-signer"}},
+}
+
+var objectAliases = func() map[string]string {
+	m := make(map[string]string, len(pivObjectSpecs)*2)
+	for _, s := range pivObjectSpecs {
+		m[s.name] = s.name
+		for _, a := range s.aliases {
+			m[a] = s.name
+		}
+	}
+	return m
+}()
+
 var objectTags = func() map[string]tlv.Tag {
 	m := make(map[string]tlv.Tag, len(typedObjects))
 	for name, t := range typedObjects {
@@ -55,9 +89,17 @@ var objectTags = func() map[string]tlv.Tag {
 	return m
 }()
 
+func canonicalObjectName(raw string) string {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if canon, ok := objectAliases[name]; ok {
+		return canon
+	}
+	return name
+}
+
 func parseObjectArg(args []string) (tlv.Tag, error) {
 	raw := argAt(args, 0)
-	name := strings.ToLower(raw)
+	name := canonicalObjectName(raw)
 	if name == "" {
 		return 0, clierr.Usage("give an OBJECT, such as chuid; piv objects list lists those the card holds")
 	}
@@ -141,12 +183,13 @@ func (a *App) objectsShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show OBJECT",
 		Short: "show OBJECT decoded, every element named",
-		Long: "OBJECT is one of " + sortedNames(typedObjects) + ". One the PIN guards asks for " +
-			"it, or reads PIV_PIN.",
+		Long: "OBJECT is one of " + sortedNames(typedObjects) + " (or a NIST SP 800-73-5 name or hex tag). " +
+			"One the PIN guards asks for it, or reads PIV_PIN.",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeObjects),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw := argAt(args, 0)
-			name := strings.ToLower(raw)
+			name := canonicalObjectName(raw)
 			if tag, ok := parseTag(name); ok {
 				if s, ok := piv.SlotOfObject(tag); ok {
 					return a.showCertificateObject(cmd.Context(), s)
@@ -173,6 +216,7 @@ func (a *App) objectsExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "export OBJECT",
 		Short:             "write OBJECT's value",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeObjects),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			object, err := parseObjectArg(args)
@@ -207,6 +251,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 		Use:               "import OBJECT [FILE]",
 		Short:             "replace OBJECT's value with FILE's, or standard input's",
 		Long:              desc + " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for.",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeObjects, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if fromJSON != "" {
@@ -237,7 +282,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 
 func (a *App) importObjectJSON(ctx context.Context, args []string, path string, force bool, alg piv.Algorithm) error {
 	raw := argAt(args, 0)
-	t, ok := typedObjects[strings.ToLower(raw)]
+	t, ok := typedObjects[canonicalObjectName(raw)]
 	if !ok {
 		return clierr.Usage("%q is not an object: one of %s", raw, sortedNames(typedObjects))
 	}

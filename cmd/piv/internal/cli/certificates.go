@@ -42,6 +42,7 @@ func (a *App) certShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "show SLOT",
 		Short:             "show the certificate in SLOT: subject, issuer, validity, key, usages, policies, names",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -59,6 +60,7 @@ func (a *App) certExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "export SLOT",
 		Short:             "write the certificate in SLOT, as PEM or DER",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -104,6 +106,7 @@ func (a *App) certImportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "import SLOT FILE",
 		Short:             "put the PEM or DER certificate in FILE in SLOT",
+		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeArgs(completeAllSlots, completeFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -144,6 +147,7 @@ func (a *App) certDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "delete SLOT",
 		Short:             "delete the certificate in SLOT",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -174,6 +178,7 @@ func (a *App) certRequestCmd() *cobra.Command {
 		Use:               "request SLOT",
 		Short:             "write a certificate signing request for the key in SLOT, signed by it",
 		Long:              "The key's public key is its certificate's, or --public's, such as piv keys generate wrote.",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeSigningSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
@@ -224,6 +229,7 @@ func (a *App) certSelfSignCmd() *cobra.Command {
 		Use:               "selfsign SLOT",
 		Short:             "make a certificate for the key in SLOT, signed by it, and put it in SLOT",
 		Long:              "The key's public key is --public's, or its present certificate's.",
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeArgs(completeSigningSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
