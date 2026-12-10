@@ -94,7 +94,7 @@ type transport struct {
 }
 
 func (t transport) Transact(ctx context.Context, fn func(piv.Transmitter) error) error {
-	_, err := t.conn.Do(ctx, func(tx *pcsc.Tx) (struct{}, error) {
+	return t.conn.Transact(ctx, func(tx *pcsc.Tx) error {
 		var tr piv.Transmitter = tx
 		if t.wrap != nil {
 			tr = t.wrap(tr)
@@ -105,9 +105,8 @@ func (t transport) Transact(ctx context.Context, fn func(piv.Transmitter) error)
 				tr = cleartextWarner{t: tr, state: t.cleartext}
 			}
 		}
-		return struct{}{}, fn(tr)
+		return fn(tr)
 	})
-	return err
 }
 
 // OnCard selects the configured reader and runs fn inside a single card transaction.
