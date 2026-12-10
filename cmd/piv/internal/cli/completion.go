@@ -6,30 +6,40 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/pcsc"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
 )
 
-type argCompleter func() ([]string, cobra.ShellCompDirective)
+func readerNames() ([]string, error) {
+	readers, err := pcsc.Readers()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(readers))
+	for i, r := range readers {
+		names[i] = string(r)
+	}
+	return names, nil
+}
 
-// completeArgs builds a Cobra ValidArgsFunction completing each positional
-// argument in turn and disabling file completion beyond the last argument.
-func completeArgs(completers ...argCompleter) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
-		if len(args) < len(completers) {
-			return completers[len(args)]()
-		}
-		return nil, cobra.ShellCompDirectiveNoFileComp
+func markPEMFlag(cmd *cobra.Command, name string) {
+	_ = cmd.MarkFlagFilename(name, "pem", "crt", "cer")
+}
+
+func markPublicFlag(cmd *cobra.Command, name string) {
+	_ = cmd.MarkFlagFilename(name, "pem", "pub", "crt", "cer")
+}
+
+func markNoFileFlags(cmd *cobra.Command, names ...string) {
+	for _, name := range names {
+		_ = cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions)
 	}
 }
 
-func completeFiles() ([]string, cobra.ShellCompDirective) {
-	return nil, cobra.ShellCompDirectiveDefault
-}
-
-func completeSlotsWhere(filter func(piv.Slot) bool) argCompleter {
+func completeSlotsWhere(filter func(piv.Slot) bool) cobrax.ArgCompleter {
 	return func() ([]string, cobra.ShellCompDirective) {
 		var out []string
 		for s := range piv.Slots() {
@@ -70,18 +80,6 @@ func completeModalities() ([]string, cobra.ShellCompDirective) {
 	}, cobra.ShellCompDirectiveNoFileComp
 }
 
-func completeReaders(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	readers, err := pcsc.Readers()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	out := make([]string, len(readers))
-	for i, r := range readers {
-		out[i] = fmt.Sprintf("%s\treader %d", string(r), i)
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
-}
-
 func completeMap[V fmt.Stringer](m map[string]V) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		out := make([]string, 0, len(m))
@@ -97,10 +95,3 @@ var (
 	completeHashes  = completeMap(hashMap)
 	completeSymAlgs = completeMap(symAlgMap)
 )
-
-func completeFingers(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return []string{
-		"primary\tprimary finger OCC",
-		"secondary\tsecondary finger OCC",
-	}, cobra.ShellCompDirectiveNoFileComp
-}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
@@ -66,7 +67,7 @@ func (a *App) keysGenerateCmd() *cobra.Command {
 		Long: "The key replaces the slot's; its certificate is left as it was, unless --selfsign, with --subject, " +
 			"puts one for the new key there.",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeGenerationSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeGenerationSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -86,6 +87,7 @@ func (a *App) keysGenerateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&req.compress, "compress", false, "compress the certificate with gzip, for one too large for the card")
 	cmd.Flags().StringVar(&req.outPath, "out", "", "write to FILE rather than to standard output")
 	cmd.Flags().BoolVar(&req.force, "force", false, "replace what is there without asking")
+	markNoFileFlags(cmd, "subject", "days")
 	af = bindAdminAlgFlags(cmd)
 	return cmd
 }
@@ -156,7 +158,7 @@ func (a *App) keysExportCmd() *cobra.Command {
 		Short:             "write the public key in SLOT, as PEM or DER, from the slot's certificate",
 		Long:              "SP 800-73 has no command that reads a key's public key; the slot's certificate holds it.",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeAllSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -196,7 +198,7 @@ func (a *App) keysSignCmd() *cobra.Command {
 		Long: "The data is hashed with --hash, then signed: ECDSA as ASN.1 " +
 			"DER, RSA as PKCS #1 v1.5 or, with --pss, PSS with a salt the hash's size.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeSigningSlots, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeSigningSlots, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -226,6 +228,7 @@ func (a *App) keysSignCmd() *cobra.Command {
 	hf = bindHashFlag(cmd)
 	cmd.Flags().BoolVar(&pss, "pss", false, "sign with RSA PSS")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -239,7 +242,7 @@ func (a *App) keysVerifyCmd() *cobra.Command {
 		Short:             "check that SIGNATURE, of FILE, was made by the key in SLOT",
 		Long:              "The public key is the slot's certificate's, or --public's. --hash and --pss are as keys sign took them. No PIN is needed.",
 		Args:              cobra.RangeArgs(1, 3),
-		ValidArgsFunction: completeArgs(completeSigningSlots, completeFiles, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeSigningSlots, cobrax.CompleteFiles, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -273,6 +276,7 @@ func (a *App) keysVerifyCmd() *cobra.Command {
 	hf = bindHashFlag(cmd)
 	cmd.Flags().BoolVar(&pss, "pss", false, "a signature of RSA PSS")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	return cmd
 }
 
@@ -287,7 +291,7 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 			"anything, as encrypting needs no private key. The plaintext is padded as PKCS #1 v1.5 or, with " +
 			"--oaep, OAEP with --hash for both the label and MGF1. SLOT is 9d, or 82 to 95.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeEstablishingSlots, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -324,6 +328,7 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&oaep, "oaep", false, "encrypt with RSA OAEP")
 	hf = bindHashFlag(cmd)
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -338,7 +343,7 @@ func (a *App) keysDecryptCmd() *cobra.Command {
 		Long: "The ciphertext is PKCS #1 v1.5 or, with --oaep, OAEP with " +
 			"--hash for both the label and MGF1.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeEstablishingSlots, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -364,6 +369,7 @@ func (a *App) keysDecryptCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&oaep, "oaep", false, "decrypt RSA OAEP")
 	hf = bindHashFlag(cmd)
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -376,7 +382,7 @@ func (a *App) keysECDHCommand() *cobra.Command {
 		Long: "PEER is a PEM public key or certificate. The shared secret, " +
 			"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeEstablishingSlots, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeEstablishingSlots, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -405,6 +411,7 @@ func (a *App) keysECDHCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }

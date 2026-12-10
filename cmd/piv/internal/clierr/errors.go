@@ -5,7 +5,6 @@ package clierr
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/smartcard-go/clikit/clierr"
@@ -36,7 +35,6 @@ const Summary = `Exit codes:
 
 // Sentinel causes the CLI adds to package piv's errors for exit-code mapping.
 var (
-	ErrUsage       = errors.New("usage")
 	ErrNoCard      = clierr.ErrNoCard
 	ErrWrongSecret = clierr.ErrWrongSecret
 	ErrNoTerminal  = clierr.ErrNoTerminal
@@ -52,9 +50,9 @@ func Explain(msg string, err error) error {
 	return clierr.Explain(msg, err)
 }
 
-// Usage returns a usage error matching ErrUsage.
+// Usage returns a usage error mapped to ExitUsage.
 func Usage(format string, args ...any) error {
-	return Explained{Msg: fmt.Sprintf(format, args...), Err: ErrUsage}
+	return clierr.Usage(format, args...)
 }
 
 // Reason returns err's message without package piv's leading "piv: " prefix.
@@ -76,7 +74,7 @@ func ExitCode(err error) int {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return ExitInterrupted
-	case errors.Is(err, ErrUsage), errors.As(err, new(clierr.UsageError)):
+	case isUsage(err):
 		return ExitUsage
 	case isBlocked(err):
 		return ExitBlocked
@@ -95,6 +93,11 @@ func ExitCode(err error) int {
 		return ExitNotVerified
 	}
 	return ExitFailure
+}
+
+func isUsage(err error) bool {
+	_, ok := errors.AsType[clierr.UsageError](err)
+	return ok
 }
 
 func isBlocked(err error) bool {

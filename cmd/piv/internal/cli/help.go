@@ -1,8 +1,7 @@
 package cli
 
 import (
-	"strings"
-
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/spf13/cobra"
 )
 
@@ -45,18 +44,18 @@ var examples = map[string]string{
 	"biometrics export":      "piv biometrics export face --out face.jp2\npiv biometrics export face --png --out face.png",
 	"check card":             "piv check card --roots ca.pem\npiv check card --cak --roots ca.pem\npiv check card --sm --roots ca.pem\npiv check card --cak --roots ca.pem --fetch-crls\npiv check card --cak --roots ca.pem --ocsp\nPIV_CARD_AUTH_KEY=00112233445566778899AABBCCDDEEFF piv check card --sym",
 	"check signatures":       "piv check signatures --roots ca.pem\npiv check signatures --roots ca.pem --crl ca.crl",
+	"config show":            "piv config show\npiv --json config show",
 }
 
-func attachExamplesAndFlagErrors(root *cobra.Command) {
-	var walk func(c *cobra.Command, path []string)
-	walk = func(c *cobra.Command, path []string) {
-		c.SetFlagErrorFunc(flagUsageError)
-		if ex, ok := examples[strings.Join(path, " ")]; ok {
-			c.Example = "  " + strings.ReplaceAll(ex, "\n", "\n  ")
-		}
-		for _, sub := range c.Commands() {
-			walk(sub, append(path, sub.Name()))
-		}
+func configureCommands(root *cobra.Command) {
+	cobrax.AttachExamples(root, examples)
+	cobrax.ApplyNoFileCompletions(root)
+	setFlagErrorFunc(root)
+}
+
+func setFlagErrorFunc(cmd *cobra.Command) {
+	cmd.SetFlagErrorFunc(flagUsageError)
+	for _, sub := range cmd.Commands() {
+		setFlagErrorFunc(sub)
 	}
-	walk(root, nil)
 }

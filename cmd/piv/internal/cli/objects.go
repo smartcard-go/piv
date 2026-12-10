@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/spf13/cobra"
 
@@ -186,7 +187,7 @@ func (a *App) objectsShowCmd() *cobra.Command {
 		Long: "OBJECT is one of " + sortedNames(typedObjects) + " (or a NIST SP 800-73-5 name or hex tag). " +
 			"One the PIN guards asks for it, or reads PIV_PIN.",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeObjects),
+		ValidArgsFunction: cobrax.CompleteArgs(completeObjects),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw := argAt(args, 0)
 			name := canonicalObjectName(raw)
@@ -217,7 +218,7 @@ func (a *App) objectsExportCmd() *cobra.Command {
 		Use:               "export OBJECT",
 		Short:             "write OBJECT's value",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeObjects),
+		ValidArgsFunction: cobrax.CompleteArgs(completeObjects),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			object, err := parseObjectArg(args)
 			if err != nil {
@@ -252,7 +253,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 		Short:             "replace OBJECT's value with FILE's, or standard input's",
 		Long:              desc + " The card's administration key is read, in hex, from PIV_ADMIN_KEY or asked for.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeObjects, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeObjects, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if fromJSON != "" {
 				return a.importObjectJSON(cmd.Context(), args, fromJSON, force, af.algorithm())
@@ -275,6 +276,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&fromJSON, "from-json", "", "write the object as FILE's JSON has it, as show writes it")
+	_ = cmd.MarkFlagFilename("from-json", "json")
 	cmd.Flags().BoolVar(&force, "force", false, "replace what is there without asking")
 	af = bindAdminAlgFlags(cmd)
 	return cmd

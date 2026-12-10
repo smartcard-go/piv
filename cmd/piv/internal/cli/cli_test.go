@@ -36,10 +36,16 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if tmp, err := os.MkdirTemp("", "piv-cli-test-*"); err == nil {
+		defer func() { _ = os.RemoveAll(tmp) }()
+		_ = os.Setenv("HOME", tmp)
+		_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
+	}
 	for _, name := range []string{
-		"PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK",
+		"PIV_CONFIG", "PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK",
 		"PIV_ADMIN_KEY", "PIV_MANAGEMENT_KEY", "PIV_CARD_AUTH_KEY",
-		"PIV_PAIRING_CODE", "PIV_SECURE", "PIV_EXTENDED",
+		"PIV_PAIRING_CODE", "PIV_SECURE", "PIV_EXTENDED", "PIV_SM_ROOTS",
+		"PIV_JSON", "PIV_VERBOSE", "PIV_TRACE", "PIV_PAIR",
 	} {
 		_ = os.Unsetenv(name)
 	}
@@ -417,12 +423,34 @@ func TestEveryCommandHasExamplesAndHelpAfterArgs(t *testing.T) {
 	}
 }
 
+type completionCase struct {
+	args      []string
+	want, not []string
+}
+
+func assertCompletions(t *testing.T, cases []completionCase) {
+	t.Helper()
+	for _, tc := range cases {
+		out, err := execute(t, tc.args...)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v: no %q in\n%s", tc.args, w, out)
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(out, n) {
+				t.Errorf("%v: %q in\n%s", tc.args, n, out)
+			}
+		}
+	}
+}
+
 func TestCobraShellCompletion(t *testing.T) {
 	readers(t)
-	for _, tc := range []struct {
-		args      []string
-		want, not []string
-	}{
+	assertCompletions(t, []completionCase{
 		{[]string{"__complete", "certificates", ""}, []string{"export\t", "selfsign\t"}, nil},
 		{[]string{"__complete", "certificates", "export", ""}, []string{"9a\tPIV authentication", "95\tretired key management 20"}, []string{"card-authentication"}},
 		{[]string{"__complete", "keys", "sign", ""}, []string{"9c\tdigital signature"}, []string{"9d\t", "82\t"}},
@@ -443,26 +471,65 @@ func TestCobraShellCompletion(t *testing.T) {
 		{[]string{"__complete", "keys", "generate", "--algorithm", ""}, []string{"eccp384\tECC P-384"}, nil},
 		{[]string{"__complete", "keys", "sign", "--hash", ""}, []string{"sha3-256\tSHA3-256"}, nil},
 		{[]string{"__complete", "certificates", "import", "--admin-algorithm", ""}, []string{"aes192\tAES-192"}, nil},
-	} {
-		out, err := execute(t, tc.args...)
-		if err != nil {
-			t.Fatalf("%v: %v", tc.args, err)
-		}
-		for _, w := range tc.want {
-			if !strings.Contains(out, w) {
-				t.Errorf("%v: no %q in\n%s", tc.args, w, out)
-			}
-		}
-		for _, n := range tc.not {
-			if strings.Contains(out, n) {
-				t.Errorf("%v: %q in\n%s", tc.args, n, out)
-			}
-		}
-	}
+		// NoArgs commands disable filename completion (:4).
+		{[]string{"__complete", "readers", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "info", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "status", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "verify-pin", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "change-pin", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "change-puk", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "unblock-pin", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "check-admin-key", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "objects", "list", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "check", "card", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "check", "signatures", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "config", "show", ""}, []string{":4"}, nil},
+		// access verify-finger positional + --finger flag completions.
+		{[]string{"__complete", "access", "verify-finger", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "access", "verify-finger", "minutiae.bin", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "access", "verify-finger", "--finger", ""}, []string{"primary\tprimary finger OCC", "secondary\tsecondary finger OCC", ":36"}, nil},
+	})
+}
+
+func TestCobraFlagShellCompletion(t *testing.T) {
+	assertCompletions(t, []completionCase{
+		// File flags advertise expected extensions (:8).
+		{[]string{"__complete", "--config", ""}, []string{"yaml", "yml", "toml", "json", ":8"}, nil},
+		{[]string{"__complete", "--sm-roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "info", "--roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "card", "--roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "card", "--intermediates", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "card", "--crl", ""}, []string{"crl", "pem", "der", ":8"}, nil},
+		{[]string{"__complete", "check", "signatures", "--roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "signatures", "--intermediates", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "signatures", "--crl", ""}, []string{"crl", "pem", "der", ":8"}, nil},
+		{[]string{"__complete", "keys", "sign", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "keys", "verify", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "keys", "encrypt", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "keys", "decrypt", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "keys", "ecdh", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "certificates", "request", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "certificates", "selfsign", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "objects", "import", "--from-json", ""}, []string{"json", ":8"}, nil},
+		// --out keeps Cobra default file completion (:0).
+		{[]string{"__complete", "keys", "export", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "keys", "sign", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "certificates", "export", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "objects", "export", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "biometrics", "export", "--out", ""}, []string{":0"}, nil},
+		// Non-file string/int flags disable filename completion (:4).
+		{[]string{"__complete", "keys", "generate", "--subject", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "keys", "generate", "--days", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "certificates", "request", "--subject", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "certificates", "selfsign", "--subject", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "certificates", "selfsign", "--days", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "biometrics", "export", "--index", ""}, []string{":4"}, nil},
+	})
 }
 
 func TestMissingArgsShowsSubcommandHelp(t *testing.T) {
 	for _, args := range [][]string{
+		{"access", "verify-finger"},
 		{"objects", "show"},
 		{"objects", "export"},
 		{"certificates", "show"},
@@ -487,6 +554,10 @@ func TestMissingArgsShowsSubcommandHelp(t *testing.T) {
 		if !strings.Contains(errBuf.String(), "Usage:") || !strings.Contains(errBuf.String(), strings.Join(args, " ")) {
 			t.Errorf("piv %v: expected subcommand help on stderr, got:\n%s", args, errBuf.String())
 		}
+	}
+
+	if _, err := execute(t, "access", "verify-finger", "a.bin", "b.bin"); clierr.ExitCode(err) != clierr.ExitUsage {
+		t.Errorf("extra arg to verify-finger: %v (exit %d), want ExitUsage", err, clierr.ExitCode(err))
 	}
 }
 

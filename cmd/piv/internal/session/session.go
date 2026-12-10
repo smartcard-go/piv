@@ -1,7 +1,6 @@
 // Package session manages PC/SC reader selection, card transactions, APDU
 // tracing, NFC cleartext warnings, secret/confirmation prompts, secure
-// messaging, and administrator authentication. It has no CLI framework
-// dependencies.
+// messaging, and administrator authentication.
 package session
 
 import (
@@ -9,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/pcsc"
 
 	"github.com/smartcard-go/piv"
@@ -131,38 +130,19 @@ func (s *Session) PickReader(ctx context.Context) (pcsc.Reader, error) {
 	if err != nil {
 		return "", err
 	}
-	name := s.Config.Reader
+	name := strings.TrimSpace(s.Config.Reader)
 	if name == "" {
 		return s.onlyPIVReader(ctx, readers)
 	}
-	for _, r := range readers {
-		if string(r) == name {
-			return r, nil
-		}
-	}
-	if i, err := strconv.Atoi(name); err == nil {
-		if i < 0 || i >= len(readers) {
-			return "", clierr.Usage("no reader %d: piv readers numbers them 0 to %d", i, len(readers)-1)
-		}
-		return readers[i], nil
-	}
-	var matches []pcsc.Reader
-	for _, r := range readers {
-		if strings.Contains(strings.ToLower(string(r)), strings.ToLower(name)) {
-			matches = append(matches, r)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		return "", clierr.Usage("no reader's name holds %q", name)
-	case 1:
-		return matches[0], nil
-	}
-	names := make([]string, len(matches))
-	for i, r := range matches {
+	names := make([]string, len(readers))
+	for i, r := range readers {
 		names[i] = string(r)
 	}
-	return "", clierr.Usage("%q names more than one reader: %s", name, strings.Join(names, ", "))
+	selected, err := cobrax.SelectReader(names, name)
+	if err != nil {
+		return "", err
+	}
+	return pcsc.Reader(selected), nil
 }
 
 // ReaderStatuses probes each reader for a PIV application.

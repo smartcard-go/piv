@@ -52,6 +52,7 @@ func (a *App) infoCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "check the issuer's signatures against the trust anchors, PEM certificates in FILE")
+	markPEMFlag(cmd, "roots")
 	return cmd
 }
 

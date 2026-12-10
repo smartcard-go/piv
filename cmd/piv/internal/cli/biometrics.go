@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"strings"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/iso7816/tlv"
 	j2k "github.com/smartcard-go/jpeg2000"
 	"github.com/spf13/cobra"
@@ -104,7 +105,7 @@ func (a *App) biometricsShowCmd() *cobra.Command {
 		Short:             "show a biometric record: its CBEFF header, and what it holds",
 		Long:              "The fingerprints are minutiae, the face and iris images." + bioPINNote,
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeModalities),
+		ValidArgsFunction: cobrax.CompleteArgs(completeModalities),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := parseModalityArg(args)
 			if err != nil {
@@ -140,7 +141,7 @@ func (a *App) biometricsExportCmd() *cobra.Command {
 			"binary, so it goes to --out or a redirect. --png writes the image decoded, as PNG, JPEG 2000 " +
 			"included, for a viewer that reads no JPEG 2000." + bioPINNote,
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeModalities),
+		ValidArgsFunction: cobrax.CompleteArgs(completeModalities),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			m, err := parseModalityArg(args)
 			if err != nil {
@@ -177,6 +178,7 @@ func (a *App) biometricsExportCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	cmd.Flags().IntVar(&index, "index", 0, "the image's INDEX, from 0")
+	markNoFileFlags(cmd, "index")
 	cmd.Flags().BoolVar(&asPNGFlag, "png", false, "decode the image and write it as PNG")
 	return cmd
 }

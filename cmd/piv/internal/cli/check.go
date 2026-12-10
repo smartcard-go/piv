@@ -27,6 +27,7 @@ type revocationFlags struct {
 func bindRevocationFlags(cmd *cobra.Command) *revocationFlags {
 	f := &revocationFlags{}
 	cmd.Flags().StringSliceVar(&f.crlFiles, "crl", nil, "check that no certificate in the path is revoked, against the CRL in FILE, DER or PEM: one for each CA")
+	_ = cmd.MarkFlagFilename("crl", "crl", "pem", "der")
 	cmd.Flags().BoolVar(&f.fetchCRLs, "fetch-crls", false, "check that no certificate in the path is revoked, against the CRLs its distribution points name, fetched over HTTP")
 	cmd.Flags().BoolVar(&f.ocsp, "ocsp", false, "check that no certificate in the path is revoked, against its OCSP responder over HTTP")
 	return f
@@ -101,7 +102,9 @@ func (a *App) checkCardCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "the trust anchors, as PEM certificates in FILE")
+	markPEMFlag(cmd, "roots")
 	cmd.Flags().StringVar(&intermediatesPath, "intermediates", "", "intermediate CA certificates, as PEM in FILE")
+	markPEMFlag(cmd, "intermediates")
 	cmd.Flags().BoolVar(&cak, "cak", false, "PKI-CAK: the card authentication key, 9E, which needs no PIN")
 	cmd.Flags().BoolVar(&sm, "sm", false, "SM-AUTH: the secure messaging key, which needs no PIN; shows the card's CVC")
 	cmd.Flags().BoolVar(&sym, "sym", false, "SYM-CAK, deprecated: the symmetric card authentication key, 9E, which you hold")
@@ -162,7 +165,9 @@ func (a *App) checkSignaturesCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "the trust anchors, as PEM certificates in FILE")
 	_ = cmd.MarkFlagRequired("roots")
+	markPEMFlag(cmd, "roots")
 	cmd.Flags().StringVar(&intermediatesPath, "intermediates", "", "intermediate CA certificates, as PEM in FILE")
+	markPEMFlag(cmd, "intermediates")
 	rf = bindRevocationFlags(cmd)
 	return cmd
 }

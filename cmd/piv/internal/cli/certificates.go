@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
@@ -43,7 +44,7 @@ func (a *App) certShowCmd() *cobra.Command {
 		Use:               "show SLOT",
 		Short:             "show the certificate in SLOT: subject, issuer, validity, key, usages, policies, names",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeAllSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -61,7 +62,7 @@ func (a *App) certExportCmd() *cobra.Command {
 		Use:               "export SLOT",
 		Short:             "write the certificate in SLOT, as PEM or DER",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeAllSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -107,7 +108,7 @@ func (a *App) certImportCmd() *cobra.Command {
 		Use:               "import SLOT FILE",
 		Short:             "put the PEM or DER certificate in FILE in SLOT",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: completeArgs(completeAllSlots, completeFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots, cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -148,7 +149,7 @@ func (a *App) certDeleteCmd() *cobra.Command {
 		Use:               "delete SLOT",
 		Short:             "delete the certificate in SLOT",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeAllSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -179,7 +180,7 @@ func (a *App) certRequestCmd() *cobra.Command {
 		Short:             "write a certificate signing request for the key in SLOT, signed by it",
 		Long:              "The key's public key is its certificate's, or --public's, such as piv keys generate wrote.",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeSigningSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeSigningSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -215,7 +216,9 @@ func (a *App) certRequestCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&subjectStr, "subject", "", "the subject, as RFC 4514 writes a name: NAME such as CN=A. Person,O=Agency,C=US")
 	_ = cmd.MarkFlagRequired("subject")
+	markNoFileFlags(cmd, "subject")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -230,7 +233,7 @@ func (a *App) certSelfSignCmd() *cobra.Command {
 		Short:             "make a certificate for the key in SLOT, signed by it, and put it in SLOT",
 		Long:              "The key's public key is --public's, or its present certificate's.",
 		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeArgs(completeSigningSlots),
+		ValidArgsFunction: cobrax.CompleteArgs(completeSigningSlots),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -277,7 +280,9 @@ func (a *App) certSelfSignCmd() *cobra.Command {
 	cmd.Flags().StringVar(&subjectStr, "subject", "", "the subject, as RFC 4514 writes a name: NAME such as CN=A. Person,O=Agency,C=US")
 	_ = cmd.MarkFlagRequired("subject")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
+	markPublicFlag(cmd, "public")
 	cmd.Flags().IntVar(&days, "days", 365, "how many DAYS it is valid for")
+	markNoFileFlags(cmd, "subject", "days")
 	cmd.Flags().BoolVar(&compress, "compress", false, "compress the certificate with gzip, for one too large for the card")
 	cmd.Flags().BoolVar(&force, "force", false, "replace what is there without asking")
 	af = bindAdminAlgFlags(cmd)

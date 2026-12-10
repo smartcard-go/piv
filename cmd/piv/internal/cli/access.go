@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
@@ -112,7 +113,8 @@ func (a *App) accessVerifyFingerCmd() *cobra.Command {
 		Long: "The minutiae are 3 bytes each, in ISO/IEC 19794-2's compact card format. A verified " +
 			"finger stands in for the PIN where the card allows it. Over a contactless interface the card " +
 			"takes them under secure messaging alone: add --secure.",
-		ValidArgsFunction: completeArgs(completeFiles),
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: cobrax.CompleteArgs(cobrax.CompleteFiles),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := argAt(args, 0)
 			if path == "" {
@@ -140,7 +142,10 @@ func (a *App) accessVerifyFingerCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().Var(finger, "finger", "the FINGER: primary or secondary")
-	_ = cmd.RegisterFlagCompletionFunc("finger", completeFingers)
+	_ = cmd.RegisterFlagCompletionFunc("finger", cobrax.CompleteStatic(
+		"primary\tprimary finger OCC",
+		"secondary\tsecondary finger OCC",
+	))
 	return cmd
 }
 
