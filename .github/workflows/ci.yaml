@@ -22,4 +22,4 @@ concurrency:
 jobs:
   # The organization's CI for a Go module: see smartcard-go/.github.
   ci:
-    uses: smartcard-go/.github/.github/workflows/go-ci.yaml@v1.1.0
+    uses: smartcard-go/.github/.github/workflows/go-ci.yaml@3b9354686245683a216967124cd92319be136480afcdaf4ec548dc964dcd4c0b # v1.1.0
