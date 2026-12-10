@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -124,6 +125,9 @@ func (a *App) authenticatePKI(ctx context.Context, cak bool, verify x509.VerifyO
 	cert, err := session.WithCard(ctx, a.Session, r, func(c *piv.Card) (*x509.Certificate, error) {
 		c.SetPINPrompt(prompt.Ask)
 		cert, cs, err := c.Authenticate(ctx, slot, verify)
+		if err == nil && cak && !slices.ContainsFunc(cert.UnknownExtKeyUsage, piv.OIDCardAuth.Equal) {
+			return nil, clierr.Explain("PKI-CAK: the 9E certificate does not assert id-PIV-cardAuth", piv.ErrCardNotAuthenticated)
+		}
 		chains = cs
 		return cert, err
 	})

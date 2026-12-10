@@ -11,6 +11,7 @@ import (
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -363,6 +364,7 @@ func TestCheckCardRevocationAndSM(t *testing.T) {
 	cakTmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(77), Subject: pkix.Name{CommonName: "card"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		UnknownExtKeyUsage:    []asn1.ObjectIdentifier{piv.OIDCardAuth},
 		CRLDistributionPoints: []string{"http://crl.example/ca.crl"},
 		OCSPServer:            []string{"http://ocsp.example/"},
 	}
@@ -389,6 +391,18 @@ func TestCheckCardRevocationAndSM(t *testing.T) {
 		t.Errorf("good OCSP CAK = %v\n%s", err, out)
 	}
 
+	// A 9E certificate without id-PIV-cardAuth EKU must be rejected.
+	noEKUTmpl := *cakTmpl
+	noEKUTmpl.SerialNumber = big.NewInt(78)
+	noEKUTmpl.UnknownExtKeyUsage = nil
+	noEKUDER, _ := x509.CreateCertificate(rand.Reader, &noEKUTmpl, crlCACert, cakKey.Public(), caKey)
+	noEKUCert, _ := x509.ParseCertificate(noEKUDER)
+	card.SetCertificate(piv.SlotCardAuthentication, noEKUCert)
+	if _, err := executeApp(t, a, buf, "check", "card", "-r", "Reader 0", "--cak", "--roots", rootsFile(t, crlCACert)); !errors.Is(err, piv.ErrCardNotAuthenticated) {
+		t.Errorf("CAK without OIDCardAuth = %v, want ErrCardNotAuthenticated", err)
+	}
+	card.SetCertificate(piv.SlotCardAuthentication, cakCert)
+
 	smRoot := card.SetUpSecureMessaging(piv.CipherSuite2, true)
 	if out, err := execute(t, "check", "card", "-r", "Reader 0", "--sm", "--roots", rootsFile(t, smRoot)); err != nil || !says(out, "SM-AUTH:") {
 		t.Errorf("check card --sm = %v\n%s", err, out)
@@ -412,14 +426,23 @@ func TestVCIAndNFCWarnings(t *testing.T) {
 		t.Error("PIN verified contactless in clear")
 	}
 	a, buf = answerApp(t, "12345678", "123456")
-	if _, err := executeApp(t, a, buf, "-r", "Reader 0", "--pair", "access", "verify-pin"); err != nil || !card.Verified(piv.ApplicationPIN) {
+	// Without --sm-roots or --insecure-sm, --pair must refuse to connect.
+	if _, err := executeApp(t, a, buf, "-r", "Reader 0", "--pair", "access", "verify-pin"); err == nil {
+		t.Fatal("--pair succeeded without --sm-roots or --insecure-sm")
+	}
+	a, buf = answerApp(t, "12345678", "123456")
+	if _, err := executeApp(t, a, buf, "-r", "Reader 0", "--pair", "--insecure-sm", "access", "verify-pin"); err != nil || !card.Verified(piv.ApplicationPIN) {
 		t.Fatalf("PIN over VCI: %v", err)
 	}
 
-	// NFC warning printed once before prompt, never under --secure.
+	// NFC warning printed once before prompt, never under --secure --sm-roots.
 	svc := pcsctest.Use(t)
 	nfcCard := pivtest.NewCard()
-	nfcCard.SetUpSecureMessaging(piv.CipherSuite2, false)
+	smCA := nfcCard.SetUpSecureMessaging(piv.CipherSuite2, false)
+	smRootsPath := filepath.Join(t.TempDir(), "sm-roots.pem")
+	if err := os.WriteFile(smRootsPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: smCA.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	svc.AddReader("NFC", &pcsctest.Card{ATR: yubiKeyNFC, Respond: nfcCard.Respond})
 
 	a, buf = newTestApp()
@@ -433,7 +456,7 @@ func TestVCIAndNFCWarnings(t *testing.T) {
 		t.Errorf("NFC warning before prompt: warnedFirst=%v err=%v\n%s", warnedFirst, err, out)
 	}
 	t.Setenv("PIV_PIN", "123456")
-	if out, err := execute(t, "-r", "NFC", "--secure", "access", "verify-pin"); err != nil || strings.Contains(out, "warning:") {
-		t.Errorf("NFC under --secure: %v\n%s", err, out)
+	if out, err := execute(t, "-r", "NFC", "--secure", "--sm-roots", smRootsPath, "access", "verify-pin"); err != nil || strings.Contains(out, "warning:") {
+		t.Errorf("NFC under --secure --sm-roots: %v\n%s", err, out)
 	}
 }

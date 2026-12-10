@@ -62,13 +62,36 @@ func secrets(c iso7816.Command) (command, answer bool) {
 	switch c.INS {
 	case piv.INSVerify, piv.INSChangeReference, piv.INSResetRetryCounter:
 		return true, false
+	case piv.INSGetData:
+		if isSensitiveObject(c.Data) {
+			return false, true
+		}
+	case piv.INSPutData:
+		if isSensitiveObject(c.Data) {
+			return true, false
+		}
 	case piv.INSGeneralAuthenticate:
 		switch s := piv.Slot(c.P2); {
 		case s == piv.SlotAdministration:
+			return true, true
+		case s == piv.SlotCardAuthentication && isSymmetricAlg(piv.Algorithm(c.P1)):
 			return true, true
 		case s.KeyEstablishment():
 			return false, true
 		}
 	}
 	return false, false
+}
+
+func isSymmetricAlg(alg piv.Algorithm) bool {
+	return alg == piv.TripleDES || alg == piv.AES128 || alg == piv.AES192 || alg == piv.AES256
+}
+
+func isSensitiveObject(data []byte) bool {
+	// GET DATA / PUT DATA starts with 5C <len> <tag bytes...>.
+	if len(data) < 5 || data[0] != 0x5C || data[1] != 0x03 {
+		return false
+	}
+	tag := piv.Tag(uint32(data[2])<<16 | uint32(data[3])<<8 | uint32(data[4]))
+	return tag == piv.ObjectPairingCode || tag == piv.ObjectPrintedInformation
 }

@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/smartcard-go/iso7816"
@@ -75,7 +77,27 @@ func (s *Session) secure(ctx context.Context, c *piv.Card) (*piv.Card, error) {
 	if !s.Config.Secure && !s.Config.Pair {
 		return c, nil
 	}
-	sm, err := c.SecureMessaging(ctx, &piv.SecureMessagingOptions{SignerTrusted: true})
+	var smOpts piv.SecureMessagingOptions
+	switch {
+	case s.Config.SMRoots != "":
+		b, err := os.ReadFile(s.Config.SMRoots)
+		if err != nil {
+			return nil, clierr.Usage("--sm-roots %s: %v", s.Config.SMRoots, err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(b) {
+			return nil, clierr.Usage("--sm-roots %s: contains no PEM certificates", s.Config.SMRoots)
+		}
+		smOpts.Verify.Roots = roots
+	case s.Config.InsecureSM:
+		if s.Config.ErrWriter != nil {
+			_, _ = fmt.Fprintln(s.Config.ErrWriter, "warning: secure messaging without --sm-roots does not authenticate the card")
+		}
+		smOpts.SignerTrusted = true
+	default:
+		return nil, clierr.Usage("--secure and --pair require --sm-roots FILE (or PIV_SM_ROOTS) to authenticate the card, or --insecure-sm to skip verification")
+	}
+	sm, err := c.SecureMessaging(ctx, &smOpts)
 	if err != nil {
 		return nil, clierr.Explain("secure messaging: "+strings.TrimPrefix(ExplainReaderError(err), "piv: secure messaging: "), err)
 	}

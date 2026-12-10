@@ -164,8 +164,24 @@ func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error
 	if h == 0 {
 		return 0, nil, errorf("%w: a hash algorithm %v SP 800-78-5 does not list", ErrSignature, algOID)
 	}
+	if len(dgHashes) == 0 {
+		return 0, nil, errorf("%w: the LDS Security Object holds no data group hashes", ErrSignature)
+	}
+	if len(s.Mapping) != len(dgHashes) {
+		return 0, nil, errorf("%w: the Security Object maps %d data groups, but the signed LDS Security Object holds %d", ErrSignature, len(s.Mapping), len(dgHashes))
+	}
+	seenDG := make(map[byte]bool, len(s.Mapping))
+	seenContainer := make(map[uint16]bool, len(s.Mapping))
 	hashes := make([]ObjectHash, 0, len(s.Mapping))
 	for _, g := range s.Mapping {
+		if seenDG[g.Number] {
+			return 0, nil, errorf("%w: data group %d mapped more than once", ErrSignature, g.Number)
+		}
+		if seenContainer[g.Container] {
+			return 0, nil, errorf("%w: container %04X mapped more than once", ErrSignature, g.Container)
+		}
+		seenDG[g.Number] = true
+		seenContainer[g.Container] = true
 		object, ok := containers[g.Container]
 		if !ok {
 			return 0, nil, errorf("%w: data group %d maps container %04X, which SP 800-73-5 does not have", ErrSignature, g.Number, g.Container)
@@ -173,6 +189,9 @@ func (s SecurityObject) hashes(content []byte) (crypto.Hash, []ObjectHash, error
 		i := slices.IndexFunc(dgHashes, func(d dataGroupHash) bool { return d.Number == int(g.Number) })
 		if i < 0 {
 			return 0, nil, errorf("%w: data group %d has no hash", ErrSignature, g.Number)
+		}
+		if len(dgHashes[i].Hash) != h.Size() {
+			return 0, nil, errorf("%w: data group %d hash is %d bytes, not %d", ErrSignature, g.Number, len(dgHashes[i].Hash), h.Size())
 		}
 		hashes = append(hashes, ObjectHash{Object: object, Hash: dgHashes[i].Hash})
 	}
@@ -205,15 +224,21 @@ func parseLDSSecurityObject(content []byte) (asn1.ObjectIdentifier, []dataGroupH
 		return nil, nil, errors.New("invalid dataGroupHashValues")
 	}
 	var out []dataGroupHash
+	seen := make(map[int]bool)
 	for !dgSeq.Empty() {
 		var item, hashBytes cryptobyte.String
 		var num int
 		if !dgSeq.ReadASN1(&item, cbasn1.SEQUENCE) ||
 			!item.ReadASN1Integer(&num) ||
+			num < 0 || num > 255 ||
 			!item.ReadASN1(&hashBytes, cbasn1.OCTET_STRING) ||
 			!item.Empty() {
 			return nil, nil, errors.New("invalid dataGroupHash entry")
 		}
+		if seen[num] {
+			return nil, nil, errors.New("duplicate dataGroupHash number")
+		}
+		seen[num] = true
 		out = append(out, dataGroupHash{Number: num, Hash: []byte(hashBytes)})
 	}
 	return algOID, out, nil

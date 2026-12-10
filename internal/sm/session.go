@@ -116,13 +116,17 @@ func (s *Session) send(ctx context.Context, cmd iso7816.Command, body []byte) ([
 		}
 		body = body[piece:]
 	}
+	const maxGetResponses = 256
 	r, err := s.transmit(ctx, iso7816.Command{CLA: claSecure, INS: cmd.INS, P1: cmd.P1, P2: cmd.P2, Data: body, Ne: 256})
 	var data []byte
-	for err == nil {
+	for i := 0; err == nil; i++ {
 		data = append(data, r.Data...)
 		more, ok := r.Status.MoreData()
 		if !ok {
 			return data, r.Status, nil
+		}
+		if i >= maxGetResponses {
+			return nil, 0, fmt.Errorf("secure messaging answer exceeded %d GET RESPONSEs", maxGetResponses)
 		}
 		r, err = s.transmit(ctx, iso7816.GetResponse(0x00, more))
 	}

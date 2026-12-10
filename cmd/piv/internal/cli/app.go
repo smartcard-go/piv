@@ -33,13 +33,15 @@ type App struct {
 	FetchOCSP pki.FetchOCSPFunc
 
 	// Global flags bound via Cobra PersistentFlags.
-	Reader   string
-	JSON     bool
-	Verbose  bool
-	Trace    bool
-	Secure   bool
-	Pair     bool
-	Extended bool
+	Reader     string
+	JSON       bool
+	Verbose    bool
+	Trace      bool
+	Secure     bool
+	Pair       bool
+	SMRoots    string
+	InsecureSM bool
+	Extended   bool
 }
 
 // New returns an App configured for standard OS streams and default hooks.
@@ -87,11 +89,13 @@ func (a *App) Execute(ctx context.Context, args []string) error {
 func (a *App) NewRootCmd() *cobra.Command {
 	a.Reader = os.Getenv("PIV_READER")
 	a.Secure = envBool("PIV_SECURE")
+	a.SMRoots = os.Getenv("PIV_SM_ROOTS")
 	a.Extended = envBool("PIV_EXTENDED")
 	a.JSON = false
 	a.Verbose = false
 	a.Trace = false
 	a.Pair = false
+	a.InsecureSM = false
 
 	root := &cobra.Command{
 		Use:           "piv",
@@ -116,6 +120,8 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.BoolVar(&a.Trace, "trace", false, "write each command sent to the card, and its answer, to standard error; secrets left out")
 	pf.BoolVarP(&a.Secure, "secure", "s", a.Secure, "speak to the card under secure messaging: encrypted and MACed, SP 800-73-5 part 2 §4 (env PIV_SECURE)")
 	pf.BoolVar(&a.Pair, "pair", false, "contactless: secure messaging and the pairing code (PIV_PAIRING_CODE), to use the PIN and keys")
+	pf.StringVar(&a.SMRoots, "sm-roots", a.SMRoots, "trust anchors (PEM) for verifying the card's secure messaging signer with --secure / --pair (env PIV_SM_ROOTS)")
+	pf.BoolVar(&a.InsecureSM, "insecure-sm", false, "skip verifying the card's secure messaging signer (vulnerable to NFC MITM)")
 	pf.BoolVar(&a.Extended, "extended", a.Extended, "send long commands as extended APDUs, where the card and reader take them (env PIV_EXTENDED)")
 
 	_ = root.RegisterFlagCompletionFunc("reader", completeReaders)
@@ -137,12 +143,14 @@ func (a *App) NewRootCmd() *cobra.Command {
 
 func (a *App) syncSession() {
 	a.Session.Config = session.Config{
-		Reader:    a.Reader,
-		Secure:    a.Secure,
-		Pair:      a.Pair,
-		Extended:  a.Extended,
-		Trace:     a.Trace,
-		ErrWriter: a.Err,
+		Reader:     a.Reader,
+		Secure:     a.Secure,
+		Pair:       a.Pair,
+		SMRoots:    a.SMRoots,
+		InsecureSM: a.InsecureSM,
+		Extended:   a.Extended,
+		Trace:      a.Trace,
+		ErrWriter:  a.Err,
 	}
 }
 

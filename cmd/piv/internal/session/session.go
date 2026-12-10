@@ -21,12 +21,14 @@ import (
 
 // Config holds the per-invocation card connection flags.
 type Config struct {
-	Reader    string
-	Secure    bool
-	Pair      bool
-	Extended  bool
-	Trace     bool
-	ErrWriter io.Writer
+	Reader     string
+	Secure     bool
+	Pair       bool
+	SMRoots    string
+	InsecureSM bool
+	Extended   bool
+	Trace      bool
+	ErrWriter  io.Writer
 }
 
 // Session holds connection configuration, injectable terminal hooks, and
@@ -50,11 +52,11 @@ func New(cfg Config) *Session {
 }
 
 // WithCard connects to r, runs fn on its PIV application in a single
-// transaction, and resets the card on close so verified PINs and admin
-// sessions do not linger after the command exits.
+// transaction, and resets the card when the transaction ends and on close so
+// verified PINs and admin sessions do not linger after the command exits.
 func WithCard[T any](ctx context.Context, s *Session, r pcsc.Reader, fn func(*piv.Card) (T, error)) (T, error) {
 	var zero T
-	conn, err := r.Connect(ctx, pcsc.WithCloseDisposition(pcsc.Reset))
+	conn, err := r.Connect(ctx, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset))
 	if err != nil {
 		return zero, clierr.Explain(fmt.Sprintf("%s: %s", r, ExplainReaderError(err)), err)
 	}

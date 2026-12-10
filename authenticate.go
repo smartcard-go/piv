@@ -33,6 +33,9 @@ func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptio
 	if s != SlotAuthentication && s != SlotCardAuthentication {
 		return nil, nil, errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
 	}
+	if verify.Roots == nil {
+		return nil, nil, errorf("authenticate with %v: no trust anchors (VerifyOptions.Roots) supplied", s)
+	}
 	cert, err = c.Certificate(ctx, s)
 	if err != nil {
 		return nil, nil, err

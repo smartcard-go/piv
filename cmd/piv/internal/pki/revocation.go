@@ -5,13 +5,17 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ocsp"
@@ -30,53 +34,107 @@ const (
 	maxCRL = 64 << 20
 	// maxOCSP bounds the size of an OCSP response downloaded over HTTP.
 	maxOCSP = 1 << 20
-	// ocspClockSkew tolerates modest clock skew on OCSP thisUpdate timestamps.
+	// ocspClockSkew tolerates modest clock skew on CRL/OCSP thisUpdate timestamps.
 	ocspClockSkew = 5 * time.Minute
 )
 
+var (
+	oidDeltaCRLIndicator        = asn1.ObjectIdentifier{2, 5, 29, 27}
+	oidIssuingDistributionPoint = asn1.ObjectIdentifier{2, 5, 29, 28}
+)
+
 // DefaultFetchCRL downloads a CRL over HTTP with a 30-second timeout and size cap.
-func DefaultFetchCRL(ctx context.Context, url string) ([]byte, error) {
+func DefaultFetchCRL(ctx context.Context, rawURL string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
-	return readBoundedHTTP(req, url, maxCRL, "CRL")
+	return readBoundedHTTP(req, rawURL, maxCRL, "CRL")
 }
 
 // DefaultFetchOCSP sends a DER-encoded OCSP request over HTTP POST with a
 // 30-second timeout and size cap.
-func DefaultFetchOCSP(ctx context.Context, url string, body []byte) ([]byte, error) {
+func DefaultFetchOCSP(ctx context.Context, rawURL string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/ocsp-request")
 	req.Header.Set("Accept", "application/ocsp-response")
-	return readBoundedHTTP(req, url, maxOCSP, "OCSP response")
+	return readBoundedHTTP(req, rawURL, maxOCSP, "OCSP response")
 }
 
-func readBoundedHTTP(req *http.Request, url string, limit int64, what string) ([]byte, error) {
-	client := &http.Client{}
-	resp, err := client.Do(req)
+func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	var dialer net.Dialer
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return nil, fmt.Errorf("refusing to connect to disallowed address %s", ip)
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	return nil, fmt.Errorf("no addresses resolved for %s", host)
+}
+
+var revocationHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:           safeDialContext,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return errors.New("HTTP redirects are disallowed for revocation checks")
+	},
+}
+
+func readBoundedHTTP(req *http.Request, rawURL string, limit int64, what string) ([]byte, error) {
+	if err := validateHTTPURL(rawURL); err != nil {
+		return nil, err
+	}
+	resp, err := revocationHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return nil, fmt.Errorf("%s: %s", rawURL, resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("%s: %s exceeds %d bytes", url, what, limit)
+		return nil, fmt.Errorf("%s: %s exceeds %d bytes", rawURL, what, limit)
 	}
 	return b, nil
+}
+
+func validateHTTPURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid revocation URL %q: %w", rawURL, err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("disallowed revocation URL %q", rawURL)
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
+		ip = ip.Unmap()
+		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return fmt.Errorf("disallowed revocation address %q", rawURL)
+		}
+	}
+	return nil
 }
 
 // ParseCRL parses a DER- or PEM-encoded X.509 CRL.
@@ -156,14 +214,14 @@ func checkChainCRLs(ctx context.Context, chain []*x509.Certificate, opts Revocat
 		cert, issuer := chain[i], chain[i+1]
 		crls := slices.Clip(given)
 		if opts.FetchCRLs {
-			for _, url := range httpURLs(cert.CRLDistributionPoints) {
-				b, err := fetchCRL(ctx, url)
+			for _, u := range httpURLs(cert.CRLDistributionPoints) {
+				b, err := fetchCRL(ctx, u)
 				if err != nil {
 					return 0, clierr.Explain("revocation: "+err.Error(), err)
 				}
 				crl, err := ParseCRL(b)
 				if err != nil {
-					return 0, fmt.Errorf("revocation: the CRL at %s: %w", url, err)
+					return 0, fmt.Errorf("revocation: the CRL at %s: %w", u, err)
 				}
 				crls = append(crls, crl)
 			}
@@ -177,13 +235,65 @@ func checkChainCRLs(ctx context.Context, chain []*x509.Certificate, opts Revocat
 	return used, nil
 }
 
+// crlScopeRestricted reports whether crl is a delta CRL or has an
+// IssuingDistributionPoint that restricts scope (onlyContainsUserCerts,
+// onlyContainsCACerts, onlySomeReasons, indirectCRL, onlyContainsAttributeCerts).
+func crlScopeRestricted(crl *x509.RevocationList) bool {
+	for _, ext := range crl.Extensions {
+		if ext.Id.Equal(oidDeltaCRLIndicator) {
+			return true
+		}
+		if ext.Id.Equal(oidIssuingDistributionPoint) {
+			var idp struct {
+				DistributionPoint          asn1.RawValue  `asn1:"optional,tag:0"`
+				OnlyContainsUserCerts      bool           `asn1:"optional,tag:1"`
+				OnlyContainsCACerts        bool           `asn1:"optional,tag:2"`
+				OnlySomeReasons            asn1.BitString `asn1:"optional,tag:3"`
+				IndirectCRL                bool           `asn1:"optional,tag:4"`
+				OnlyContainsAttributeCerts bool           `asn1:"optional,tag:5"`
+			}
+			rest, err := asn1.Unmarshal(ext.Value, &idp)
+			if err != nil || len(rest) > 0 {
+				return true
+			}
+			if idp.OnlyContainsUserCerts || idp.OnlyContainsCACerts || idp.IndirectCRL ||
+				idp.OnlyContainsAttributeCerts || idp.OnlySomeReasons.BitLength > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func checkAgainstCRL(cert, issuer *x509.Certificate, crls []*x509.RevocationList) (int, error) {
+	if issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCRLSign == 0 {
+		return 0, clierr.Explain(fmt.Sprintf("revocation: %s is not authorized to sign CRLs", issuer.Subject), clierr.ErrRevoked)
+	}
+	now := time.Now()
 	n := 0
 	for _, crl := range crls {
 		if !bytes.Equal(crl.RawIssuer, issuer.RawSubject) || crl.CheckSignatureFrom(issuer) != nil {
 			continue
 		}
-		if !crl.NextUpdate.IsZero() && time.Now().After(crl.NextUpdate) {
+		if crlScopeRestricted(crl) {
+			return 0, clierr.Explain(
+				fmt.Sprintf("revocation: the CRL from %s is a delta or scope-restricted CRL", issuer.Subject),
+				clierr.ErrRevoked,
+			)
+		}
+		if !crl.ThisUpdate.IsZero() && crl.ThisUpdate.After(now.Add(ocspClockSkew)) {
+			return 0, clierr.Explain(
+				fmt.Sprintf("revocation: the CRL from %s is not yet valid", issuer.Subject),
+				clierr.ErrRevoked,
+			)
+		}
+		if crl.NextUpdate.IsZero() {
+			return 0, clierr.Explain(
+				fmt.Sprintf("revocation: the CRL from %s has no nextUpdate", issuer.Subject),
+				clierr.ErrRevoked,
+			)
+		}
+		if now.After(crl.NextUpdate) {
 			return 0, clierr.Explain(
 				fmt.Sprintf("revocation: the CRL from %s is out of date, since %s", issuer.Subject, crl.NextUpdate.Format(time.DateOnly)),
 				clierr.ErrRevoked,
@@ -229,31 +339,45 @@ func checkCertOCSP(ctx context.Context, cert, issuer *x509.Certificate, fetch Fe
 		return fmt.Errorf("revocation: build OCSP request for %s: %w", cert.Subject, err)
 	}
 	var lastErr error
-	for _, url := range urls {
-		raw, err := fetch(ctx, url, reqBytes)
+	for _, u := range urls {
+		raw, err := fetch(ctx, u, reqBytes)
 		if err != nil {
 			lastErr = clierr.Explain("revocation: "+err.Error(), err)
 			continue
 		}
 		resp, err := ocsp.ParseResponseForCert(raw, cert, issuer)
 		if err != nil {
-			lastErr = fmt.Errorf("revocation: the OCSP response from %s: %w", url, err)
+			lastErr = fmt.Errorf("revocation: the OCSP response from %s: %w", u, err)
 			continue
 		}
-		return verifyOCSPResponse(cert, url, resp)
+		return verifyOCSPResponse(cert, u, resp)
 	}
 	return lastErr
 }
 
-func verifyOCSPResponse(cert *x509.Certificate, url string, resp *ocsp.Response) error {
+func verifyOCSPResponse(cert *x509.Certificate, rawURL string, resp *ocsp.Response) error {
 	now := time.Now()
+	if resp.Certificate != nil {
+		if now.Before(resp.Certificate.NotBefore) || now.After(resp.Certificate.NotAfter) {
+			return clierr.Explain(
+				fmt.Sprintf("revocation: the OCSP responder certificate from %s is expired or not yet valid", rawURL),
+				clierr.ErrRevoked,
+			)
+		}
+	}
 	if !resp.ThisUpdate.IsZero() && resp.ThisUpdate.After(now.Add(ocspClockSkew)) {
 		return clierr.Explain(
-			fmt.Sprintf("revocation: the OCSP response from %s is not yet valid", url),
+			fmt.Sprintf("revocation: the OCSP response from %s is not yet valid", rawURL),
 			clierr.ErrRevoked,
 		)
 	}
-	if !resp.NextUpdate.IsZero() && now.After(resp.NextUpdate) {
+	if resp.NextUpdate.IsZero() {
+		return clierr.Explain(
+			fmt.Sprintf("revocation: the OCSP response from %s has no nextUpdate", rawURL),
+			clierr.ErrRevoked,
+		)
+	}
+	if now.After(resp.NextUpdate) {
 		return clierr.Explain(
 			fmt.Sprintf("revocation: the OCSP response for %s is out of date, since %s", cert.Subject, resp.NextUpdate.Format(time.DateOnly)),
 			clierr.ErrRevoked,
@@ -269,7 +393,7 @@ func verifyOCSPResponse(cert *x509.Certificate, url string, resp *ocsp.Response)
 		)
 	default:
 		return clierr.Explain(
-			fmt.Sprintf("revocation: OCSP responder at %s returned status unknown for %s", url, cert.Subject),
+			fmt.Sprintf("revocation: OCSP responder at %s returned status unknown for %s", rawURL, cert.Subject),
 			clierr.ErrRevoked,
 		)
 	}
@@ -278,7 +402,7 @@ func verifyOCSPResponse(cert *x509.Certificate, url string, resp *ocsp.Response)
 func httpURLs(urls []string) []string {
 	var out []string
 	for _, u := range urls {
-		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		if validateHTTPURL(u) == nil {
 			out = append(out, u)
 		}
 	}

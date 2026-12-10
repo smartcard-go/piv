@@ -191,6 +191,9 @@ func verifyProfile(der []byte, contentType asn1.ObjectIdentifier, contents [][]b
 // verifyContentSigner checks that cert is for content signing, asserting
 // id-PIV-content-signing or PIV-I's, and validates its path with opts.
 func verifyContentSigner(cert *x509.Certificate, opts x509.VerifyOptions) ([][]*x509.Certificate, error) {
+	if opts.Roots == nil {
+		return nil, errors.New("no trust anchors (VerifyOptions.Roots) supplied for content signing verification")
+	}
 	if !slices.ContainsFunc(cert.UnknownExtKeyUsage, func(u asn1.ObjectIdentifier) bool {
 		return u.Equal(OIDContentSigning) || u.Equal(OIDPIVIContentSigning)
 	}) {

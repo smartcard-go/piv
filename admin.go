@@ -87,7 +87,9 @@ func (c *Card) AuthenticateAdministrator(ctx context.Context, alg Algorithm, key
 		return errorf("authenticate the administrator: %w", err)
 	}
 	response := answer.Response
+	defer clear(response)
 	want := make([]byte, block.BlockSize())
+	defer clear(want)
 	block.Encrypt(want, challenge)
 	if subtle.ConstantTimeCompare(response, want) != 1 {
 		return errorf("authenticate the administrator: %w", ErrAdministratorNotAuthenticated)
@@ -113,6 +115,7 @@ func (c *Card) AuthenticateAdministratorOneWay(ctx context.Context, alg Algorith
 		return errorf("authenticate the administrator: a challenge of %d bytes, not %d", len(challenge), block.BlockSize())
 	}
 	response := make([]byte, block.BlockSize())
+	defer clear(response)
 	block.Encrypt(response, challenge)
 	if _, err := c.generalAuthenticate(ctx, alg, wire.AdministrationKey, wire.AuthenticationTemplate{Response: response}); err != nil {
 		return errorf("authenticate the administrator: %w", err)
