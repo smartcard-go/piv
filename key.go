@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/smartcard-go/iso7816"
+	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
@@ -81,6 +83,9 @@ func algorithmOf(public crypto.PublicKey, extra ...*KeyAlgorithm) (Algorithm, *K
 		case 3072:
 			return RSA3072, nil, nil
 		}
+		if a, ok := findAlgorithmByKey(public, extra); ok {
+			return a.ID, a, nil
+		}
 		return 0, nil, errorf("%w: RSA of %d bits", ErrUnsupportedKey, pub.N.BitLen())
 	case *ecdsa.PublicKey:
 		if pub == nil || pub.Curve == nil {
@@ -91,6 +96,9 @@ func algorithmOf(public crypto.PublicKey, extra ...*KeyAlgorithm) (Algorithm, *K
 			return ECCP256, nil, nil
 		case elliptic.P384():
 			return ECCP384, nil, nil
+		}
+		if a, ok := findAlgorithmByKey(public, extra); ok {
+			return a.ID, a, nil
 		}
 		return 0, nil, errorf("%w: ECC on %s", ErrUnsupportedKey, pub.Curve.Params().Name)
 	}
@@ -128,6 +136,46 @@ func (k *Key) Challenge(ctx context.Context, challenge []byte) ([]byte, error) {
 // [Key.ECDH] is built on it.
 func (k *Key) Exponentiate(ctx context.Context, point []byte) ([]byte, error) {
 	return k.respond(ctx, wire.KeyTemplate{Exponentiation: point})
+}
+
+// Authenticate sends GENERAL AUTHENTICATE for the key with raw TLV elements
+// inside the dynamic authentication template (7C) alongside an empty response
+// request (82 00), and returns the response element (82). With the Card's
+// [PINPrompt], a PIN the card wants first is asked for, verified, and the
+// command sent again. Registered [KeyAlgorithm] extensions use this for
+// vendor-specific dynamic authentication templates beyond tags 81 and 85.
+func (k *Key) Authenticate(ctx context.Context, elements []byte) ([]byte, error) {
+	inner := make([]byte, 0, 2+len(elements))
+	inner = tlv.Append(inner, 0x82, nil)
+	inner = append(inner, elements...)
+	data := tlv.Append(nil, 0x7C, inner)
+	defer clear(inner)
+	defer clear(data)
+	out, err := k.card.withPIN(ctx, func() ([]byte, error) {
+		resp, err := k.card.ch.Send(ctx, iso7816.Command{
+			INS:  wire.INSGeneralAuthenticate,
+			P1:   byte(k.alg),
+			P2:   byte(k.slot),
+			Data: data,
+			Ne:   iso7816.MaxNe,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var answer wire.Authentication[wire.AuthenticationTemplate]
+		if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
+			clear(resp.Data)
+			return nil, errorf("the card's answer: %w", err)
+		}
+		if answer.Template.Response == nil {
+			return nil, errors.New("the card's answer holds no response (7C 82)")
+		}
+		return answer.Template.Response, nil
+	})
+	if err != nil {
+		return nil, errorf("general authenticate with %v: %w", k.slot, err)
+	}
+	return out, nil
 }
 
 // respond sends GENERAL AUTHENTICATE for the key with request, asking for
