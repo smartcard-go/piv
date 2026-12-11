@@ -16,7 +16,6 @@ import (
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/cmd/piv/internal/clierr"
 	"github.com/smartcard-go/piv/cmd/piv/internal/pki"
-	"github.com/smartcard-go/piv/cmd/piv/internal/render"
 	"github.com/smartcard-go/piv/cmd/piv/internal/session"
 )
 
@@ -50,7 +49,7 @@ func (a *App) certShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.showCertificateObject(cmd.Context(), slot)
+			return a.showCertificateObject(cmd, slot)
 		},
 	}
 }
@@ -70,7 +69,6 @@ func (a *App) certExportCmd() *cobra.Command {
 			}
 			ctx := cmd.Context()
 			var der []byte
-			var jsonCert *render.CertificateJSON
 			err = a.Session.OnCard(ctx, func(c *piv.Card) error {
 				cert, err := c.Certificate(ctx, slot)
 				if errors.Is(err, piv.ErrNotFound) {
@@ -79,21 +77,13 @@ func (a *App) certExportCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if a.JSON {
-					j := render.CertificateOf(c, slot, cert, true)
-					jsonCert = &j
-					return nil
-				}
 				der = cert.Raw
 				return nil
 			})
 			if err != nil {
 				return err
 			}
-			if jsonCert != nil {
-				return a.Report(jsonCert, nil)
-			}
-			return a.OutputEncoded(outPath, asDER, "CERTIFICATE", der)
+			return a.outputEncoded(cmd, outPath, asDER, "CERTIFICATE", der)
 		},
 	}
 	cmd.Flags().BoolVar(&asDER, "der", false, "write DER, binary, rather than PEM")
@@ -108,7 +98,7 @@ func (a *App) certImportCmd() *cobra.Command {
 		Use:               "import SLOT FILE",
 		Short:             "put the PEM or DER certificate in FILE in SLOT",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots, cobrax.CompleteFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeAllSlots, cobrax.CompleteFilesArg("pem", "crt", "cer", "der")),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -132,7 +122,7 @@ func (a *App) certImportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%v: %s\n", slot, cert.Subject)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%v: %s\n", slot, cert.Subject)
 			return err
 		},
 	}
@@ -211,14 +201,12 @@ func (a *App) certRequestCmd() *cobra.Command {
 			if err != nil {
 				return prompt.Explain(err)
 			}
-			return a.Output(outPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+			return a.output(cmd, outPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 		},
 	}
 	cmd.Flags().StringVar(&subjectStr, "subject", "", "the subject, as RFC 4514 writes a name: NAME such as CN=A. Person,O=Agency,C=US")
 	_ = cmd.MarkFlagRequired("subject")
-	markNoFileFlags(cmd, "subject")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -273,16 +261,14 @@ func (a *App) certSelfSignCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%v: %s, until %s\n", slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&subjectStr, "subject", "", "the subject, as RFC 4514 writes a name: NAME such as CN=A. Person,O=Agency,C=US")
 	_ = cmd.MarkFlagRequired("subject")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().IntVar(&days, "days", 365, "how many DAYS it is valid for")
-	markNoFileFlags(cmd, "subject", "days")
 	cmd.Flags().BoolVar(&compress, "compress", false, "compress the certificate with gzip, for one too large for the card")
 	cmd.Flags().BoolVar(&force, "force", false, "replace what is there without asking")
 	af = bindAdminAlgFlags(cmd)

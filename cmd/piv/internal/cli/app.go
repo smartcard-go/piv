@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -34,7 +33,6 @@ type App struct {
 	ConfigFile string
 	ConfigUsed string
 	Reader     string
-	JSON       bool
 	Verbose    bool
 	Trace      bool
 	Secure     bool
@@ -84,7 +82,6 @@ func (a *App) NewRootCmd() *cobra.Command {
 	a.ConfigFile = ""
 	a.ConfigUsed = ""
 	a.Reader = ""
-	a.JSON = false
 	a.Verbose = false
 	a.Trace = false
 	a.Secure = false
@@ -119,7 +116,6 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.ConfigFile, "config", "", "path to YAML, TOML, or JSON config file (default: ~/.config/piv/config.*; env PIV_CONFIG)")
 	pf.StringVarP(&a.Reader, "reader", "r", "", "the reader whose card to use: its NAME, a part of it, or its number in piv readers (env PIV_READER)")
-	pf.BoolVar(&a.JSON, "json", false, "write what the command reports as JSON")
 	pf.BoolVar(&a.Verbose, "verbose", false, "show every detail of what a command breaks down, such as each FASC-N field")
 	pf.BoolVar(&a.Trace, "trace", false, "write each command sent to the card, and its answer, to standard error; secrets left out")
 	pf.BoolVarP(&a.Secure, "secure", "s", false, "speak to the card under secure messaging: encrypted and MACed, SP 800-73-5 part 2 §4 (env PIV_SECURE)")
@@ -127,10 +123,6 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.StringVar(&a.SMRoots, "sm-roots", "", "trust anchors (PEM) for verifying the card's secure messaging signer with --secure / --pair (env PIV_SM_ROOTS)")
 	pf.BoolVar(&a.InsecureSM, "insecure-sm", false, "skip verifying the card's secure messaging signer (vulnerable to NFC MITM)")
 	pf.BoolVar(&a.Extended, "extended", false, "send long commands as extended APDUs, where the card and reader take them (env PIV_EXTENDED)")
-
-	_ = root.MarkPersistentFlagFilename("config", "yaml", "yml", "toml", "json")
-	_ = root.RegisterFlagCompletionFunc("reader", cobrax.CompleteReaders(readerNames))
-	_ = root.MarkPersistentFlagFilename("sm-roots", "pem", "crt", "cer")
 
 	root.AddCommand(
 		a.readersCmd(),
@@ -161,32 +153,18 @@ func (a *App) syncSession() {
 	}
 }
 
-// Report writes v as indented JSON when --json is set, otherwise invokes text.
-func (a *App) Report(v any, text func(io.Writer) error) error {
-	if !a.JSON {
-		return text(a.Out)
-	}
-	enc := json.NewEncoder(a.Out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+func (a *App) output(cmd *cobra.Command, outPath string, b []byte) error {
+	return termio.Output(cmd.OutOrStdout(), outPath, b)
 }
 
-// Output writes b to outPath (0600) if non-empty, or else to a.Out.
-func (a *App) Output(outPath string, b []byte) error {
-	return termio.Output(a.Out, outPath, b)
+func (a *App) outputBinary(cmd *cobra.Command, outPath string, b []byte) error {
+	return termio.OutputBinary(cmd.OutOrStdout(), a.Session.IsTerminal, outPath, b)
 }
 
-// OutputBinary writes binary bytes, refusing to dump raw bytes to a terminal.
-func (a *App) OutputBinary(outPath string, b []byte) error {
-	return termio.OutputBinary(a.Out, a.Session.IsTerminal, outPath, b)
+func (a *App) outputEncoded(cmd *cobra.Command, outPath string, asDER bool, pemType string, der []byte) error {
+	return termio.OutputEncoded(cmd.OutOrStdout(), a.Session.IsTerminal, outPath, asDER, pemType, der)
 }
 
-// OutputEncoded writes der as PEM or, when asDER is true, raw binary DER.
-func (a *App) OutputEncoded(outPath string, asDER bool, pemType string, der []byte) error {
-	return termio.OutputEncoded(a.Out, a.Session.IsTerminal, outPath, asDER, pemType, der)
-}
-
-// Input reads bytes from path, or from a.In when path is "" or "-".
-func (a *App) Input(cmd *cobra.Command, path string) ([]byte, error) {
-	return termio.Input(a.In, cmd.CommandPath(), path)
+func (a *App) input(cmd *cobra.Command, path string) ([]byte, error) {
+	return termio.Input(cmd.InOrStdin(), cmd.CommandPath(), path)
 }

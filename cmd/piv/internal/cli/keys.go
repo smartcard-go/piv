@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/smartcard-go/clikit/cobrax"
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/cmd/piv/internal/clierr"
 	"github.com/smartcard-go/piv/cmd/piv/internal/pki"
-	"github.com/smartcard-go/piv/cmd/piv/internal/render"
 	"github.com/smartcard-go/piv/cmd/piv/internal/session"
 )
 
@@ -76,23 +76,21 @@ func (a *App) keysGenerateCmd() *cobra.Command {
 			req.slot = slot
 			req.alg = algFlag.val
 			req.adminAlg = af.algorithm()
-			return a.runKeysGenerate(cmd.Context(), req)
+			return a.runKeysGenerate(cmd, req)
 		},
 	}
 	cmd.Flags().Var(algFlag, "algorithm", "the key's ALGORITHM: "+sortedNames(keyAlgMap))
-	_ = cmd.RegisterFlagCompletionFunc("algorithm", completeKeyAlgs)
 	cmd.Flags().BoolVar(&req.selfsign, "selfsign", false, "put a certificate for the new key in the slot, signed by it, for --subject")
 	cmd.Flags().StringVar(&req.subjectStr, "subject", "", "the subject, as RFC 4514 writes a name: NAME such as CN=A. Person,O=Agency,C=US")
 	cmd.Flags().IntVar(&req.days, "days", 365, "how many DAYS the --selfsign certificate is valid for")
 	cmd.Flags().BoolVar(&req.compress, "compress", false, "compress the certificate with gzip, for one too large for the card")
 	cmd.Flags().StringVar(&req.outPath, "out", "", "write to FILE rather than to standard output")
 	cmd.Flags().BoolVar(&req.force, "force", false, "replace what is there without asking")
-	markNoFileFlags(cmd, "subject", "days")
 	af = bindAdminAlgFlags(cmd)
 	return cmd
 }
 
-func (a *App) runKeysGenerate(ctx context.Context, req generateRequest) error {
+func (a *App) runKeysGenerate(cmd *cobra.Command, req generateRequest) error {
 	if !req.slot.Generation() {
 		return clierr.Usage("the card generates keys only in 9a, 9c, 9d, or 9e, not %v", req.slot)
 	}
@@ -118,6 +116,7 @@ func (a *App) runKeysGenerate(ctx context.Context, req generateRequest) error {
 		}
 		subject = &n
 	}
+	ctx := cmd.Context()
 	var der []byte
 	var cert *x509.Certificate
 	prompt := session.PINPrompt{Session: a.Session}
@@ -145,9 +144,9 @@ func (a *App) runKeysGenerate(ctx context.Context, req generateRequest) error {
 		return err
 	}
 	if cert != nil {
-		_, _ = fmt.Fprintf(a.Err, "%v: %s, until %s\n", req.slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%v: %s, until %s\n", req.slot, cert.Subject, cert.NotAfter.Format(time.DateOnly))
 	}
-	return a.Output(req.outPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	return a.output(cmd, req.outPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 }
 
 func (a *App) keysExportCmd() *cobra.Command {
@@ -180,7 +179,7 @@ func (a *App) keysExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.OutputEncoded(outPath, asDER, "PUBLIC KEY", der)
+			return a.outputEncoded(cmd, outPath, asDER, "PUBLIC KEY", der)
 		},
 	}
 	cmd.Flags().BoolVar(&asDER, "der", false, "write DER, binary, rather than PEM")
@@ -207,7 +206,7 @@ func (a *App) keysSignCmd() *cobra.Command {
 			if !slot.Signing() {
 				return clierr.Usage("the card signs only with 9a, 9c, or 9e, not %v", slot)
 			}
-			data, err := a.Input(cmd, argAt(args, 1))
+			data, err := a.input(cmd, argAt(args, 1))
 			if err != nil {
 				return err
 			}
@@ -219,16 +218,14 @@ func (a *App) keysSignCmd() *cobra.Command {
 			if pss {
 				opts = &rsa.PSSOptions{Hash: hf.val, SaltLength: rsa.PSSSaltLengthEqualsHash}
 			}
-			ctx := cmd.Context()
-			return a.useKey(ctx, slot, pubPath, outPath, true, func(k *piv.Key) ([]byte, error) {
-				return k.Sign(ctx, digest, opts)
+			return a.useKey(cmd, slot, pubPath, outPath, true, func(k *piv.Key) ([]byte, error) {
+				return k.Sign(cmd.Context(), digest, opts)
 			})
 		},
 	}
 	hf = bindHashFlag(cmd)
 	cmd.Flags().BoolVar(&pss, "pss", false, "sign with RSA PSS")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -269,14 +266,13 @@ func (a *App) keysVerifyCmd() *cobra.Command {
 			if err := pki.VerifySignature(public, hf.val, hh.Sum(nil), sig, pss); err != nil {
 				return clierr.Explain("the signature does not hold: "+err.Error(), piv.ErrSignature)
 			}
-			_, err = fmt.Fprintln(a.Out, "the signature holds")
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "the signature holds")
 			return err
 		},
 	}
 	hf = bindHashFlag(cmd)
 	cmd.Flags().BoolVar(&pss, "pss", false, "a signature of RSA PSS")
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	return cmd
 }
 
@@ -300,7 +296,7 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 			if !slot.KeyEstablishment() {
 				return clierr.Usage("the card decrypts only with 9d, or 82 to 95, not %v", slot)
 			}
-			plaintext, err := a.Input(cmd, argAt(args, 1))
+			plaintext, err := a.input(cmd, argAt(args, 1))
 			if err != nil {
 				return err
 			}
@@ -310,7 +306,7 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 			}
 			pub, ok := public.(*rsa.PublicKey)
 			if !ok {
-				return clierr.Usage("the key in %v is %s, not RSA: an ECC key agrees a secret, with keys ecdh", slot, render.PublicKeyName(public))
+				return clierr.Usage("the key in %v is %s, not RSA: an ECC key agrees a secret, with keys ecdh", slot, sheet.PublicKeyName(public))
 			}
 			var ciphertext []byte
 			if oaep {
@@ -322,13 +318,12 @@ func (a *App) keysEncryptCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.OutputBinary(outPath, ciphertext)
+			return a.outputBinary(cmd, outPath, ciphertext)
 		},
 	}
 	cmd.Flags().BoolVar(&oaep, "oaep", false, "encrypt with RSA OAEP")
 	hf = bindHashFlag(cmd)
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -352,7 +347,7 @@ func (a *App) keysDecryptCmd() *cobra.Command {
 			if !slot.KeyEstablishment() {
 				return clierr.Usage("the card decrypts only with 9d, or 82 to 95, not %v", slot)
 			}
-			ciphertext, err := a.Input(cmd, argAt(args, 1))
+			ciphertext, err := a.input(cmd, argAt(args, 1))
 			if err != nil {
 				return err
 			}
@@ -360,16 +355,14 @@ func (a *App) keysDecryptCmd() *cobra.Command {
 			if oaep {
 				opts = &rsa.OAEPOptions{Hash: hf.val}
 			}
-			ctx := cmd.Context()
-			return a.useKey(ctx, slot, pubPath, outPath, true, func(k *piv.Key) ([]byte, error) {
-				return k.Decrypt(ctx, ciphertext, opts)
+			return a.useKey(cmd, slot, pubPath, outPath, true, func(k *piv.Key) ([]byte, error) {
+				return k.Decrypt(cmd.Context(), ciphertext, opts)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&oaep, "oaep", false, "decrypt RSA OAEP")
 	hf = bindHashFlag(cmd)
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
@@ -382,7 +375,7 @@ func (a *App) keysECDHCommand() *cobra.Command {
 		Long: "PEER is a PEM public key or certificate. The shared secret, " +
 			"the X coordinate of SP 800-56A's ECC CDH, is written in hex.",
 		Args:              cobra.RangeArgs(1, 2),
-		ValidArgsFunction: cobrax.CompleteArgs(completeEstablishingSlots, cobrax.CompleteFiles),
+		ValidArgsFunction: cobrax.CompleteArgs(completeEstablishingSlots, cobrax.CompleteFilesArg("pem", "pub", "crt", "cer")),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			slot, err := parseSlotArg(cmd, args)
 			if err != nil {
@@ -399,9 +392,8 @@ func (a *App) keysECDHCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx := cmd.Context()
-			return a.useKey(ctx, slot, pubPath, outPath, false, func(k *piv.Key) ([]byte, error) {
-				z, err := k.ECDH(ctx, peer)
+			return a.useKey(cmd, slot, pubPath, outPath, false, func(k *piv.Key) ([]byte, error) {
+				z, err := k.ECDH(cmd.Context(), peer)
 				if err != nil {
 					return nil, err
 				}
@@ -411,12 +403,11 @@ func (a *App) keysECDHCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&pubPath, "public", "", "the key's public key or certificate, as PEM in FILE, for a slot without a certificate")
-	markPublicFlag(cmd, "public")
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	return cmd
 }
 
-func (a *App) useKey(ctx context.Context, slot piv.Slot, pubPath, outPath string, binaryOut bool, fn func(*piv.Key) ([]byte, error)) error {
+func (a *App) useKey(cmd *cobra.Command, slot piv.Slot, pubPath, outPath string, binaryOut bool, fn func(*piv.Key) ([]byte, error)) error {
 	var public crypto.PublicKey
 	if pubPath != "" {
 		var err error
@@ -424,6 +415,7 @@ func (a *App) useKey(ctx context.Context, slot piv.Slot, pubPath, outPath string
 			return err
 		}
 	}
+	ctx := cmd.Context()
 	r, err := a.Session.PickReader(ctx)
 	if err != nil {
 		return err
@@ -442,9 +434,9 @@ func (a *App) useKey(ctx context.Context, slot piv.Slot, pubPath, outPath string
 		return prompt.Explain(err)
 	}
 	if binaryOut {
-		return a.OutputBinary(outPath, out)
+		return a.outputBinary(cmd, outPath, out)
 	}
-	return a.Output(outPath, out)
+	return a.output(cmd, outPath, out)
 }
 
 func (a *App) slotPublicKey(ctx context.Context, slot piv.Slot, pubPath string) (crypto.PublicKey, error) {

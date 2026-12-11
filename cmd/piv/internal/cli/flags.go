@@ -146,7 +146,6 @@ func bindAdminAlgFlags(cmd *cobra.Command) *adminAlgFlags {
 		"the administration key's ALGORITHM: "+sortedNames(symAlgMap)+"; by default, the one its length says, AES-192 then 3DES for 24 bytes")
 	cmd.Flags().Var(af.legacy, "management-algorithm", "alias for --admin-algorithm")
 	_ = cmd.Flags().MarkHidden("management-algorithm")
-	_ = cmd.RegisterFlagCompletionFunc("admin-algorithm", completeSymAlgs)
 	return af
 }
 
@@ -196,6 +195,5 @@ func flagUsageError(cmd *cobra.Command, err error) error {
 func bindHashFlag(cmd *cobra.Command) *hashFlag {
 	hf := newHashFlag()
 	cmd.Flags().Var(hf, "hash", fmt.Sprintf("the HASH: %s", sortedNames(hashMap)))
-	_ = cmd.RegisterFlagCompletionFunc("hash", completeHashes)
 	return hf
 }

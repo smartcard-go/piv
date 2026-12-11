@@ -113,7 +113,7 @@ func (a *App) biometricsShowCmd() *cobra.Command {
 			}
 			ctx := cmd.Context()
 			prompt := session.PINPrompt{Session: a.Session}
-			var rec *render.RecordJSON
+			var rec *render.Record
 			err = a.Session.OnCard(ctx, func(c *piv.Card) error {
 				raw, err := readBiometricRaw(ctx, c, m, &prompt)
 				if err != nil {
@@ -125,7 +125,7 @@ func (a *App) biometricsShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.Report(rec, rec.Write)
+			return rec.Write(cmd.OutOrStdout())
 		},
 	}
 }
@@ -173,12 +173,11 @@ func (a *App) biometricsExportCmd() *cobra.Command {
 					return err
 				}
 			}
-			return a.OutputBinary(outPath, data)
+			return a.outputBinary(cmd, outPath, data)
 		},
 	}
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
 	cmd.Flags().IntVar(&index, "index", 0, "the image's INDEX, from 0")
-	markNoFileFlags(cmd, "index")
 	cmd.Flags().BoolVar(&asPNGFlag, "png", false, "decode the image and write it as PNG")
 	return cmd
 }

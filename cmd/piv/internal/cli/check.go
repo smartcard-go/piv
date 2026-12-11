@@ -5,10 +5,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv"
@@ -27,7 +27,6 @@ type revocationFlags struct {
 func bindRevocationFlags(cmd *cobra.Command) *revocationFlags {
 	f := &revocationFlags{}
 	cmd.Flags().StringSliceVar(&f.crlFiles, "crl", nil, "check that no certificate in the path is revoked, against the CRL in FILE, DER or PEM: one for each CA")
-	_ = cmd.MarkFlagFilename("crl", "crl", "pem", "der")
 	cmd.Flags().BoolVar(&f.fetchCRLs, "fetch-crls", false, "check that no certificate in the path is revoked, against the CRLs its distribution points name, fetched over HTTP")
 	cmd.Flags().BoolVar(&f.ocsp, "ocsp", false, "check that no certificate in the path is revoked, against its OCSP responder over HTTP")
 	return f
@@ -75,12 +74,11 @@ func (a *App) checkCardCmd() *cobra.Command {
 			"asked for; no certificate is involved.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
 			if sym {
 				if cak || sm {
 					return clierr.Usage("--sym is a mechanism of its own, not with --cak or --sm")
 				}
-				return a.authenticateSymmetric(ctx, symAlg.val)
+				return a.authenticateSymmetric(cmd, symAlg.val)
 			}
 			if rootsPath == "" {
 				return clierr.Usage("--roots is needed, to validate the card's certificate; see %s --help", cmd.CommandPath())
@@ -95,26 +93,24 @@ func (a *App) checkCardCmd() *cobra.Command {
 					return clierr.Usage("--sm and --cak are different mechanisms")
 				}
 				verify.KeyUsages = nil
-				return a.authenticateSM(ctx, verify, rf.options(a))
+				return a.authenticateSM(cmd, verify, rf.options(a))
 			}
-			return a.authenticatePKI(ctx, cak, verify, rf.options(a))
+			return a.authenticatePKI(cmd, cak, verify, rf.options(a))
 		},
 	}
 
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "the trust anchors, as PEM certificates in FILE")
-	markPEMFlag(cmd, "roots")
 	cmd.Flags().StringVar(&intermediatesPath, "intermediates", "", "intermediate CA certificates, as PEM in FILE")
-	markPEMFlag(cmd, "intermediates")
 	cmd.Flags().BoolVar(&cak, "cak", false, "PKI-CAK: the card authentication key, 9E, which needs no PIN")
 	cmd.Flags().BoolVar(&sm, "sm", false, "SM-AUTH: the secure messaging key, which needs no PIN; shows the card's CVC")
 	cmd.Flags().BoolVar(&sym, "sym", false, "SYM-CAK, deprecated: the symmetric card authentication key, 9E, which you hold")
 	cmd.Flags().Var(symAlg, "sym-algorithm", "the symmetric key's ALGORITHM, with --sym: "+sortedNames(symAlgMap)+"; by default, the one its length says")
-	_ = cmd.RegisterFlagCompletionFunc("sym-algorithm", completeSymAlgs)
 	rf = bindRevocationFlags(cmd)
 	return cmd
 }
 
-func (a *App) authenticatePKI(ctx context.Context, cak bool, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+func (a *App) authenticatePKI(cmd *cobra.Command, cak bool, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+	ctx := cmd.Context()
 	slot, mechanism := piv.SlotAuthentication, "PKI-AUTH"
 	if cak {
 		slot, mechanism = piv.SlotCardAuthentication, "PKI-CAK"
@@ -137,10 +133,10 @@ func (a *App) authenticatePKI(ctx context.Context, cak bool, verify x509.VerifyO
 	if err != nil {
 		return prompt.Explain(err)
 	}
-	if _, err := fmt.Fprintf(a.Out, "%s: the card holds the key of %s, issued by %s\n", mechanism, cert.Subject, cert.Issuer); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: the card holds the key of %s, issued by %s\n", mechanism, cert.Subject, cert.Issuer); err != nil {
 		return err
 	}
-	return a.reportRevocation(ctx, chains, rev)
+	return a.reportRevocation(cmd, chains, rev)
 }
 
 func (a *App) checkSignaturesCmd() *cobra.Command {
@@ -159,26 +155,42 @@ func (a *App) checkSignaturesCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.runCheckSignatures(cmd.Context(), verify, rf.options(a))
+			return a.runCheckSignatures(cmd, verify, rf.options(a))
 		},
 	}
 
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "the trust anchors, as PEM certificates in FILE")
 	_ = cmd.MarkFlagRequired("roots")
-	markPEMFlag(cmd, "roots")
 	cmd.Flags().StringVar(&intermediatesPath, "intermediates", "", "intermediate CA certificates, as PEM in FILE")
-	markPEMFlag(cmd, "intermediates")
 	rf = bindRevocationFlags(cmd)
 	return cmd
 }
 
-func (a *App) runCheckSignatures(ctx context.Context, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+type checkResult struct {
+	render.SignatureStatus
+	object  string
+	present bool
+	hashes  []string
+}
+
+func (c *checkResult) summary() string {
+	switch {
+	case !c.present:
+		return "none"
+	case c.Valid && len(c.hashes) > 0:
+		return c.SignatureStatus.String() + "; hashes match " + strings.Join(c.hashes, ", ")
+	}
+	return c.SignatureStatus.String()
+}
+
+func (a *App) runCheckSignatures(cmd *cobra.Command, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+	ctx := cmd.Context()
 	prompt := session.PINPrompt{Session: a.Session}
 	var chains [][]*x509.Certificate
-	var results []*render.CheckedJSON
+	var results []*checkResult
 	var failed error
-	record := func(object string, present bool, signer *x509.Certificate, err error) *render.CheckedJSON {
-		r := &render.CheckedJSON{Object: object, Present: present}
+	record := func(object string, present bool, signer *x509.Certificate, err error) *checkResult {
+		r := &checkResult{object: object, present: present}
 		switch {
 		case err != nil:
 			r.Error, failed = err.Error(), errors.Join(failed, err)
@@ -224,16 +236,21 @@ func (a *App) runCheckSignatures(ctx context.Context, verify x509.VerifyOptions,
 	if err != nil {
 		return err
 	}
-	if err := a.Report(results, func(w io.Writer) error { return render.WriteChecked(w, results) }); err != nil {
+	s := sheet.New(cmd.OutOrStdout())
+	s.Header("object", "signature")
+	for _, r := range results {
+		s.Row(r.object, r.summary())
+	}
+	if err := s.Flush(); err != nil {
 		return err
 	}
 	if failed != nil {
 		return failed
 	}
-	return a.reportRevocation(ctx, chains, rev)
+	return a.reportRevocation(cmd, chains, rev)
 }
 
-func checkSecurityObject(ctx context.Context, c *piv.Card, signer *x509.Certificate, record func(string, bool, *x509.Certificate, error) *render.CheckedJSON) {
+func checkSecurityObject(ctx context.Context, c *piv.Card, signer *x509.Certificate, record func(string, bool, *x509.Certificate, error) *checkResult) {
 	so, err := c.Get[piv.SecurityObject](ctx)
 	switch {
 	case errors.Is(err, piv.ErrNotFound):
@@ -248,12 +265,13 @@ func checkSecurityObject(ctx context.Context, c *piv.Card, signer *x509.Certific
 		}
 		r := record("Security Object", true, signer, err)
 		for _, t := range checked {
-			r.Hashes = append(r.Hashes, render.ObjectName(t))
+			r.hashes = append(r.hashes, render.ObjectName(t))
 		}
 	}
 }
 
-func (a *App) authenticateSymmetric(ctx context.Context, explicitAlg piv.Algorithm) error {
+func (a *App) authenticateSymmetric(cmd *cobra.Command, explicitAlg piv.Algorithm) error {
+	ctx := cmd.Context()
 	key, err := a.Session.HexKey("PIV_CARD_AUTH_KEY", "card authentication key")
 	defer clear(key)
 	if err != nil {
@@ -277,11 +295,12 @@ func (a *App) authenticateSymmetric(ctx context.Context, explicitAlg piv.Algorit
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(a.Out, "SYM-CAK: the card holds the symmetric card authentication key (%v); FIPS 201-3 deprecates it\n", alg)
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "SYM-CAK: the card holds the symmetric card authentication key (%v); FIPS 201-3 deprecates it\n", alg)
 	return err
 }
 
-func (a *App) authenticateSM(ctx context.Context, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+func (a *App) authenticateSM(cmd *cobra.Command, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
+	ctx := cmd.Context()
 	r, err := a.Session.PickReader(ctx)
 	if err != nil {
 		return err
@@ -292,25 +311,26 @@ func (a *App) authenticateSM(ctx context.Context, verify x509.VerifyOptions, rev
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(a.Out, "SM-AUTH: the card holds the secure messaging key its CVC vouches for, under %s, issued by %s\n",
+	out := cmd.OutOrStdout()
+	if _, err := fmt.Fprintf(out, "SM-AUTH: the card holds the secure messaging key its CVC vouches for, under %s, issued by %s\n",
 		s.Signer.Subject, s.Signer.Issuer); err != nil {
 		return err
 	}
-	nodes := []render.Node{
-		render.Leaf("card UUID", s.CardUUID().String()+" (the CVC's subject: names the card)"),
+	nodes := []sheet.Node{
+		sheet.Leaf("card UUID", s.CardUUID().String()+" (the CVC's subject: names the card)"),
 		render.DescribeCVC("card's CVC", s.CVC),
 	}
 	if s.Intermediate != nil {
 		nodes = append(nodes, render.DescribeCVC("intermediate CVC", s.Intermediate))
 	}
-	if err := render.WriteTree(a.Out, nodes, a.Verbose); err != nil {
+	if err := sheet.WriteTree(out, nodes, a.Verbose); err != nil {
 		return err
 	}
-	return a.reportRevocation(ctx, s.Chains, rev)
+	return a.reportRevocation(cmd, s.Chains, rev)
 }
 
-func (a *App) reportRevocation(ctx context.Context, chains [][]*x509.Certificate, rev pki.RevocationOptions) error {
-	res, err := pki.CheckRevocation(ctx, chains, rev)
+func (a *App) reportRevocation(cmd *cobra.Command, chains [][]*x509.Certificate, rev pki.RevocationOptions) error {
+	res, err := pki.CheckRevocation(cmd.Context(), chains, rev)
 	if err != nil {
 		return err
 	}
@@ -324,7 +344,7 @@ func (a *App) reportRevocation(ctx context.Context, chains [][]*x509.Certificate
 	if res.OCSP > 0 {
 		sources = append(sources, fmt.Sprintf("%d OCSP responses", res.OCSP))
 	}
-	_, err = fmt.Fprintf(a.Out, "revocation: none of the %d certificates below the root is revoked, by %s\n",
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "revocation: none of the %d certificates below the root is revoked, by %s\n",
 		res.Checked, strings.Join(sources, " and "))
 	return err
 }

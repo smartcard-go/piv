@@ -6,9 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"time"
 
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/pcsc"
 	"github.com/spf13/cobra"
 
@@ -42,27 +41,25 @@ func (a *App) infoCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in, err := session.WithCard(ctx, a.Session, r, func(c *piv.Card) (render.InfoJSON, error) {
+			in, err := session.WithCard(ctx, a.Session, r, func(c *piv.Card) (render.CardInfo, error) {
 				return gatherInfo(ctx, r, c, verify)
 			})
 			if err != nil {
 				return err
 			}
-			return a.Report(&in, func(w io.Writer) error { return render.WriteInfo(w, &in, a.Verbose) })
+			return render.WriteInfo(cmd.OutOrStdout(), &in, a.Verbose)
 		},
 	}
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "check the issuer's signatures against the trust anchors, PEM certificates in FILE")
-	markPEMFlag(cmd, "roots")
 	return cmd
 }
 
-func gatherInfo(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.VerifyOptions) (render.InfoJSON, error) {
+func gatherInfo(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.VerifyOptions) (render.CardInfo, error) {
 	app := c.Application()
-	in := render.InfoJSON{
-		Reader:       string(r),
-		Version:      app.Version.String(),
-		AID:          hex.EncodeToString(app.AID),
-		Certificates: []render.CertificateJSON{},
+	in := render.CardInfo{
+		Reader:  string(r),
+		Version: app.Version.String(),
+		AID:     hex.EncodeToString(app.AID),
 	}
 	for _, alg := range app.Algorithms {
 		in.Algorithms = append(in.Algorithms, alg.String())
@@ -80,15 +77,14 @@ func gatherInfo(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Ve
 	case err != nil:
 		return in, fmt.Errorf("the CHUID: %w", err)
 	default:
-		in.CHUID = &render.CHUIDJSON{
+		in.CHUID = &render.CHUIDInfo{
 			CardUUID: ch.CardUUID.String(),
-			Expiry:   ch.Expiry.Format(time.DateOnly),
+			Expiry:   ch.Expiry,
 			Signed:   ch.Signature != nil,
 		}
-		if !render.IsZero(ch.FASCN) {
-			in.CHUID.FASCN = hex.EncodeToString(ch.FASCN)
+		if !sheet.IsZero(ch.FASCN) {
 			if f, err := piv.ParseFASCN(ch.FASCN); err == nil {
-				in.CHUID.FASCNFields = &render.FASCNJSON{FASCN: f}
+				in.CHUID.FASCN = f.String()
 			}
 		}
 		if ch.CardholderUUID != [16]byte{} {
@@ -102,31 +98,31 @@ func gatherInfo(ctx context.Context, r pcsc.Reader, c *piv.Card, verify *x509.Ve
 		if err != nil {
 			return in, fmt.Errorf("slot %v: %w", sc.Slot, err)
 		}
-		in.Certificates = append(in.Certificates, render.CertificateOf(c, sc.Slot, sc.Certificate, false))
+		in.Certificates = append(in.Certificates, render.SlotSummaryOf(c, sc.Slot, sc.Certificate))
 	}
 	return in, nil
 }
 
-func checkInfoSignatures(ctx context.Context, c *piv.Card, ch *piv.CHUID, verify x509.VerifyOptions) (chuid, so *render.SignatureJSON) {
+func checkInfoSignatures(ctx context.Context, c *piv.Card, ch *piv.CHUID, verify x509.VerifyOptions) (chuid, so *render.SignatureStatus) {
 	signer, _, err := ch.VerifySignature(verify)
 	if err != nil {
-		return &render.SignatureJSON{Error: err.Error()}, nil
+		return &render.SignatureStatus{Error: err.Error()}, nil
 	}
-	chuid = &render.SignatureJSON{Valid: true, Signer: signer.Subject.String()}
+	chuid = &render.SignatureStatus{Valid: true, Signer: signer.Subject.String()}
 	obj, err := c.Get[piv.SecurityObject](ctx)
 	switch {
 	case errors.Is(err, piv.ErrNotFound):
 		return chuid, nil
 	case err != nil:
-		return chuid, &render.SignatureJSON{Error: err.Error()}
+		return chuid, &render.SignatureStatus{Error: err.Error()}
 	}
 	if _, _, err := obj.VerifySignature(signer); err != nil {
-		return chuid, &render.SignatureJSON{Error: err.Error()}
+		return chuid, &render.SignatureStatus{Error: err.Error()}
 	}
-	return chuid, &render.SignatureJSON{Valid: true, Signer: signer.Subject.String()}
+	return chuid, &render.SignatureStatus{Valid: true, Signer: signer.Subject.String()}
 }
 
-func pinStatuses(ctx context.Context, c *piv.Card) ([]render.PINJSON, error) {
+func pinStatuses(ctx context.Context, c *piv.Card) ([]render.PINStatus, error) {
 	refs := []piv.Reference{piv.ApplicationPIN}
 	d, err := c.Discovery(ctx)
 	switch {
@@ -137,18 +133,17 @@ func pinStatuses(ctx context.Context, c *piv.Card) ([]render.PINJSON, error) {
 		refs = d.PINs()
 	}
 	primary := refs[0]
-	out := make([]render.PINJSON, 0, len(refs))
+	out := make([]render.PINStatus, 0, len(refs))
 	for _, ref := range refs {
 		st, err := c.VerificationStatus(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
-		p := render.PINJSON{
-			Reference: fmt.Sprintf("%02X", byte(ref)),
-			Name:      ref.Name(),
-			Primary:   ref == primary,
-			Verified:  st.Verified,
-			Blocked:   st.Blocked,
+		p := render.PINStatus{
+			Name:     ref.Name(),
+			Primary:  ref == primary,
+			Verified: st.Verified,
+			Blocked:  st.Blocked,
 		}
 		if !st.Verified {
 			p.Retries = &st.Retries
@@ -158,25 +153,24 @@ func pinStatuses(ctx context.Context, c *piv.Card) ([]render.PINJSON, error) {
 	return out, nil
 }
 
-func fingerStatuses(ctx context.Context, c *piv.Card) ([]render.OCCJSON, error) {
+func fingerStatuses(ctx context.Context, c *piv.Card) ([]render.FingerStatus, error) {
 	group, err := c.Get[piv.BiometricGroup](ctx)
 	if errors.Is(err, piv.ErrNotFound) {
-		return []render.OCCJSON{}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	fingers := make([]render.OCCJSON, 0, len(group.BITs))
+	fingers := make([]render.FingerStatus, 0, len(group.BITs))
 	for _, value := range group.BITs {
 		bit, err := biometric.ParseBIT(value)
 		if err != nil {
 			return nil, fmt.Errorf("a BIT: %w", err)
 		}
 		ref := piv.Reference(bit.Reference)
-		f := render.OCCJSON{
-			Reference: fmt.Sprintf("%02X", bit.Reference),
-			Name:      ref.Name(),
-			Finger:    bit.Header.Subtype,
+		f := render.FingerStatus{
+			Name:   ref.Name(),
+			Finger: bit.Header.Subtype,
 		}
 		if p := bit.Header.Parameters; p != nil {
 			f.Least, f.Most = int(p.Minutiae[0]), int(p.Minutiae[1])

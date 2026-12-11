@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/smartcard-go/pcsc"
 	"github.com/spf13/cobra"
@@ -20,16 +19,14 @@ func (a *App) readersCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			readers, err := pcsc.Readers()
 			if errors.Is(err, pcsc.ErrNoReadersAvailable) {
-				return a.Report([]render.ReaderJSON{}, func(w io.Writer) error {
-					_, err := fmt.Fprintln(w, "no readers attached")
-					return err
-				})
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "no readers attached")
+				return err
 			}
 			if err != nil {
 				return err
 			}
 			rows := a.Session.ReaderStatuses(cmd.Context(), readers)
-			return a.Report(rows, func(w io.Writer) error { return render.WriteReaders(w, rows) })
+			return render.WriteReaders(cmd.OutOrStdout(), rows)
 		},
 	}
 }

@@ -473,8 +473,7 @@ take them.
 or a part of its name no other reader's has. Without it, `piv` uses the reader whose card has a PIV
 application; where several have one, it asks which, rather than guess.
 
-**Scripts.** `--json` writes what a command reports as JSON, whose fields are
-added to, not changed. Binary output (a signature, plaintext, an image) is not
+**Scripts.** Binary output (a signature, plaintext, an image) is not
 written to a terminal: give `--out`, or redirect it. A command that would
 replace a key or certificate in use, or an object that holds something, asks
 first, or wants `--force`. The exit code says what went wrong:

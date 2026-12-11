@@ -25,73 +25,84 @@ func readerNames() ([]string, error) {
 	return names, nil
 }
 
-func markPEMFlag(cmd *cobra.Command, name string) {
-	_ = cmd.MarkFlagFilename(name, "pem", "crt", "cer")
-}
-
-func markPublicFlag(cmd *cobra.Command, name string) {
-	_ = cmd.MarkFlagFilename(name, "pem", "pub", "crt", "cer")
-}
-
-func markNoFileFlags(cmd *cobra.Command, names ...string) {
-	for _, name := range names {
-		_ = cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions)
-	}
-}
-
-func completeSlotsWhere(filter func(piv.Slot) bool) cobrax.ArgCompleter {
+func staticArg(fn cobrax.CompletionFunc) cobrax.ArgCompleter {
 	return func() ([]string, cobra.ShellCompDirective) {
-		var out []string
-		for s := range piv.Slots() {
-			if filter != nil && !filter(s) {
-				continue
-			}
-			ref, _ := s.MarshalText()
-			out = append(out, fmt.Sprintf("%s\t%s", strings.ToLower(string(ref)), s.Name()))
-		}
-		return out, cobra.ShellCompDirectiveNoFileComp
+		return fn(nil, nil, "")
 	}
 }
 
-var (
-	completeAllSlots          = completeSlotsWhere(nil)
-	completeSigningSlots      = completeSlotsWhere(piv.Slot.Signing)
-	completeGenerationSlots   = completeSlotsWhere(piv.Slot.Generation)
-	completeEstablishingSlots = completeSlotsWhere(piv.Slot.KeyEstablishment)
-)
+func slotCompletions(filter func(piv.Slot) bool) cobrax.ArgCompleter {
+	var items []string
+	for s := range piv.Slots() {
+		if filter != nil && !filter(s) {
+			continue
+		}
+		ref, _ := s.MarshalText()
+		items = append(items, fmt.Sprintf("%s\t%s", strings.ToLower(string(ref)), s.Name()))
+	}
+	return staticArg(cobrax.CompleteStatic(items...))
+}
 
-func completeObjects() ([]string, cobra.ShellCompDirective) {
-	out := make([]string, 0, len(pivObjectSpecs))
+func objectCompletions() cobrax.ArgCompleter {
+	items := make([]string, 0, len(pivObjectSpecs))
 	for _, s := range pivObjectSpecs {
 		desc := fmt.Sprintf("%s (%s)", s.specName, s.tag.String())
 		if s.pin {
 			desc = fmt.Sprintf("%s (%s, PIN)", s.specName, s.tag.String())
 		}
-		out = append(out, fmt.Sprintf("%s\t%s", s.name, desc))
+		items = append(items, fmt.Sprintf("%s\t%s", s.name, desc))
 	}
-	return out, cobra.ShellCompDirectiveNoFileComp
+	return staticArg(cobrax.CompleteStatic(items...))
 }
 
-func completeModalities() ([]string, cobra.ShellCompDirective) {
-	return []string{
-		"fingerprints\tCardholder Fingerprints (5FC103)",
-		"face\tCardholder Facial Image (5FC108)",
-		"iris\tCardholder Iris Images (5FC121)",
-	}, cobra.ShellCompDirectiveNoFileComp
-}
-
-func completeMap[V fmt.Stringer](m map[string]V) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		out := make([]string, 0, len(m))
-		for _, k := range slices.Sorted(maps.Keys(m)) {
-			out = append(out, fmt.Sprintf("%s\t%s", k, m[k].String()))
-		}
-		return out, cobra.ShellCompDirectiveNoFileComp
+func mapCompletions[V fmt.Stringer](m map[string]V) cobrax.CompletionFunc {
+	items := make([]string, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		items = append(items, fmt.Sprintf("%s\t%s", k, m[k].String()))
 	}
+	return cobrax.CompleteStatic(items...)
 }
 
 var (
-	completeKeyAlgs = completeMap(keyAlgMap)
-	completeHashes  = completeMap(hashMap)
-	completeSymAlgs = completeMap(symAlgMap)
+	completeAllSlots          = slotCompletions(nil)
+	completeSigningSlots      = slotCompletions(piv.Slot.Signing)
+	completeGenerationSlots   = slotCompletions(piv.Slot.Generation)
+	completeEstablishingSlots = slotCompletions(piv.Slot.KeyEstablishment)
+	completeObjects           = objectCompletions()
+	completeModalities        = staticArg(cobrax.CompleteStatic(
+		"fingerprints\tCardholder Fingerprints (5FC103)",
+		"face\tCardholder Facial Image (5FC108)",
+		"iris\tCardholder Iris Images (5FC121)",
+	))
+	completeKeyAlgs = mapCompletions(keyAlgMap)
+	completeHashes  = mapCompletions(hashMap)
+	completeSymAlgs = mapCompletions(symAlgMap)
 )
+
+func registerCompletions(root *cobra.Command) {
+	pemFiles := cobrax.CompleteFileExts("pem", "crt", "cer")
+	cobrax.RegisterFlagCompletions(root, map[string]cobrax.CompletionFunc{
+		"config":               cobrax.CompleteFileExts("yaml", "yml", "toml", "json"),
+		"reader":               cobrax.CompleteReaders(readerNames),
+		"sm-roots":             pemFiles,
+		"roots":                pemFiles,
+		"intermediates":        pemFiles,
+		"crl":                  cobrax.CompleteFileExts("crl", "pem", "der"),
+		"public":               cobrax.CompleteFileExts("pem", "pub", "crt", "cer"),
+		"from-json":            cobrax.CompleteFileExts("json"),
+		"out":                  cobrax.CompleteFileExts(),
+		"algorithm":            completeKeyAlgs,
+		"hash":                 completeHashes,
+		"admin-algorithm":      completeSymAlgs,
+		"management-algorithm": completeSymAlgs,
+		"sym-algorithm":        completeSymAlgs,
+		"finger": cobrax.CompleteStatic(
+			"primary\tprimary finger OCC",
+			"secondary\tsecondary finger OCC",
+		),
+		"subject": cobra.NoFileCompletions,
+		"days":    cobra.NoFileCompletions,
+		"index":   cobra.NoFileCompletions,
+	})
+	cobrax.ApplyNoFileCompletions(root)
+}

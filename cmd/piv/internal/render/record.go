@@ -13,52 +13,51 @@ import (
 	"github.com/smartcard-go/piv/biometric"
 )
 
-// RecordJSON describes a biometric CBEFF record for both text and --json output.
-type RecordJSON struct {
-	Modality   string    `json:"modality"`
-	Format     string    `json:"format"`
-	FormatName string    `json:"format_name"`
-	Signed     bool      `json:"signed"`
-	Encrypted  bool      `json:"encrypted"`
-	Created    time.Time `json:"created"`
-	ValidFrom  time.Time `json:"valid_from"`
-	ValidUntil time.Time `json:"valid_until"`
-	Quality    int8      `json:"quality"`
-	Creator    string    `json:"creator"`
-	FASCN      string    `json:"fascn"`
-	DataLength int       `json:"data_length"`
+// Record describes a biometric CBEFF record for text output.
+type Record struct {
+	Modality   string
+	Format     string
+	FormatName string
+	Signed     bool
+	Encrypted  bool
+	Created    time.Time
+	ValidFrom  time.Time
+	ValidUntil time.Time
+	Quality    int8
+	Creator    string
+	FASCN      string
 
-	Fingers   []FingerJSON         `json:"fingers,omitempty"`
-	Images    []ImageJSON          `json:"images,omitempty"`
-	Signature *RecordSignatureJSON `json:"signature,omitempty"`
+	Fingers   []Finger
+	Images    []Image
+	Signature *RecordSignature
 }
 
-// FingerJSON describes one INCITS 378 finger view.
-type FingerJSON struct {
-	Position   string `json:"position"`
-	Impression string `json:"impression"`
-	Quality    byte   `json:"quality"`
-	Minutiae   int    `json:"minutiae"`
+// Finger describes one INCITS 378 finger view.
+type Finger struct {
+	Position   string
+	Impression string
+	Quality    byte
+	Minutiae   int
 }
 
-// ImageJSON describes one facial or iris image in a biometric record.
-type ImageJSON struct {
-	Label  string `json:"label"`
-	Format string `json:"format"`
-	Width  uint16 `json:"width"`
-	Height uint16 `json:"height"`
-	Size   int    `json:"size"`
-	About  string `json:"about,omitempty"`
+// Image describes one facial or iris image in a biometric record.
+type Image struct {
+	Label  string
+	Format string
+	Width  uint16
+	Height uint16
+	Size   int
+	About  string
 }
 
-// RecordSignatureJSON summarizes the CMS signature block of a biometric record.
-type RecordSignatureJSON struct {
-	Algorithm   string    `json:"algorithm"`
-	Signer      string    `json:"signer"`
-	Certificate string    `json:"certificate"`
-	CardUUID    string    `json:"card_uuid"`
-	FASCN       string    `json:"fascn"`
-	SigningTime time.Time `json:"signing_time"`
+// RecordSignature summarizes the CMS signature block of a biometric record.
+type RecordSignature struct {
+	Algorithm   string
+	Signer      string
+	Certificate string
+	CardUUID    string
+	FASCN       string
+	SigningTime time.Time
 }
 
 var (
@@ -109,13 +108,13 @@ func nameOf(names []string, i byte) string {
 }
 
 // DescribeRecord parses and summarizes a raw biometric CBEFF record.
-func DescribeRecord(modality string, raw []byte) (*RecordJSON, error) {
+func DescribeRecord(modality string, raw []byte) (*Record, error) {
 	r, err := biometric.Parse(raw)
 	if err != nil {
 		return nil, err
 	}
 	h := r.Header
-	out := &RecordJSON{
+	out := &Record{
 		Modality:   modality,
 		Format:     fmt.Sprintf("%04X:%04X", h.FormatOwner, h.FormatType),
 		FormatName: formatNames[[2]uint16{h.FormatOwner, h.FormatType}],
@@ -127,7 +126,6 @@ func DescribeRecord(modality string, raw []byte) (*RecordJSON, error) {
 		Quality:    h.Quality,
 		Creator:    h.Creator,
 		FASCN:      fascnText(h.FASCN[:]),
-		DataLength: len(r.Data),
 	}
 	if out.FormatName == "" {
 		out.FormatName = "a format SP 800-76-2 does not list"
@@ -141,7 +139,7 @@ func DescribeRecord(modality string, raw []byte) (*RecordJSON, error) {
 	return out, nil
 }
 
-func decodeData(r *biometric.Record, out *RecordJSON) error {
+func decodeData(r *biometric.Record, out *Record) error {
 	switch r.Header.FormatType {
 	case biometric.FormatMinutiae:
 		m, err := r.Minutiae()
@@ -149,7 +147,7 @@ func decodeData(r *biometric.Record, out *RecordJSON) error {
 			return err
 		}
 		for _, v := range m.Views {
-			out.Fingers = append(out.Fingers, FingerJSON{
+			out.Fingers = append(out.Fingers, Finger{
 				Position:   nameOf(fingerPositions, v.Position),
 				Impression: nameOf(impressions, v.Impression),
 				Quality:    v.Quality,
@@ -175,7 +173,7 @@ func decodeData(r *biometric.Record, out *RecordJSON) error {
 					about = append(about, s)
 				}
 			}
-			out.Images = append(out.Images, ImageJSON{
+			out.Images = append(out.Images, Image{
 				Label:  fmt.Sprintf("face %d", i+1),
 				Format: format,
 				Width:  img.Width,
@@ -197,7 +195,7 @@ func decodeData(r *biometric.Record, out *RecordJSON) error {
 			case 2:
 				eye = "right eye"
 			}
-			out.Images = append(out.Images, ImageJSON{
+			out.Images = append(out.Images, Image{
 				Label:  eye,
 				Format: "JPEG 2000",
 				Width:  img.Width,
@@ -210,13 +208,13 @@ func decodeData(r *biometric.Record, out *RecordJSON) error {
 	return nil
 }
 
-func describeRecordSignature(block []byte) *RecordSignatureJSON {
+func describeRecordSignature(block []byte) *RecordSignature {
 	sd, err := cms.Parse(block)
 	if err != nil || len(sd.Signers) == 0 {
 		return nil
 	}
 	s := sd.Signers[0]
-	out := &RecordSignatureJSON{
+	out := &RecordSignature{
 		Algorithm:   fmt.Sprintf("%s with %s", schemeNames[s.SignatureAlgorithm.Algorithm.String()], digestNames[s.DigestAlgorithm.Algorithm.String()]),
 		Certificate: "the CHUID's content signer's, left out",
 	}
@@ -243,7 +241,7 @@ func describeRecordSignature(block []byte) *RecordSignatureJSON {
 }
 
 // Write renders r as an aligned table.
-func (r *RecordJSON) Write(w io.Writer) error {
+func (r *Record) Write(w io.Writer) error {
 	s := NewSheet(w)
 	s.Header("field", "value")
 	security := "not signed"

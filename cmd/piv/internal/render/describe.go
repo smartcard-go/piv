@@ -2,8 +2,6 @@ package render
 
 import (
 	"crypto/ecdh"
-	"crypto/ecdsa"
-	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -315,17 +313,6 @@ func DescribeCertificate(label string, c *x509.Certificate) Node {
 		n.Children = append(n.Children, Detailed(Leaf("CRL", u)))
 	}
 	return n
-}
-
-// PublicKeyName describes a public key's type and size/curve.
-func PublicKeyName(k any) string {
-	switch k := k.(type) {
-	case *ecdsa.PublicKey:
-		return "ECC " + k.Curve.Params().Name
-	case *rsa.PublicKey:
-		return fmt.Sprintf("RSA %d", k.N.BitLen())
-	}
-	return fmt.Sprintf("%T", k)
 }
 
 func keyUsages(u x509.KeyUsage) string {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/spf13/cobra"
@@ -43,23 +42,20 @@ func (a *App) accessStatusCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			var st render.AccessJSON
+			var pins []render.PINStatus
+			var fingers []render.FingerStatus
 			err := a.Session.OnCard(ctx, func(c *piv.Card) error {
-				pins, err := pinStatuses(ctx, c)
-				if err != nil {
+				var err error
+				if pins, err = pinStatuses(ctx, c); err != nil {
 					return err
 				}
-				fingers, err := fingerStatuses(ctx, c)
-				if err != nil {
-					return err
-				}
-				st = render.AccessJSON{PINs: pins, Fingers: fingers}
-				return nil
+				fingers, err = fingerStatuses(ctx, c)
+				return err
 			})
 			if err != nil {
 				return err
 			}
-			return a.Report(&st, func(w io.Writer) error { return render.WriteAccess(w, &st) })
+			return render.WriteAccess(cmd.OutOrStdout(), pins, fingers)
 		},
 	}
 }
@@ -97,7 +93,7 @@ func (a *App) accessVerifyPINCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%s verified\n", verifiedRef.Name())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s verified\n", verifiedRef.Name())
 			return err
 		},
 	}
@@ -120,7 +116,7 @@ func (a *App) accessVerifyFingerCmd() *cobra.Command {
 			if path == "" {
 				return clierr.Usage("the minutiae: a FILE, or - for standard input")
 			}
-			minutiae, err := a.Input(cmd, path)
+			minutiae, err := a.input(cmd, path)
 			if err != nil {
 				return err
 			}
@@ -137,15 +133,11 @@ func (a *App) accessVerifyFingerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%s verified\n", finger.ref.Name())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s verified\n", finger.ref.Name())
 			return err
 		},
 	}
 	cmd.Flags().Var(finger, "finger", "the FINGER: primary or secondary")
-	_ = cmd.RegisterFlagCompletionFunc("finger", cobrax.CompleteStatic(
-		"primary\tprimary finger OCC",
-		"secondary\tsecondary finger OCC",
-	))
 	return cmd
 }
 
@@ -175,7 +167,7 @@ func (a *App) accessChangePINCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%s changed\n", changedRef.Name())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s changed\n", changedRef.Name())
 			return err
 		},
 	}
@@ -196,7 +188,7 @@ func (a *App) accessChangePUKCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%s changed\n", piv.PUK.Name())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s changed\n", piv.PUK.Name())
 			return err
 		},
 	}
@@ -228,7 +220,7 @@ func (a *App) accessUnblockPINCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "%s set and unblocked\n", piv.ApplicationPIN.Name())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s set and unblocked\n", piv.ApplicationPIN.Name())
 			return err
 		},
 	}
@@ -259,10 +251,10 @@ func (a *App) accessCheckAdminKeyCmd() *cobra.Command {
 				return err
 			}
 			if oneWay {
-				_, err = fmt.Fprintf(a.Out, "the card takes the administration key (%v); the card was not authenticated\n", alg)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "the card takes the administration key (%v); the card was not authenticated\n", alg)
 				return err
 			}
-			_, err = fmt.Fprintln(a.Out, "the card takes the administration key, and proved it holds it")
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "the card takes the administration key, and proved it holds it")
 			return err
 		},
 	}

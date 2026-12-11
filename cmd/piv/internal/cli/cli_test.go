@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -31,7 +30,6 @@ import (
 	"github.com/smartcard-go/piv"
 	"github.com/smartcard-go/piv/cmd/piv/internal/cli"
 	"github.com/smartcard-go/piv/cmd/piv/internal/clierr"
-	"github.com/smartcard-go/piv/cmd/piv/internal/render"
 	"github.com/smartcard-go/piv/pivtest"
 )
 
@@ -45,7 +43,7 @@ func TestMain(m *testing.M) {
 		"PIV_CONFIG", "PIV_READER", "PIV_PIN", "PIV_NEW_PIN", "PIV_PUK", "PIV_NEW_PUK",
 		"PIV_ADMIN_KEY", "PIV_MANAGEMENT_KEY", "PIV_CARD_AUTH_KEY",
 		"PIV_PAIRING_CODE", "PIV_SECURE", "PIV_EXTENDED", "PIV_SM_ROOTS",
-		"PIV_JSON", "PIV_VERBOSE", "PIV_TRACE", "PIV_PAIR",
+		"PIV_VERBOSE", "PIV_TRACE", "PIV_PAIR",
 	} {
 		_ = os.Unsetenv(name)
 	}
@@ -277,52 +275,6 @@ func TestReadersAndInfo(t *testing.T) {
 	}
 }
 
-func TestJSONOutput(t *testing.T) {
-	card := readers(t)
-	card.SetCertificate(piv.SlotAuthentication, certificate(t, "alice"))
-	card.SetCHUID(piv.CHUID{Expiry: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)})
-
-	out, err := execute(t, "--json", "readers")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rs []render.ReaderJSON
-	if err := json.Unmarshal([]byte(out), &rs); err != nil || len(rs) != 3 || rs[2].PIV != "1.0" || rs[0].Status != "no card" {
-		t.Errorf("readers --json = %+v, %v:\n%s", rs, err, out)
-	}
-
-	out, err = execute(t, "--json", "info")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var in render.InfoJSON
-	if err := json.Unmarshal([]byte(out), &in); err != nil {
-		t.Fatal(err)
-	}
-	if len(in.Certificates) != 1 || in.Certificates[0].Slot != "9A" || in.Certificates[0].Algorithm != "ECC P-256" ||
-		in.CHUID == nil || in.CHUID.Expiry != "2030-01-01" || len(in.PINs) != 1 || *in.PINs[0].Retries != 3 {
-		t.Errorf("info --json:\n%s", out)
-	}
-
-	out, err = execute(t, "--json", "access", "status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var acc render.AccessJSON
-	if err := json.Unmarshal([]byte(out), &acc); err != nil || acc.PINs[0].Reference != "80" || !acc.PINs[0].Primary || acc.Fingers == nil {
-		t.Errorf("access status --json:\n%s", out)
-	}
-
-	out, err = execute(t, "--json", "certificates", "export", "9a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cj render.CertificateJSON
-	if err := json.Unmarshal([]byte(out), &cj); err != nil || cj.Subject == "" || !strings.HasPrefix(cj.PEM, "-----BEGIN CERTIFICATE") {
-		t.Errorf("certificates export --json:\n%s", out)
-	}
-}
-
 func TestPickingReadersAndMultipleCards(t *testing.T) {
 	readers(t)
 	for _, r := range []string{"2", "reader 0", "READER"} {
@@ -370,6 +322,7 @@ func TestExitCodesAndTrace(t *testing.T) {
 		{[]string{"certificates", "export", "9c"}, clierr.ExitEmpty},
 		{[]string{"certificates", "export", "nonsense"}, clierr.ExitUsage},
 		{[]string{"--no-such-flag", "list"}, clierr.ExitUsage},
+		{[]string{"--json", "readers"}, clierr.ExitUsage},
 	} {
 		_, err := execute(t, tc.args...)
 		if got := clierr.ExitCode(err); got != tc.want {
@@ -450,27 +403,58 @@ func assertCompletions(t *testing.T, cases []completionCase) {
 
 func TestCobraShellCompletion(t *testing.T) {
 	readers(t)
+	allObjects := []string{
+		"biometric-group\tBiometric Information Templates Group Template (7F61)",
+		"capability\tCard Capability Container (5FC107)",
+		"chuid\tCard Holder Unique Identifier (5FC102)",
+		"discovery\tDiscovery Object (7E)",
+		"facial-image\tCardholder Facial Image (5FC108, PIN)",
+		"fingerprints\tCardholder Fingerprints (5FC103, PIN)",
+		"iris-images\tCardholder Iris Images (5FC121, PIN)",
+		"key-history\tKey History Object (5FC10C)",
+		"pairing-code\tPairing Code Reference Data Container (5FC123, PIN)",
+		"printed-information\tPrinted Information (5FC109, PIN)",
+		"security-object\tSecurity Object (5FC106)",
+		"sm-signer\tSecure Messaging Certificate Signer (5FC122)",
+		":36",
+	}
 	assertCompletions(t, []completionCase{
 		{[]string{"__complete", "certificates", ""}, []string{"export\t", "selfsign\t"}, nil},
-		{[]string{"__complete", "certificates", "export", ""}, []string{"9a\tPIV authentication", "95\tretired key management 20"}, []string{"card-authentication"}},
-		{[]string{"__complete", "keys", "sign", ""}, []string{"9c\tdigital signature"}, []string{"9d\t", "82\t"}},
-		{[]string{"__complete", "keys", "decrypt", ""}, []string{"9d\tkey management", "82\tretired key management 1"}, []string{"9a\t"}},
-		{[]string{"__complete", "keys", "generate", ""}, []string{"9d\t"}, []string{"82\t"}},
-		{[]string{"__complete", "objects", "show", ""}, []string{
-			"chuid\tCard Holder Unique Identifier (5FC102)",
-			"capability\tCard Capability Container (5FC107)",
-			"discovery\tDiscovery Object (7E)",
-			"biometric-group\tBiometric Information Templates Group Template (7F61)",
-			"sm-signer\tSecure Messaging Certificate Signer (5FC122)",
-			"pairing-code\tPairing Code Reference Data Container (5FC123, PIN)",
-		}, nil},
-		{[]string{"__complete", "biometrics", "export", ""}, []string{"face\tCardholder Facial Image (5FC108)"}, nil},
-		{[]string{"__complete", "certificates", "export", "9a", ""}, nil, []string{"9a\t"}},
+		{[]string{"__complete", "certificates", "export", ""}, []string{"9a\tPIV authentication", "95\tretired key management 20", ":36"}, []string{"card-authentication"}},
+		{[]string{"__complete", "certificates", "show", ""}, []string{"9a\tPIV authentication", "95\tretired key management 20", ":36"}, nil},
+		{[]string{"__complete", "certificates", "delete", ""}, []string{"9a\tPIV authentication", "82\tretired key management 1", ":36"}, nil},
+		{[]string{"__complete", "certificates", "request", ""}, []string{"9a\tPIV authentication", "9c\tdigital signature", "9e\tcard authentication", ":36"}, []string{"9d\t", "82\t"}},
+		{[]string{"__complete", "certificates", "selfsign", ""}, []string{"9a\tPIV authentication", "9c\tdigital signature", "9e\tcard authentication", ":36"}, []string{"9d\t", "82\t"}},
+		{[]string{"__complete", "certificates", "import", "9a", ""}, []string{"pem", "crt", "cer", "der", ":8"}, nil},
+		{[]string{"__complete", "certificates", "import", "9a", "cert.pem", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "keys", "sign", ""}, []string{"9c\tdigital signature", ":36"}, []string{"9d\t", "82\t"}},
+		{[]string{"__complete", "keys", "verify", ""}, []string{"9a\tPIV authentication", "9c\tdigital signature", "9e\tcard authentication", ":36"}, []string{"9d\t", "82\t"}},
+		{[]string{"__complete", "keys", "export", ""}, []string{"9a\tPIV authentication", "95\tretired key management 20", ":36"}, nil},
+		{[]string{"__complete", "keys", "encrypt", ""}, []string{"9d\tkey management", "82\tretired key management 1", ":36"}, []string{"9a\t"}},
+		{[]string{"__complete", "keys", "decrypt", ""}, []string{"9d\tkey management", "82\tretired key management 1", ":36"}, []string{"9a\t"}},
+		{[]string{"__complete", "keys", "ecdh", ""}, []string{"9d\tkey management", "82\tretired key management 1", ":36"}, []string{"9a\t"}},
+		{[]string{"__complete", "keys", "ecdh", "9d", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "keys", "ecdh", "9d", "peer.pem", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "keys", "generate", ""}, []string{"9a\t", "9c\t", "9d\t", "9e\t", ":36"}, []string{"82\t"}},
+		{[]string{"__complete", "objects", "show", ""}, allObjects, nil},
+		{[]string{"__complete", "objects", "export", ""}, allObjects, nil},
+		{[]string{"__complete", "objects", "import", ""}, allObjects, nil},
+		{[]string{"__complete", "objects", "import", "chuid", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "objects", "show", "chuid", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "biometrics", "show", ""}, []string{"fingerprints\tCardholder Fingerprints (5FC103)", "face\tCardholder Facial Image (5FC108)", "iris\tCardholder Iris Images (5FC121)", ":36"}, nil},
+		{[]string{"__complete", "biometrics", "export", ""}, []string{"face\tCardholder Facial Image (5FC108)", ":36"}, nil},
+		{[]string{"__complete", "biometrics", "show", "face", ""}, []string{":4"}, nil},
+		{[]string{"__complete", "certificates", "export", "9a", ""}, []string{":4"}, []string{"9a\t"}},
 		{[]string{"__complete", "--reader", ""}, []string{"Reader 0\treader 2"}, nil},
 		{[]string{"__complete", "access", "status", "-r", ""}, []string{"Other card\treader 1"}, nil},
-		{[]string{"__complete", "keys", "generate", "--algorithm", ""}, []string{"eccp384\tECC P-384"}, nil},
-		{[]string{"__complete", "keys", "sign", "--hash", ""}, []string{"sha3-256\tSHA3-256"}, nil},
-		{[]string{"__complete", "certificates", "import", "--admin-algorithm", ""}, []string{"aes192\tAES-192"}, nil},
+		{[]string{"__complete", "keys", "generate", "--algorithm", ""}, []string{"eccp256\tECC P-256", "eccp384\tECC P-384", "rsa1024\tRSA 1024", "rsa2048\tRSA 2048", "rsa3072\tRSA 3072", ":36"}, nil},
+		{[]string{"__complete", "keys", "sign", "--hash", ""}, []string{"sha256\tSHA-256", "sha384\tSHA-384", "sha512\tSHA-512", "sha3-256\tSHA3-256", "sha3-384\tSHA3-384", "sha3-512\tSHA3-512", ":36"}, nil},
+		{[]string{"__complete", "keys", "verify", "--hash", ""}, []string{"sha256\tSHA-256", "sha3-512\tSHA3-512", ":36"}, nil},
+		{[]string{"__complete", "keys", "encrypt", "--hash", ""}, []string{"sha256\tSHA-256", "sha384\tSHA-384", ":36"}, nil},
+		{[]string{"__complete", "keys", "decrypt", "--hash", ""}, []string{"sha256\tSHA-256", "sha512\tSHA-512", ":36"}, nil},
+		{[]string{"__complete", "certificates", "import", "--admin-algorithm", ""}, []string{"3des\t3DES", "aes128\tAES-128", "aes192\tAES-192", "aes256\tAES-256", ":36"}, nil},
+		{[]string{"__complete", "access", "check-admin-key", "--admin-algorithm", ""}, []string{"3des\t3DES", "aes128\tAES-128", "aes192\tAES-192", "aes256\tAES-256", ":36"}, nil},
+		{[]string{"__complete", "check", "card", "--sym-algorithm", ""}, []string{"3des\t3DES", "aes128\tAES-128", "aes192\tAES-192", "aes256\tAES-256", ":36"}, nil},
 		// NoArgs commands disable filename completion (:4).
 		{[]string{"__complete", "readers", ""}, []string{":4"}, nil},
 		{[]string{"__complete", "info", ""}, []string{":4"}, nil},
@@ -495,7 +479,9 @@ func TestCobraFlagShellCompletion(t *testing.T) {
 	assertCompletions(t, []completionCase{
 		// File flags advertise expected extensions (:8).
 		{[]string{"__complete", "--config", ""}, []string{"yaml", "yml", "toml", "json", ":8"}, nil},
+		{[]string{"__complete", "info", "--config", ""}, []string{"yaml", "yml", "toml", "json", ":8"}, nil},
 		{[]string{"__complete", "--sm-roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
+		{[]string{"__complete", "check", "card", "--sm-roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
 		{[]string{"__complete", "info", "--roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
 		{[]string{"__complete", "check", "card", "--roots", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
 		{[]string{"__complete", "check", "card", "--intermediates", ""}, []string{"pem", "crt", "cer", ":8"}, nil},
@@ -512,9 +498,14 @@ func TestCobraFlagShellCompletion(t *testing.T) {
 		{[]string{"__complete", "certificates", "selfsign", "--public", ""}, []string{"pem", "pub", "crt", "cer", ":8"}, nil},
 		{[]string{"__complete", "objects", "import", "--from-json", ""}, []string{"json", ":8"}, nil},
 		// --out keeps Cobra default file completion (:0).
+		{[]string{"__complete", "keys", "generate", "--out", ""}, []string{":0"}, nil},
 		{[]string{"__complete", "keys", "export", "--out", ""}, []string{":0"}, nil},
 		{[]string{"__complete", "keys", "sign", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "keys", "encrypt", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "keys", "decrypt", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "keys", "ecdh", "--out", ""}, []string{":0"}, nil},
 		{[]string{"__complete", "certificates", "export", "--out", ""}, []string{":0"}, nil},
+		{[]string{"__complete", "certificates", "request", "--out", ""}, []string{":0"}, nil},
 		{[]string{"__complete", "objects", "export", "--out", ""}, []string{":0"}, nil},
 		{[]string{"__complete", "biometrics", "export", "--out", ""}, []string{":0"}, nil},
 		// Non-file string/int flags disable filename completion (:4).

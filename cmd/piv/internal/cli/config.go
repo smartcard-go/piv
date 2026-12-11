@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"io"
 	"os"
 	"slices"
 	"strconv"
 
 	clikitcfg "github.com/smartcard-go/clikit/config"
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
-
-	"github.com/smartcard-go/piv/cmd/piv/internal/render"
 )
 
 var pivForbiddenSecretKeys = slices.Concat(
@@ -28,21 +26,6 @@ var pivForbiddenSecretKeys = slices.Concat(
 	},
 )
 
-// ResolvedConfigJSON is the non-secret configuration summary printed by
-// `piv config show`.
-type ResolvedConfigJSON struct {
-	ConfigFile string `json:"config_file,omitempty"`
-	Reader     string `json:"reader,omitempty"`
-	JSON       bool   `json:"json"`
-	Verbose    bool   `json:"verbose"`
-	Trace      bool   `json:"trace"`
-	Secure     bool   `json:"secure"`
-	Pair       bool   `json:"pair"`
-	SMRoots    string `json:"sm_roots,omitempty"`
-	InsecureSM bool   `json:"insecure_sm,omitempty"`
-	Extended   bool   `json:"extended"`
-}
-
 func (a *App) loadConfig(cmd *cobra.Command) error {
 	cfgFile := a.ConfigFile
 	if cfgFile == "" && !cmd.Flags().Changed("config") {
@@ -60,7 +43,6 @@ func (a *App) loadConfig(cmd *cobra.Command) error {
 	a.ConfigUsed = usedFile
 
 	a.Reader = v.GetString("reader")
-	a.JSON = v.GetBool("json")
 	a.Verbose = v.GetBool("verbose")
 	a.Trace = v.GetBool("trace")
 	a.Secure = v.GetBool("secure")
@@ -85,43 +67,28 @@ func (a *App) configCmd() *cobra.Command {
 		Use:   "show",
 		Short: "show active config file and resolved non-secret settings",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			out := ResolvedConfigJSON{
-				ConfigFile: a.ConfigUsed,
-				Reader:     a.Reader,
-				JSON:       a.JSON,
-				Verbose:    a.Verbose,
-				Trace:      a.Trace,
-				Secure:     a.Secure,
-				Pair:       a.Pair,
-				SMRoots:    a.SMRoots,
-				InsecureSM: a.InsecureSM,
-				Extended:   a.Extended,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s := sheet.New(cmd.OutOrStdout())
+			cfgFile := a.ConfigUsed
+			if cfgFile == "" {
+				cfgFile = "(none)"
 			}
-			return a.Report(&out, func(w io.Writer) error {
-				s := render.NewSheet(w)
-				cfgFile := out.ConfigFile
-				if cfgFile == "" {
-					cfgFile = "(none)"
-				}
-				s.Row("Config file", cfgFile)
-				if out.Reader != "" {
-					s.Row("Reader", out.Reader)
-				}
-				s.Row("JSON", strconv.FormatBool(out.JSON))
-				s.Row("Verbose", strconv.FormatBool(out.Verbose))
-				s.Row("Trace", strconv.FormatBool(out.Trace))
-				s.Row("Secure", strconv.FormatBool(out.Secure))
-				s.Row("Pair", strconv.FormatBool(out.Pair))
-				if out.SMRoots != "" {
-					s.Row("SM roots", out.SMRoots)
-				}
-				if out.InsecureSM {
-					s.Row("Insecure SM", "true")
-				}
-				s.Row("Extended", strconv.FormatBool(out.Extended))
-				return s.Flush()
-			})
+			s.Row("Config file", cfgFile)
+			if a.Reader != "" {
+				s.Row("Reader", a.Reader)
+			}
+			s.Row("Verbose", strconv.FormatBool(a.Verbose))
+			s.Row("Trace", strconv.FormatBool(a.Trace))
+			s.Row("Secure", strconv.FormatBool(a.Secure))
+			s.Row("Pair", strconv.FormatBool(a.Pair))
+			if a.SMRoots != "" {
+				s.Row("SM roots", a.SMRoots)
+			}
+			if a.InsecureSM {
+				s.Row("Insecure SM", "true")
+			}
+			s.Row("Extended", strconv.FormatBool(a.Extended))
+			return s.Flush()
 		},
 	})
 	return cmd

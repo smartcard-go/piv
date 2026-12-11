@@ -14,8 +14,8 @@ const gettingStarted = `Getting started:
    piv check signatures --roots ca.pem                 check the issuer's signatures`
 
 var examples = map[string]string{
-	"readers":                "piv readers\npiv --json readers",
-	"info":                   "piv info\npiv info --roots ca.pem\npiv --reader 1 --json info",
+	"readers":                "piv readers",
+	"info":                   "piv info\npiv info --roots ca.pem\npiv --reader 1 info",
 	"access status":          "piv access status\npiv --secure access status",
 	"access verify-pin":      "piv access verify-pin\nPIV_PIN=123456 piv access verify-pin --global",
 	"access verify-finger":   "piv access verify-finger minutiae.bin\npiv --secure access verify-finger --finger secondary minutiae.bin",
@@ -30,26 +30,26 @@ var examples = map[string]string{
 	"keys encrypt":           "piv keys encrypt 9d session-key --oaep --out session-key.enc\npiv keys encrypt 9d session-key --public 9d.pem --out session-key.enc",
 	"keys decrypt":           "piv keys decrypt 9d session-key.enc --oaep --out session-key",
 	"keys ecdh":              "piv keys ecdh 9d peer.pub",
-	"certificates show":      "piv certificates show 9a\npiv --json certificates show 9e",
-	"certificates export":    "piv certificates export 9a > 9a.pem\npiv certificates export 9a --der --out 9a.der\npiv --json certificates export 9e",
+	"certificates show":      "piv certificates show 9a\npiv certificates show 9e --verbose",
+	"certificates export":    "piv certificates export 9a > 9a.pem\npiv certificates export 9a --der --out 9a.der",
 	"certificates import":    "piv certificates import 9a issued.pem\npiv certificates import 9d big.pem --compress",
 	"certificates delete":    "piv certificates delete 84",
 	"certificates request":   "piv certificates request 9a --subject \"CN=A. Person,O=Agency,C=US\" --out 9a.csr",
 	"certificates selfsign":  "piv certificates selfsign 9e --subject \"CN=Card Authentication\" --days 1825",
-	"objects list":           "piv objects list\npiv --json objects list",
-	"objects show":           "piv objects show chuid\npiv objects show security-object\npiv --json objects show discovery",
+	"objects list":           "piv objects list",
+	"objects show":           "piv objects show chuid\npiv objects show security-object\npiv objects show discovery",
 	"objects export":         "piv objects export chuid --out chuid.bin",
 	"objects import":         "piv objects import chuid chuid.bin\npiv objects import key-history --from-json key-history.json",
-	"biometrics show":        "piv biometrics show face\npiv --json biometrics show fingerprints",
+	"biometrics show":        "piv biometrics show face\npiv biometrics show fingerprints",
 	"biometrics export":      "piv biometrics export face --out face.jp2\npiv biometrics export face --png --out face.png",
 	"check card":             "piv check card --roots ca.pem\npiv check card --cak --roots ca.pem\npiv check card --sm --roots ca.pem\npiv check card --cak --roots ca.pem --fetch-crls\npiv check card --cak --roots ca.pem --ocsp\nPIV_CARD_AUTH_KEY=00112233445566778899AABBCCDDEEFF piv check card --sym",
 	"check signatures":       "piv check signatures --roots ca.pem\npiv check signatures --roots ca.pem --crl ca.crl",
-	"config show":            "piv config show\npiv --json config show",
+	"config show":            "piv config show",
 }
 
 func configureCommands(root *cobra.Command) {
 	cobrax.AttachExamples(root, examples)
-	cobrax.ApplyNoFileCompletions(root)
+	registerCompletions(root)
 	setFlagErrorFunc(root)
 }
 

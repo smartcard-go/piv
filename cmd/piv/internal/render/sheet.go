@@ -19,20 +19,21 @@ type (
 )
 
 var (
-	NewSheet     = sheet.New
-	Leaf         = sheet.Leaf
-	Detailed     = sheet.Detailed
-	Details      = sheet.Details
-	WriteTree    = sheet.WriteTree
-	HexOf        = sheet.HexOf
-	IsZero       = sheet.IsZero
-	DateOf       = sheet.DateOf
-	Tries        = sheet.Tries
-	Expiry       = sheet.Expiry
-	ExpiresCell  = sheet.ExpiresCell
-	ExpiresSoon  = sheet.ExpiresSoon
-	ShortOIDName = sheet.ShortOIDName
-	OIDName      = sheet.OIDName
+	NewSheet      = sheet.New
+	Leaf          = sheet.Leaf
+	Detailed      = sheet.Detailed
+	Details       = sheet.Details
+	WriteTree     = sheet.WriteTree
+	HexOf         = sheet.HexOf
+	IsZero        = sheet.IsZero
+	DateOf        = sheet.DateOf
+	Tries         = sheet.Tries
+	Expiry        = sheet.Expiry
+	ExpiresCell   = sheet.ExpiresCell
+	ExpiresSoon   = sheet.ExpiresSoon
+	ShortOIDName  = sheet.ShortOIDName
+	OIDName       = sheet.OIDName
+	PublicKeyName = sheet.PublicKeyName
 )
 
 // WriteConformance writes the SP 800-73-5 part 1 problems from a

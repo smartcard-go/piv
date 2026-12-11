@@ -146,14 +146,14 @@ func (s *Session) PickReader(ctx context.Context) (pcsc.Reader, error) {
 }
 
 // ReaderStatuses probes each reader for a PIV application.
-func (s *Session) ReaderStatuses(ctx context.Context, readers []pcsc.Reader) []render.ReaderJSON {
-	rows := make([]render.ReaderJSON, 0, len(readers))
+func (s *Session) ReaderStatuses(ctx context.Context, readers []pcsc.Reader) []render.ReaderStatus {
+	rows := make([]render.ReaderStatus, 0, len(readers))
 	for i, r := range readers {
 		if s.Config.Trace && s.Config.ErrWriter != nil {
 			_, _ = fmt.Fprintf(s.Config.ErrWriter, "# looking for a PIV application in %s\n", r)
 		}
 		app, err := WithCard(ctx, s, r, func(c *piv.Card) (piv.Application, error) { return c.Application(), nil })
-		row := render.ReaderJSON{Index: i, Reader: string(r), PIV: app.Version.String()}
+		row := render.ReaderStatus{Index: i, Reader: string(r), PIV: app.Version.String()}
 		if err != nil {
 			row.PIV, row.Status = "", ExplainReaderError(err)
 		}
@@ -164,7 +164,7 @@ func (s *Session) ReaderStatuses(ctx context.Context, readers []pcsc.Reader) []r
 
 func (s *Session) onlyPIVReader(ctx context.Context, readers []pcsc.Reader) (pcsc.Reader, error) {
 	rows := s.ReaderStatuses(ctx, readers)
-	var withPIV []render.ReaderJSON
+	var withPIV []render.ReaderStatus
 	for _, r := range rows {
 		if r.PIV != "" {
 			withPIV = append(withPIV, r)

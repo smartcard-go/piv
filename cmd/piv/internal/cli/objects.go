@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
 
 	"github.com/smartcard-go/clikit/cobrax"
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/spf13/cobra"
 
@@ -137,45 +137,50 @@ func (a *App) objectsListCmd() *cobra.Command {
 		Short: "list the objects the card holds, and their sizes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			type row struct {
+			type spec struct {
 				tag  tlv.Tag
 				name string
 			}
-			var rows []row
+			var specs []spec
 			for name, tag := range objectTags {
-				rows = append(rows, row{tag, name})
+				specs = append(specs, spec{tag, name})
 			}
-			slices.SortFunc(rows, func(a, b row) int { return strings.Compare(a.name, b.name) })
+			slices.SortFunc(specs, func(a, b spec) int { return strings.Compare(a.name, b.name) })
 			for s := range piv.Slots() {
 				tag, _ := s.CertificateObject()
-				rows = append(rows, row{tag, "certificate " + s.String()})
+				specs = append(specs, spec{tag, "certificate " + s.String()})
 			}
 			ctx := cmd.Context()
-			out := []render.ObjectJSON{}
+			var rows [][3]string
 			err := a.Session.OnCard(ctx, func(c *piv.Card) error {
-				for _, r := range rows {
-					value, err := c.Object(ctx, r.tag)
-					o := render.ObjectJSON{Tag: r.tag.String(), Name: r.name}
+				for _, sp := range specs {
+					value, err := c.Object(ctx, sp.tag)
+					var what string
 					switch {
 					case errors.Is(err, piv.ErrSecurityNotSatisfied):
-						o.Status = "guarded"
+						what = "PIN protected"
 					case errors.Is(err, piv.ErrEmpty):
-						o.Status = "empty"
+						what = "empty"
 					case errors.Is(err, piv.ErrNotFound):
 						continue
 					case err != nil:
 						return err
 					default:
-						o.Status, o.Size = "present", len(value)
+						what = fmt.Sprintf("%d bytes", len(value))
 					}
-					out = append(out, o)
+					rows = append(rows, [3]string{sp.tag.String(), sp.name, what})
 				}
 				return nil
 			})
 			if err != nil {
 				return err
 			}
-			return a.Report(out, func(w io.Writer) error { return render.WriteObjects(w, out) })
+			s := sheet.New(cmd.OutOrStdout())
+			s.Header("tag", "object", "contents")
+			for _, r := range rows {
+				s.Row(r[:]...)
+			}
+			return s.Flush()
 		},
 	}
 }
@@ -193,7 +198,7 @@ func (a *App) objectsShowCmd() *cobra.Command {
 			name := canonicalObjectName(raw)
 			if tag, ok := parseTag(name); ok {
 				if s, ok := piv.SlotOfObject(tag); ok {
-					return a.showCertificateObject(cmd.Context(), s)
+					return a.showCertificateObject(cmd, s)
 				}
 				for n, t := range objectTags {
 					if t == tag {
@@ -202,7 +207,7 @@ func (a *App) objectsShowCmd() *cobra.Command {
 				}
 			}
 			if t, ok := typedObjects[name]; ok {
-				return a.showTypedObject(cmd.Context(), t)
+				return a.showTypedObject(cmd, t)
 			}
 			if slot, ok := strings.CutPrefix(name, "cert-"); ok {
 				return clierr.Usage("a slot's certificate is shown by piv certificates show %s", slot)
@@ -237,7 +242,7 @@ func (a *App) objectsExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.OutputBinary(outPath, value)
+			return a.outputBinary(cmd, outPath, value)
 		},
 	}
 	cmd.Flags().StringVar(&outPath, "out", "", "write to FILE rather than to standard output")
@@ -262,7 +267,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			value, err := a.Input(cmd, argAt(args, 1))
+			value, err := a.input(cmd, argAt(args, 1))
 			if err != nil {
 				return err
 			}
@@ -275,8 +280,7 @@ func (a *App) objectsImportCmd(desc string) *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().StringVar(&fromJSON, "from-json", "", "write the object as FILE's JSON has it, as show writes it")
-	_ = cmd.MarkFlagFilename("from-json", "json")
+	cmd.Flags().StringVar(&fromJSON, "from-json", "", "write the object decoded from JSON in FILE")
 	cmd.Flags().BoolVar(&force, "force", false, "replace what is there without asking")
 	af = bindAdminAlgFlags(cmd)
 	return cmd
@@ -320,7 +324,8 @@ func (a *App) confirmObject(ctx context.Context, c *piv.Card, object tlv.Tag, fo
 	return a.Session.Confirm(force, fmt.Sprintf("replace the %d bytes of %s?", len(value), render.ObjectName(object)))
 }
 
-func (a *App) showTypedObject(ctx context.Context, t typedObject) error {
+func (a *App) showTypedObject(cmd *cobra.Command, t typedObject) error {
+	ctx := cmd.Context()
 	prompt := session.PINPrompt{Session: a.Session}
 	var v any
 	err := a.Session.OnCard(ctx, func(c *piv.Card) error {
@@ -336,34 +341,28 @@ func (a *App) showTypedObject(ctx context.Context, t typedObject) error {
 	}
 	object, _ := v.(piv.DataObject)
 	note := piv.Conformance(object)
-	if note != nil && a.JSON {
-		_, _ = fmt.Fprintf(a.Err, "note: %s\n", clierr.Reason(note))
-	}
+	out := cmd.OutOrStdout()
 	if recBytes, mod, ok := recordOf(v); ok {
-		out, err := render.DescribeRecord(mod, recBytes)
+		rec, err := render.DescribeRecord(mod, recBytes)
 		if err != nil {
 			return err
 		}
-		return a.Report(out, func(w io.Writer) error {
-			if err := out.Write(w); err != nil {
-				return err
-			}
-			return render.WriteConformance(w, note)
-		})
-	}
-	return a.Report(v, func(w io.Writer) error {
-		if err := render.WriteTree(w, render.DescribeObject(v), a.Verbose); err != nil {
+		if err := rec.Write(out); err != nil {
 			return err
 		}
-		return render.WriteConformance(w, note)
-	})
+		return render.WriteConformance(out, note)
+	}
+	if err := sheet.WriteTree(out, render.DescribeObject(v), a.Verbose); err != nil {
+		return err
+	}
+	return render.WriteConformance(out, note)
 }
 
-func (a *App) showCertificateObject(ctx context.Context, s piv.Slot) error {
+func (a *App) showCertificateObject(cmd *cobra.Command, s piv.Slot) error {
+	ctx := cmd.Context()
 	var stored *piv.StoredCertificate
 	var cert *x509.Certificate
 	var certErr error
-	var jsonCert *render.CertificateJSON
 
 	err := a.Session.OnCard(ctx, func(c *piv.Card) error {
 		var err error
@@ -375,19 +374,12 @@ func (a *App) showCertificateObject(ctx context.Context, s piv.Slot) error {
 			return err
 		}
 		cert, certErr = stored.Certificate()
-		if certErr == nil && a.JSON {
-			j := render.CertificateOf(c, s, cert, true)
-			jsonCert = &j
-		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if jsonCert != nil {
-		return a.Report(jsonCert, nil)
-	}
-	return render.WriteTree(a.Out, render.DescribeCertificateObject(s, stored, cert, certErr), a.Verbose)
+	return sheet.WriteTree(cmd.OutOrStdout(), render.DescribeCertificateObject(s, stored, cert, certErr), a.Verbose)
 }
 
 func recordOf(v any) (record []byte, modality string, ok bool) {

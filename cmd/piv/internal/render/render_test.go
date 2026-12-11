@@ -11,7 +11,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
-	"encoding/json"
 	"errors"
 	"math/big"
 	"net/url"
@@ -271,51 +270,40 @@ func TestDescribeSignedData(t *testing.T) {
 
 func TestWriteTablesAndInfo(t *testing.T) {
 	cert, _ := testCertAndKey(t)
-	certJSON := render.CertificateOf(nil, piv.SlotAuthentication, cert, true)
-	if certJSON.Slot != "9A" || !strings.Contains(certJSON.PEM, "BEGIN CERTIFICATE") {
-		t.Errorf("CertificateOf = %+v", certJSON)
+	summary := render.SlotSummaryOf(nil, piv.SlotAuthentication, cert)
+	if summary.Slot != piv.SlotAuthentication || summary.Subject != "CN=Alice" {
+		t.Errorf("SlotSummaryOf = %+v", summary)
 	}
 
 	three := 3
-	info := &render.InfoJSON{
+	info := &render.CardInfo{
 		Reader:     "Reader 0",
 		Version:    "1.0",
 		AID:        "a000000308",
 		Algorithms: []string{"ECCP256"},
-		PINs:       []render.PINJSON{{Name: "application PIN", Primary: true, Retries: &three}},
-		Fingers:    []render.OCCJSON{{Name: "primary finger", Finger: 0x09, Least: 5, Most: 40, Retries: &three}},
-		CHUID: &render.CHUIDJSON{
+		PINs:       []render.PINStatus{{Name: "application PIN", Primary: true, Retries: &three}},
+		Fingers:    []render.FingerStatus{{Name: "primary finger", Finger: 0x09, Least: 5, Most: 40, Retries: &three}},
+		CHUID: &render.CHUIDInfo{
 			CardUUID:       uuid.New().String(),
 			CardholderUUID: uuid.New().String(),
-			FASCNFields:    &render.FASCNJSON{FASCN: piv.FASCN{AgencyCode: "1234", SystemCode: "5678", CredentialNumber: "123456"}},
-			Expiry:         "2030-01-01",
-			Signature:      &render.SignatureJSON{Valid: true, Signer: "CN=CA"},
+			FASCN:          "1234-5678-123456-0-0-0000000000-0-0000-0",
+			Expiry:         time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
+			Signature:      &render.SignatureStatus{Valid: true, Signer: "CN=CA"},
 		},
-		SecurityObject: &render.SignatureJSON{Valid: false, Error: "piv: untrusted"},
-		Certificates:   []render.CertificateJSON{certJSON},
-	}
-	if b, err := json.Marshal(info); err != nil || !strings.Contains(string(b), `"AgencyCode":"1234"`) {
-		t.Errorf("InfoJSON marshal = %s, %v", b, err)
+		SecurityObject: &render.SignatureStatus{Valid: false, Error: "piv: untrusted"},
+		Certificates:   []render.SlotSummary{summary},
 	}
 	var buf bytes.Buffer
 	if err := render.WriteInfo(&buf, info, true); err != nil || !strings.Contains(buf.String(), "PIV AID") {
 		t.Errorf("WriteInfo:\n%s (%v)", buf.String(), err)
 	}
 	buf.Reset()
-	if err := render.WriteReaders(&buf, []render.ReaderJSON{{Index: 0, Reader: "R0", PIV: "1.0"}, {Index: 1, Reader: "R1", Status: "no card"}}); err != nil || !strings.Contains(buf.String(), "PIV card") {
+	if err := render.WriteReaders(&buf, []render.ReaderStatus{{Index: 0, Reader: "R0", PIV: "1.0"}, {Index: 1, Reader: "R1", Status: "no card"}}); err != nil || !strings.Contains(buf.String(), "PIV card") {
 		t.Errorf("WriteReaders:\n%s (%v)", buf.String(), err)
 	}
 	buf.Reset()
-	if err := render.WriteAccess(&buf, &render.AccessJSON{PINs: info.PINs, Fingers: info.Fingers}); err != nil || !strings.Contains(buf.String(), "right index finger") {
+	if err := render.WriteAccess(&buf, info.PINs, info.Fingers); err != nil || !strings.Contains(buf.String(), "right index finger") {
 		t.Errorf("WriteAccess:\n%s (%v)", buf.String(), err)
-	}
-	buf.Reset()
-	if err := render.WriteObjects(&buf, []render.ObjectJSON{{Tag: "5FC102", Name: "chuid", Status: "present", Size: 50}, {Tag: "5FC109", Name: "printed", Status: "guarded"}, {Tag: "5FC10C", Name: "key-history", Status: "empty"}}); err != nil || !strings.Contains(buf.String(), "PIN protected") {
-		t.Errorf("WriteObjects:\n%s (%v)", buf.String(), err)
-	}
-	buf.Reset()
-	if err := render.WriteChecked(&buf, []*render.CheckedJSON{{Object: "chuid", Present: true, SignatureJSON: render.SignatureJSON{Valid: true, Signer: "CN=CA"}, Hashes: []string{"chuid"}}, {Object: "iris", Present: false}}); err != nil || !strings.Contains(buf.String(), "hashes match") {
-		t.Errorf("WriteChecked:\n%s (%v)", buf.String(), err)
 	}
 }
 
@@ -356,6 +344,6 @@ func TestDescribeRecordMinutiaeAndWrite(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	if err := desc.Write(&buf); err != nil || !strings.Contains(buf.String(), "not computed") || !strings.Contains(buf.String(), "right index finger") {
-		t.Errorf("RecordJSON.Write:\n%s (%v)", buf.String(), err)
+		t.Errorf("Record.Write:\n%s (%v)", buf.String(), err)
 	}
 }
