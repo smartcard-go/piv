@@ -3,7 +3,6 @@ package piv
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/smartcard-go/piv/internal/wire"
 )
@@ -21,7 +20,7 @@ const (
 	ApplicationPIN Reference = 0x80
 
 	// PUK is the PIN Unblocking Key, which resets the application PIN with
-	// [Card.ResetRetryCounter].
+	// [Card.UnblockPIN].
 	PUK Reference = 0x81
 
 	// PrimaryFingerOCC and SecondaryFingerOCC are on-card biometric
@@ -35,32 +34,44 @@ const (
 	PairingCodeReference Reference = 0x98
 )
 
-func (r Reference) String() string {
+// Name returns the reference's human-readable name without its key reference
+// code in hex.
+func (r Reference) Name() string {
 	switch r {
 	case GlobalPIN:
-		return "global PIN (00)"
+		return "global PIN"
 	case ApplicationPIN:
-		return "application PIN (80)"
+		return "application PIN"
 	case PUK:
-		return "PUK (81)"
+		return "PUK"
 	case PrimaryFingerOCC:
-		return "primary finger OCC (96)"
+		return "primary finger OCC"
 	case SecondaryFingerOCC:
-		return "secondary finger OCC (97)"
+		return "secondary finger OCC"
 	case PairingCodeReference:
-		return "pairing code (98)"
+		return "pairing code"
 	}
 	return fmt.Sprintf("key reference %02X", byte(r))
+}
+
+func (r Reference) String() string {
+	switch r {
+	case GlobalPIN, ApplicationPIN, PUK, PrimaryFingerOCC, SecondaryFingerOCC, PairingCodeReference:
+		return fmt.Sprintf("%s (%02X)", r.Name(), byte(r))
+	}
+	return r.Name()
 }
 
 // ErrReferenceData is reference data that is not as SP 800-73-5 part 2
 // §2.4.3 lays it out: a PIN of 6 to 8 ASCII digits, a pairing code of
 // exactly 8, or a PUK of exactly 8 bytes; or OCC data that is not 3 bytes a
-// minutia, as many as the finger's BIT allows. Nothing is sent to the card. It matches [fs.ErrInvalid].
-var ErrReferenceData = fmt.Errorf("piv: reference data not as SP 800-73-5 §2.4.3 has it: %w", fs.ErrInvalid)
+// minutia, as many as the finger's BIT allows. Nothing is sent to the card.
+var ErrReferenceData = errors.New("reference data not as SP 800-73-5 §2.4.3 has it")
 
-// errNotForThis is a reference the command does not take.
-var errNotForThis = errors.New("piv: the command does not take this reference")
+// ErrWrongReference is a reference the command does not take, such as the
+// PUK to VERIFY, or a PIN to [Card.VerifyFinger]. Nothing is sent to the
+// card.
+var ErrWrongReference = errors.New("the command does not take this reference")
 
 const (
 	minPIN    = 6
@@ -87,10 +98,10 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 	switch ref {
 	case ApplicationPIN, GlobalPIN:
 		if len(value) < minPIN || len(value) > maxPIN {
-			return b, fmt.Errorf("%w: a PIN of %d bytes, not 6 to 8", ErrReferenceData, len(value))
+			return b, errorf("%w: a PIN of %d bytes, not 6 to 8", ErrReferenceData, len(value))
 		}
 		if !digits(value) {
-			return b, fmt.Errorf("%w: a PIN holds only the digits 0 to 9", ErrReferenceData)
+			return b, errorf("%w: a PIN holds only the digits 0 to 9", ErrReferenceData)
 		}
 		b = append(b, value...)
 		for range maxPIN - len(value) {
@@ -98,17 +109,17 @@ func appendReferenceData(b []byte, ref Reference, value []byte) ([]byte, error) 
 		}
 		return b, nil
 	case PrimaryFingerOCC, SecondaryFingerOCC:
-		return b, fmt.Errorf("%w: a finger's minutiae are not reference data of §2.4.3", errNotForThis)
+		return b, errorf("%w: a finger's minutiae are not reference data of §2.4.3", ErrWrongReference)
 	case PairingCodeReference:
 		if len(value) != lengthPairingCode || !digits(value) {
-			return b, fmt.Errorf("%w: a pairing code is exactly 8 digits", ErrReferenceData)
+			return b, errorf("%w: a pairing code is exactly 8 digits", ErrReferenceData)
 		}
 		return append(b, value...), nil
 	case PUK:
 		if len(value) != lengthPUK {
-			return b, fmt.Errorf("%w: a PUK of %d bytes, not 8", ErrReferenceData, len(value))
+			return b, errorf("%w: a PUK of %d bytes, not 8", ErrReferenceData, len(value))
 		}
 		return append(b, value...), nil
 	}
-	return b, fmt.Errorf("%w: %v", errNotForThis, ref)
+	return b, errorf("%w: %v", ErrWrongReference, ref)
 }

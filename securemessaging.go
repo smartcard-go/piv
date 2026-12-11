@@ -3,12 +3,10 @@ package piv
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"slices"
 	"uuid"
 
@@ -23,7 +21,7 @@ import (
 // §4.1: the card's answer is not as the protocol has it, its CVC or the
 // certificates that vouch for it do not verify, or its key confirmation
 // cryptogram is wrong. The card is not authenticated.
-var ErrSecureMessaging = errors.New("piv: secure messaging")
+var ErrSecureMessaging = errors.New("secure messaging")
 
 // ErrSessionEnded is a secure messaging session that has ended: the card
 // answered with an error of secure messaging, or with an answer that does not
@@ -79,8 +77,6 @@ type SecureSession struct {
 	// and Chains its paths to Verify's roots: none where SignerTrusted.
 	Signer *x509.Certificate
 	Chains [][]*x509.Certificate
-
-	session *sm.Session
 }
 
 // CardUUID is the card's Card UUID as its CVC names it, the identifier
@@ -89,7 +85,12 @@ func (s *SecureSession) CardUUID() uuid.UUID { return uuid.UUID(s.CVC.SubjectID)
 
 // Err is why the session ended, an error matching [ErrSessionEnded], or nil
 // while it lasts.
-func (s *SecureSession) Err() error { return s.session.Err() }
+func (s *SecureSession) Err() error {
+	if err := s.session.Err(); err != nil {
+		return errorf("%w", err)
+	}
+	return nil
+}
 
 // suite is the cipher suite to establish keys with.
 func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
@@ -100,12 +101,12 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 		case slices.Contains(c.app.Algorithms, CipherSuite2):
 			want = CipherSuite2
 		default:
-			return nil, fmt.Errorf("%w: the card lists neither cipher suite among its algorithms", ErrSecureMessaging)
+			return nil, errorf("%w: the card lists neither cipher suite among its algorithms", ErrSecureMessaging)
 		}
 	}
 	s, ok := sm.SuiteOf(byte(want))
 	if !ok {
-		return nil, fmt.Errorf("%w: %v is not a cipher suite", ErrSecureMessaging, want)
+		return nil, errorf("%w: %v is not a cipher suite", ErrSecureMessaging, want)
 	}
 	return s, nil
 }
@@ -120,9 +121,12 @@ func (c *Card) suite(want Algorithm) (*sm.Suite, error) {
 // on speaking to it as it did. Keys are established in the clear, even from a
 // SecureSession's Card, and the card's new keys replace its old. The card destroys the session keys when it
 // is reset, when secure messaging fails, and when keys are established again.
-func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions) (*SecureSession, error) { //nolint:gocritic // options, passed once
-	if c.t != c.raw { // keys are established in the clear, and replace the session's
-		c = &Card{ch: iso7816.NewChannel(c.raw), app: c.app, t: c.raw, raw: c.raw}
+func (c *Card) SecureMessaging(ctx context.Context, opts *SecureMessagingOptions) (*SecureSession, error) {
+	if opts == nil {
+		opts = &SecureMessagingOptions{}
+	}
+	if c.session != nil { // keys are established in the clear, and replace the session's
+		c = &Card{ch: iso7816.NewChannel(c.raw, c.chOpts...), chOpts: c.chOpts, app: c.app, raw: c.raw, primary: c.primary, pin: c.pin}
 	}
 	suite, err := c.suite(opts.Suite)
 	if err != nil {
@@ -130,15 +134,15 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	}
 	signer := opts.Signer
 	if signer == nil {
-		if signer, err = c.Get[SecureMessagingSigner](ctx); err != nil && !errors.Is(err, ErrNonconformant) {
-			return nil, fmt.Errorf("%w: the Secure Messaging Certificate Signer: %w", ErrSecureMessaging, err)
+		if signer, err = c.Get[SecureMessagingSigner](ctx); err != nil {
+			return nil, errorf("%w: the Secure Messaging Certificate Signer: %w", ErrSecureMessaging, err)
 		}
 	}
 
 	// H1 to H3: an ephemeral key, and the request.
 	eph, err := suite.Curve.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	q := eph.PublicKey().Bytes() // 04 || X || Y
 	x := &sm.Exchange{ClientID: opts.ClientID, Ephemeral: q[1:]}
@@ -146,7 +150,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	answer, err := c.generalAuthenticate(ctx, Algorithm(suite.ID), wire.SecureMessagingKey,
 		wire.AuthenticationTemplate{Challenge: request, Response: wire.Request})
 	if err != nil {
-		return nil, fmt.Errorf("piv: establish secure messaging: %w", err)
+		return nil, errorf("establish secure messaging: %w", err)
 	}
 	cvc, cryptogram, err := readAnswer(suite, answer.Response, x)
 	if err != nil {
@@ -163,7 +167,7 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	x.CardID = cvc.cardID()
 	z, err := eph.ECDH(cvc.PublicKey)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSecureMessaging, err)
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	// H9: Go cannot zeroize eph; it is not used again, and is the collector's.
 	keys := sm.DeriveKeys(suite, z, x)
@@ -172,15 +176,25 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 	want, err := sm.Cryptogram(keys.Confirm, x)
 	clear(keys.Confirm)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	if subtle.ConstantTimeCompare(want, cryptogram) != 1 {
-		return nil, fmt.Errorf("%w: the card's key confirmation cryptogram is wrong", ErrSecureMessaging)
+		return nil, errorf("%w: the card's key confirmation cryptogram is wrong", ErrSecureMessaging)
 	}
-	if s.session, err = sm.NewSession(c.t, keys); err != nil {
-		return nil, err
+	session, err := sm.NewSession(c.raw, keys)
+	if err != nil {
+		return nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
-	s.Card = &Card{ch: iso7816.NewChannel(s.session, iso7816.WithExtendedLength()), app: c.app, t: s.session, raw: c.raw}
+	s.Card = &Card{
+		ch:      iso7816.NewChannel(session, iso7816.WithExtendedLength()),
+		chOpts:  c.chOpts,
+		app:     c.app,
+		raw:     c.raw,
+		session: session,
+		primary: c.primary,
+		pin:     c.pin,
+		keyAlgs: c.keyAlgs,
+	}
 	return s, nil
 }
 
@@ -190,22 +204,22 @@ func (c *Card) SecureMessaging(ctx context.Context, opts SecureMessagingOptions)
 func readAnswer(suite *sm.Suite, b []byte, x *sm.Exchange) (cvc *CVC, cryptogram []byte, err error) {
 	const cryptogramLength = 16
 	if len(b) < 1+suite.Nonce+cryptogramLength {
-		return nil, nil, fmt.Errorf("%w: an answer of %d bytes", ErrSecureMessaging, len(b))
+		return nil, nil, errorf("%w: an answer of %d bytes", ErrSecureMessaging, len(b))
 	}
 	if b[0] != 0x00 {
-		return nil, nil, fmt.Errorf("%w: the card's control byte is %02X, not 00", ErrSecureMessaging, b[0])
+		return nil, nil, errorf("%w: the card's control byte is %02X, not 00", ErrSecureMessaging, b[0])
 	}
 	x.CardCB = b[0]
 	x.Nonce = bytes.Clone(b[1 : 1+suite.Nonce])
 	cryptogram = bytes.Clone(b[1+suite.Nonce : 1+suite.Nonce+cryptogramLength])
 	if cvc, err = ParseCVC(b[1+suite.Nonce+cryptogramLength:]); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSecureMessaging, err)
+		return nil, nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	if cvc.Role != CVCRoleCard {
-		return nil, nil, fmt.Errorf("%w: the card's CVC has role %02X, not 00", ErrSecureMessaging, cvc.Role)
+		return nil, nil, errorf("%w: the card's CVC has role %02X, not 00", ErrSecureMessaging, cvc.Role)
 	}
 	if cvc.PublicKey.Curve() != suite.Curve {
-		return nil, nil, fmt.Errorf("%w: the card's CVC has a key for %v, not %s's curve", ErrSecureMessaging, cvc.Suite(), suite.Name)
+		return nil, nil, errorf("%w: the card's CVC has a key for %v, not %s's curve", ErrSecureMessaging, cvc.Suite(), suite.Name)
 	}
 	return cvc, cryptogram, nil
 }
@@ -214,78 +228,45 @@ func readAnswer(suite *sm.Suite, b []byte, x *sm.Exchange) (cvc *CVC, cryptogram
 // by the intermediate CVC's key where there is one, the intermediate CVC's
 // by the content signing certificate's key, each issuer identification
 // number its signer's, and the certificate's path.
-func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) { //nolint:gocritic // options, passed once
-	fail := func(format string, a ...any) error {
-		return fmt.Errorf("%w: %s", ErrSecureMessaging, fmt.Sprintf(format, a...))
-	}
+func verifyCVC(s *SecureMessagingSigner, cvc *CVC, opts *SecureMessagingOptions) (*CVC, [][]*x509.Certificate, error) {
 	if s == nil || s.Certificate == nil {
-		return nil, nil, fail("no content signing certificate vouches for the card's CVC")
+		return nil, nil, errorf("%w: no content signing certificate vouches for the card's CVC", ErrSecureMessaging)
 	}
 	issuer, err := IssuerID(s.Certificate.SubjectKeyId)
 	if err != nil {
-		return nil, nil, fail("the content signing certificate: %v", err)
+		return nil, nil, errorf("%w: the content signing certificate: %w", ErrSecureMessaging, err)
 	}
 	var intermediate *CVC
 	signedBy := s.Certificate.PublicKey
 	if len(s.IntermediateCVC) > 0 {
 		if intermediate, err = ParseCVC(tlv.Append(nil, tagCVC, s.IntermediateCVC)); err != nil {
-			return nil, nil, fail("the intermediate CVC: %v", err)
+			return nil, nil, errorf("%w: the intermediate CVC: %w", ErrSecureMessaging, err)
 		}
 		switch {
 		case intermediate.Role != CVCRoleRoot:
-			return nil, nil, fail("the intermediate CVC has role %02X, not 12", intermediate.Role)
+			return nil, nil, errorf("%w: the intermediate CVC has role %02X, not 12", ErrSecureMessaging, intermediate.Role)
 		case intermediate.IssuerID != issuer:
-			return nil, nil, fail("the intermediate CVC's issuer is %X, not the content signing certificate's %X", intermediate.IssuerID, issuer)
+			return nil, nil, errorf("%w: the intermediate CVC's issuer is %X, not the content signing certificate's %X", ErrSecureMessaging, intermediate.IssuerID, issuer)
 		case !bytes.Equal(intermediate.SubjectID, IntermediateSubjectID(intermediate.PublicKey)):
-			return nil, nil, fail("the intermediate CVC's subject identifier is not its key's")
+			return nil, nil, errorf("%w: the intermediate CVC's subject identifier is not its key's", ErrSecureMessaging)
 		}
 		if err := intermediate.CheckSignatureFrom(s.Certificate.PublicKey); err != nil {
-			return nil, nil, fail("the intermediate CVC: %v", err)
+			return nil, nil, errorf("%w: the intermediate CVC: %w", ErrSecureMessaging, err)
 		}
 		issuer, signedBy = [8]byte(intermediate.SubjectID), intermediate.PublicKey
 	}
 	if cvc.IssuerID != issuer {
-		return nil, nil, fail("the card's CVC names issuer %X, not its signer's %X", cvc.IssuerID, issuer)
+		return nil, nil, errorf("%w: the card's CVC names issuer %X, not its signer's %X", ErrSecureMessaging, cvc.IssuerID, issuer)
 	}
 	if err := cvc.CheckSignatureFrom(signedBy); err != nil {
-		return nil, nil, fail("the card's CVC: %v", err)
+		return nil, nil, errorf("%w: the card's CVC: %w", ErrSecureMessaging, err)
 	}
 	if opts.SignerTrusted {
 		return intermediate, nil, nil
 	}
 	chains, err := verifyContentSigner(s.Certificate, opts.Verify)
 	if err != nil {
-		return nil, nil, fail("%v", err)
+		return nil, nil, errorf("%w: %w", ErrSecureMessaging, err)
 	}
 	return intermediate, chains, nil
-}
-
-// GenerateSecureMessagingKey generates the card's secure messaging key, 04,
-// for cipher suite alg, [CipherSuite2] or [CipherSuite7], with GENERATE
-// ASYMMETRIC KEY PAIR, part 2 §3.3.2, and returns its public key. The card
-// wants the administrator authenticated. The CVC that vouches for the key
-// is the issuer's to make, with [NewCVC], and to put on the card, which
-// SP 800-73-5 leaves to the card's maker.
-func (c *Card) GenerateSecureMessagingKey(ctx context.Context, alg Algorithm) (*ecdh.PublicKey, error) {
-	suite, ok := sm.SuiteOf(byte(alg))
-	if !ok {
-		return nil, fmt.Errorf("%w: %v is not a cipher suite", ErrUnsupportedKey, alg)
-	}
-	data, err := tlv.Marshal(wire.GenerateKeyPair{Template: wire.ControlReferenceTemplate{Mechanism: wire.AlgorithmID(alg)}})
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGenerateKeyPair, P2: wire.SecureMessagingKey, Data: data, Ne: iso7816.MaxNe})
-	if err != nil {
-		return nil, fmt.Errorf("piv: generate the secure messaging key: %w", err)
-	}
-	var answer wire.PublicKey
-	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
-		return nil, fmt.Errorf("piv: generate the secure messaging key: the public key: %w", err)
-	}
-	pub, err := suite.Curve.NewPublicKey(answer.Template.Point)
-	if err != nil {
-		return nil, fmt.Errorf("piv: generate the secure messaging key: the public key: %w", err)
-	}
-	return pub, nil
 }

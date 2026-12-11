@@ -1,10 +1,8 @@
 package piv
 
 import (
+	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"slices"
 	"time"
 	"uuid"
 
@@ -16,6 +14,8 @@ import (
 // CHUID is the card holder unique identifier: what names the card and when it
 // expires. Its issuer's signature is not checked here.
 type CHUID struct {
+	conformance // how it departs from part 1, as it was read
+
 	// FASCN is the Federal Agency Smart Credential Number, as the card stores
 	// it: 25 bytes of BCD with parity.
 	FASCN []byte
@@ -34,32 +34,36 @@ type CHUID struct {
 	// SP 800-73-5 part 1 §3.1.2.1; nil where the CHUID is not signed.
 	Signature []byte
 
-	// raw is the CHUID's value as it was read, which its signature signs.
-	raw []byte
+	// Raw is the CHUID's value as it was read, or as [CHUID.Signed] made
+	// it: what its signature signs, any elements SP 800-73-5 dropped
+	// included. [CHUID.MarshalBinary] writes the fields, not Raw; to write
+	// a CHUID as it was read, put Raw with [Card.PutObject].
+	// [CHUID.VerifySignature] checks Raw, and that the fields are its.
+	Raw []byte
 }
 
 // CHUID reads the card's CHUID: Get[CHUID]. A card that has none fails with
-// an error matching [iso7816.ErrFileNotFound].
+// an error matching [ErrNotFound].
 func (c *Card) CHUID(ctx context.Context) (*CHUID, error) {
 	return c.Get[CHUID](ctx)
 }
 
 // Tag is the CHUID's.
-func (CHUID) Tag() tlv.Tag { return ObjectCHUID }
+func (CHUID) Tag() Tag { return ObjectCHUID }
 
 // MarshalBinary writes the CHUID's data elements, SP 800-73-5 part 1 table
 // 10. A CHUID without a FASC-N gets 25 bytes of zeros, since the element is
 // mandatory; one without an expiry date fails.
-func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject
+func (c CHUID) MarshalBinary() ([]byte, error) {
 	fascn := c.FASCN
 	if len(fascn) == 0 {
-		fascn = make([]byte, lengthFASCN)
+		fascn = make([]byte, fascnLength)
 	}
-	if len(fascn) != lengthFASCN {
-		return nil, fmt.Errorf("piv: a FASC-N of %d bytes, not %d", len(fascn), lengthFASCN)
+	if len(fascn) != fascnLength {
+		return nil, errorf("%w: a FASC-N of %d bytes, not %d", ErrLength, len(fascn), fascnLength)
 	}
 	if c.Expiry.IsZero() {
-		return nil, errors.New("piv: a CHUID without its expiration date")
+		return nil, errorf("a CHUID without its expiration date")
 	}
 	w := wire.CHUID{
 		FASCN:          fascn,
@@ -71,40 +75,36 @@ func (c CHUID) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value re
 	if c.CardholderUUID != (uuid.UUID{}) {
 		w.CardholderUUID = c.CardholderUUID[:]
 	}
-	return tlv.Marshal(w)
+	return marshalTLV(w)
 }
-
-// lengthFASCN is the FASC-N's, table 10.
-const lengthFASCN = 25
 
 // UnmarshalBinary reads the CHUID's data elements, passing over any it does
 // not use, such as the buffer length, organization and DUNS that SP 800-73-5
-// dropped.
+// dropped. One that leaves a mandatory element out, or holds an expiry date
+// that is not YYYYMMDD, is read as far as it goes, and [Conformance] says
+// how.
 func (c *CHUID) UnmarshalBinary(value []byte) error {
-	ch, err := parseCHUID(value)
-	if err != nil {
-		return err
-	}
-	*c = *ch
-	c.raw = append([]byte(nil), value...)
-	return nil
-}
-
-func parseCHUID(value []byte) (*CHUID, error) {
 	var w wire.CHUID
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return errorf("%w", err)
 	}
-	c := CHUID{FASCN: slices.Clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature)}
+	*c = CHUID{FASCN: clone(w.FASCN), CardUUID: w.GUID, Signature: clone(w.Signature), Raw: bytes.Clone(value)}
 	if len(w.CardholderUUID) == len(c.CardholderUUID) {
 		c.CardholderUUID = uuid.UUID(w.CardholderUUID)
+	} else if len(w.CardholderUUID) > 0 {
+		c.notef("the cardholder UUID (36) is %d bytes, not %d", len(w.CardholderUUID), len(c.CardholderUUID))
 	}
-	if w.Expiry != "" {
-		t, err := time.Parse(wire.ExpiryLayout, w.Expiry)
-		if err != nil {
-			return nil, fmt.Errorf("the expiry date %q: %w", w.Expiry, err)
-		}
+	c.require("the FASC-N (30)", w.FASCN)
+	if w.FASCN != nil && len(w.FASCN) != fascnLength {
+		c.notef("the FASC-N (30) is %d bytes, not %d", len(w.FASCN), fascnLength)
+	}
+	if w.Expiry == "" {
+		c.notef("missing the expiration date (35)")
+	} else if t, err := time.Parse(wire.ExpiryLayout, w.Expiry); err != nil {
+		c.notef("the expiration date (35) %q is not YYYYMMDD", w.Expiry)
+	} else {
 		c.Expiry = t
 	}
-	return &c, nil
+	c.require("the issuer asymmetric signature (3E)", w.Signature)
+	return nil
 }

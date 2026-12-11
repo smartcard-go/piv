@@ -1,4 +1,4 @@
-// The code-generation and license tools, kept out of the library's go.mod so
+// The license and release tools, kept out of the library's go.mod so
 // that a module using piv does not inherit them. Run them from the repository
 // root with: go tool -modfile=tools/go.mod <tool>
 module github.com/smartcard-go/piv/tools
@@ -21,7 +21,6 @@ require (
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/dmarkham/enumer v1.7.2 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
@@ -39,7 +38,6 @@ require (
 	github.com/muesli/roff v0.1.0 // indirect
 	github.com/otiai10/copy v1.10.0 // indirect
 	github.com/otiai10/mint v1.6.3 // indirect
-	github.com/pascaldekloe/name v1.0.1 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/sagikazarmark/locafero v0.11.0 // indirect
@@ -65,6 +63,5 @@ require (
 
 tool (
 	github.com/caarlos0/svu/v3
-	github.com/dmarkham/enumer
 	github.com/google/go-licenses/v2
 )

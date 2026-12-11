@@ -1,10 +1,8 @@
 package piv
 
 import (
+	"bytes"
 	"crypto/x509"
-	"encoding/binary"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -24,6 +22,15 @@ func orEmpty(b []byte) []byte {
 	return b
 }
 
+// marshalTLV marshals v as BER-TLV, wrapping any error with errorf.
+func marshalTLV(v any) ([]byte, error) {
+	b, err := tlv.Marshal(v)
+	if err != nil {
+		return nil, errorf("%w", err)
+	}
+	return b, nil
+}
+
 // DataModelPIV is the Card Capability Container's registered data model
 // number for PIV, SP 800-73-5 part 1 §3.1.1.
 const DataModelPIV = 0x10
@@ -32,6 +39,8 @@ const DataModelPIV = 0x10
 // table 9. Its elements are as the card holds them; those of fixed size may
 // be of no value, which is the zero value here.
 type CapabilityContainer struct {
+	conformance // how it departs from part 1, as it was read
+
 	CardIdentifier         []byte // F0: 21 bytes, or none
 	ContainerVersion       []byte // F1: 1 byte, or none
 	GrammarVersion         []byte // F2: 1 byte, or none
@@ -42,29 +51,19 @@ type CapabilityContainer struct {
 }
 
 // Tag is the Card Capability Container's.
-func (CapabilityContainer) Tag() tlv.Tag { return ObjectCapability }
+func (CapabilityContainer) Tag() Tag { return ObjectCapability }
 
 // MarshalBinary writes every element of table 9, the empty ones included.
-func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value receiver, so that a value is a DataObject, as every other is
-	for _, f := range []struct {
-		name  string
-		value []byte
-		sizes []int
-	}{
-		{"the card identifier (F0)", c.CardIdentifier, []int{0, 21}},
-		{"the container version (F1)", c.ContainerVersion, []int{0, 1}},
-		{"the grammar version (F2)", c.GrammarVersion, []int{0, 1}},
-		{"PKCS#15 (F4)", c.PKCS15, []int{0, 1}},
-		{"the access control rule table (F6)", c.AccessControlRuleTable, []int{0, 17}},
-	} {
-		if len(f.value) != f.sizes[0] && len(f.value) != f.sizes[1] {
-			return nil, fmt.Errorf("%w: %s of %d bytes, not %d or %d", ErrTooLong, f.name, len(f.value), f.sizes[0], f.sizes[1])
+func (c CapabilityContainer) MarshalBinary() ([]byte, error) {
+	for _, f := range capabilitySizes(c) {
+		if len(f.value) != 0 && len(f.value) != f.size {
+			return nil, errorf("%w: %s of %d bytes, not 0 or %d", ErrLength, f.name, len(f.value), f.size)
 		}
 	}
 	if err := limit("the applications CardURL (F3)", c.ApplicationsCardURL, 128); err != nil {
 		return nil, err
 	}
-	return tlv.Marshal(wire.CapabilityContainer{
+	return marshalTLV(wire.CapabilityContainer{
 		CardIdentifier:         orEmpty(c.CardIdentifier),
 		ContainerVersion:       orEmpty(c.ContainerVersion),
 		GrammarVersion:         orEmpty(c.GrammarVersion),
@@ -81,11 +80,12 @@ func (c CapabilityContainer) MarshalBinary() ([]byte, error) { //nolint:gocritic
 	})
 }
 
-// UnmarshalBinary reads the elements of table 9.
+// UnmarshalBinary reads the elements of table 9. One that leaves the data
+// model number out is read as far as it goes, and [Conformance] says how.
 func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 	var w wire.CapabilityContainer
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*c = CapabilityContainer{
 		CardIdentifier:         clone(w.CardIdentifier),
@@ -95,27 +95,56 @@ func (c *CapabilityContainer) UnmarshalBinary(value []byte) error {
 		PKCS15:                 clone(w.PKCS15),
 		AccessControlRuleTable: clone(w.AccessControlRuleTable),
 	}
-	check := conformance{object: ObjectCapability}
-	check.require("the registered data model number (F5)", w.DataModel)
+	for _, f := range capabilitySizes(*c) {
+		if len(f.value) != 0 && len(f.value) != f.size {
+			c.notef("%s is %d bytes, not %d", f.name, len(f.value), f.size)
+		}
+	}
+	c.noteLength("the applications CardURL (F3)", c.ApplicationsCardURL, 128)
+	c.require("the registered data model number (F5)", w.DataModel)
 	if len(w.DataModel) == 1 {
 		c.DataModel = w.DataModel[0]
 	} else if w.DataModel != nil {
-		check.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
+		c.notef("the registered data model number (F5) is %d bytes, not 1", len(w.DataModel))
 	}
-	return check.err()
+	return nil
 }
 
-// clone is b's copy, or nil for an element of no value.
+// capabilitySizes are the elements of table 9 of a fixed size, which each
+// has where it is not empty: refused to write otherwise, and noted where
+// read.
+func capabilitySizes(c CapabilityContainer) []struct {
+	name  string
+	value []byte
+	size  int
+} {
+	return []struct {
+		name  string
+		value []byte
+		size  int
+	}{
+		{"the card identifier (F0)", c.CardIdentifier, 21},
+		{"the container version (F1)", c.ContainerVersion, 1},
+		{"the grammar version (F2)", c.GrammarVersion, 1},
+		{"PKCS#15 (F4)", c.PKCS15, 1},
+		{"the access control rule table (F6)", c.AccessControlRuleTable, 17},
+	}
+}
+
+// clone is a data element's copy, or nil for one of no value, as for an
+// element that is not there. Elsewhere a copy is bytes.Clone's.
 func clone(b []byte) []byte {
 	if len(b) == 0 {
 		return nil
 	}
-	return append([]byte(nil), b...)
+	return bytes.Clone(b)
 }
 
 // PrintedInformation is what is printed on the card, SP 800-73-5 part 1 table
 // 15. The card releases it only after the PIN is verified.
 type PrintedInformation struct {
+	conformance // how it departs from part 1, as it was read
+
 	Name                     string    // 01: up to 125 bytes
 	EmployeeAffiliation      string    // 02: up to 20
 	Expiry                   time.Time // 04: the date, YYYYMMMDD on the card
@@ -126,26 +155,20 @@ type PrintedInformation struct {
 }
 
 // Tag is the Printed Information's.
-func (PrintedInformation) Tag() tlv.Tag { return ObjectPrintedInformation }
+func (PrintedInformation) Tag() Tag { return ObjectPrintedInformation }
 
-// MarshalBinary writes the elements of table 15.
+// MarshalBinary writes the elements of table 15. One without an expiry
+// date fails, since the element is mandatory.
 func (p PrintedInformation) MarshalBinary() ([]byte, error) {
-	for _, f := range []struct {
-		name, value string
-		most        int
-	}{
-		{"the name (01)", p.Name, 125},
-		{"the employee affiliation (02)", p.EmployeeAffiliation, 20},
-		{"the agency card serial number (05)", p.AgencyCardSerialNumber, 20},
-		{"the issuer identification (06)", p.IssuerIdentification, 15},
-		{"the organization affiliation (07)", p.OrganizationAffiliation1, 20},
-		{"the organization affiliation (08)", p.OrganizationAffiliation2, 20},
-	} {
+	if p.Expiry.IsZero() {
+		return nil, errorf("printed information without its expiration date")
+	}
+	for _, f := range printedLimits(p) {
 		if err := limit(f.name, []byte(f.value), f.most); err != nil {
 			return nil, err
 		}
 	}
-	return tlv.Marshal(wire.PrintedInformation{
+	return marshalTLV(wire.PrintedInformation{
 		Name:                     orEmpty([]byte(p.Name)),
 		EmployeeAffiliation:      orEmpty([]byte(p.EmployeeAffiliation)),
 		Expiry:                   []byte(strings.ToUpper(p.Expiry.Format(wire.PrintedExpiryLayout))),
@@ -155,6 +178,25 @@ func (p PrintedInformation) MarshalBinary() ([]byte, error) {
 		OrganizationAffiliation2: optionalText(p.OrganizationAffiliation2),
 		ErrorDetection:           empty,
 	})
+}
+
+// printedLimits are the text elements of table 15, each with the most
+// bytes it may hold: refused to write beyond it, and noted where read.
+func printedLimits(p PrintedInformation) []struct {
+	name, value string
+	most        int
+} {
+	return []struct {
+		name, value string
+		most        int
+	}{
+		{"the name (01)", p.Name, 125},
+		{"the employee affiliation (02)", p.EmployeeAffiliation, 20},
+		{"the agency card serial number (05)", p.AgencyCardSerialNumber, 20},
+		{"the issuer identification (06)", p.IssuerIdentification, 15},
+		{"the organization affiliation (07)", p.OrganizationAffiliation1, 20},
+		{"the organization affiliation (08)", p.OrganizationAffiliation2, 20},
+	}
 }
 
 // optionalText is an optional element of s, or none where s is empty.
@@ -167,11 +209,11 @@ func optionalText(s string) []byte {
 
 // UnmarshalBinary reads the elements of table 15. One that leaves a
 // mandatory element out, or holds a date that is not YYYYMMMDD, is read as
-// far as it goes, with an error matching ErrNonconformant.
+// far as it goes, and [Conformance] says how.
 func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 	var w wire.PrintedInformation
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*p = PrintedInformation{
 		Name:                     string(w.Name),
@@ -181,31 +223,33 @@ func (p *PrintedInformation) UnmarshalBinary(value []byte) error {
 		OrganizationAffiliation1: string(w.OrganizationAffiliation1),
 		OrganizationAffiliation2: string(w.OrganizationAffiliation2),
 	}
-	check := conformance{object: ObjectPrintedInformation}
-	check.require("the name (01)", w.Name)
-	check.require("the employee affiliation (02)", w.EmployeeAffiliation)
-	check.require("the expiration date (04)", w.Expiry)
-	check.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
-	check.require("the issuer identification (06)", w.IssuerIdentification)
+	p.require("the name (01)", w.Name)
+	p.require("the employee affiliation (02)", w.EmployeeAffiliation)
+	p.require("the expiration date (04)", w.Expiry)
+	p.require("the agency card serial number (05)", w.AgencyCardSerialNumber)
+	p.require("the issuer identification (06)", w.IssuerIdentification)
+	for _, f := range printedLimits(*p) {
+		p.noteLength(f.name, []byte(f.value), f.most)
+	}
 	if w.Expiry != nil {
 		expiry, err := parsePrintedDate(string(w.Expiry))
 		if err != nil {
-			check.notef("%v", err)
+			p.notef("%v", err)
 		}
 		p.Expiry = expiry
 	}
-	return check.err()
+	return nil
 }
 
 // parsePrintedDate reads a date as YYYYMMMDD, such as 2030JAN01.
 func parsePrintedDate(s string) (time.Time, error) {
 	if len(s) != len(wire.PrintedExpiryLayout) {
-		return time.Time{}, fmt.Errorf("the expiration date %q is not YYYYMMMDD", s)
+		return time.Time{}, errorf("the expiration date %q is not YYYYMMMDD", s)
 	}
 	// time.Parse takes the month as Jan, the card holds JAN.
 	t, err := time.Parse(wire.PrintedExpiryLayout, s[:4]+s[4:5]+strings.ToLower(s[5:7])+s[7:])
 	if err != nil {
-		return time.Time{}, fmt.Errorf("the expiration date %q is not YYYYMMMDD", s)
+		return time.Time{}, errorf("the expiration date %q is not YYYYMMMDD", s)
 	}
 	return t, nil
 }
@@ -214,13 +258,15 @@ func parsePrintedDate(s string) (time.Time, error) {
 // retired key management keys the card holds, with their certificates on the
 // card or elsewhere.
 type KeyHistory struct {
+	conformance // how it departs from part 1, as it was read
+
 	OnCardCerts    int    // C1: keys whose certificates are on the card
 	OffCardCerts   int    // C2: keys whose certificates are not
 	OffCardCertURL string // F3: where those are; there if OffCardCerts is not 0
 }
 
 // Tag is the Key History Object's.
-func (KeyHistory) Tag() tlv.Tag { return ObjectKeyHistory }
+func (KeyHistory) Tag() Tag { return ObjectKeyHistory }
 
 // MarshalBinary writes the elements of table 20, checking footnote 25: a URL
 // where some certificates are off the card, and none where the card holds no
@@ -228,16 +274,16 @@ func (KeyHistory) Tag() tlv.Tag { return ObjectKeyHistory }
 func (k KeyHistory) MarshalBinary() ([]byte, error) {
 	switch {
 	case k.OnCardCerts < 0 || k.OffCardCerts < 0 || k.OnCardCerts+k.OffCardCerts > lastRetired-firstRetired+1:
-		return nil, fmt.Errorf("piv: key history of %d and %d keys; the card has 20 retired slots", k.OnCardCerts, k.OffCardCerts)
+		return nil, errorf("key history of %d and %d keys; the card has 20 retired slots", k.OnCardCerts, k.OffCardCerts)
 	case k.OffCardCerts > 0 && k.OffCardCertURL == "":
-		return nil, errors.New("piv: key history with certificates off the card, and no URL for them")
+		return nil, errorf("key history with certificates off the card, and no URL for them")
 	case k.OnCardCerts == 0 && k.OffCardCerts == 0 && k.OffCardCertURL != "":
-		return nil, errors.New("piv: key history with a URL, and no keys")
+		return nil, errorf("key history with a URL, and no keys")
 	}
 	if err := limit("the off-card certificate URL (F3)", []byte(k.OffCardCertURL), 118); err != nil {
 		return nil, err
 	}
-	return tlv.Marshal(wire.KeyHistory{
+	return marshalTLV(wire.KeyHistory{
 		OnCardCerts:    []byte{byte(k.OnCardCerts)},  //nolint:gosec // checked above
 		OffCardCerts:   []byte{byte(k.OffCardCerts)}, //nolint:gosec // checked above
 		OffCardCertURL: k.OffCardCertURL,
@@ -245,14 +291,15 @@ func (k KeyHistory) MarshalBinary() ([]byte, error) {
 	})
 }
 
-// UnmarshalBinary reads the elements of table 20.
+// UnmarshalBinary reads the elements of table 20. One that leaves a count
+// out is read as far as it goes, and [Conformance] says how.
 func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	var w wire.KeyHistory
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*k = KeyHistory{OffCardCertURL: w.OffCardCertURL}
-	check := conformance{object: ObjectKeyHistory}
+	k.noteLength("the off-card certificate URL (F3)", []byte(w.OffCardCertURL), 118)
 	for _, f := range []struct {
 		name    string
 		element []byte
@@ -263,58 +310,12 @@ func (k *KeyHistory) UnmarshalBinary(value []byte) error {
 	} {
 		switch {
 		case f.element == nil:
-			check.require(f.name, nil)
+			k.require(f.name, nil)
 		case len(f.element) != 1:
-			check.notef("%s is %d bytes, not 1", f.name, len(f.element))
+			k.notef("%s is %d bytes, not 1", f.name, len(f.element))
 		default:
 			*f.into = int(f.element[0])
 		}
-	}
-	return check.err()
-}
-
-// DataGroup maps a data group of the LDS Security Object to the PIV data
-// object it hashes, by its container ID, SP 800-73-5 part 1 §3.1.7.
-type DataGroup struct {
-	Number    byte
-	Container uint16
-}
-
-// SecurityObject is the Security Object, SP 800-73-5 part 1 table 13: which
-// objects the LDS Security Object hashes, and that signed object.
-type SecurityObject struct {
-	Mapping    []DataGroup
-	SignedData []byte // BB: a CMS SignedData of ICAO 9303 part 10's LDS Security Object
-}
-
-// Tag is the Security Object's.
-func (SecurityObject) Tag() tlv.Tag { return ObjectSecurityObject }
-
-// MarshalBinary writes the elements of table 13.
-func (s SecurityObject) MarshalBinary() ([]byte, error) {
-	mapping := make([]byte, 0, 3*len(s.Mapping))
-	for _, g := range s.Mapping {
-		mapping = binary.BigEndian.AppendUint16(append(mapping, g.Number), g.Container)
-	}
-	if err := limit("the mapping (BA)", mapping, 30); err != nil {
-		return nil, err
-	}
-	return tlv.Marshal(wire.SecurityObject{Mapping: mapping, SignedData: s.SignedData, ErrorDetection: empty})
-}
-
-// UnmarshalBinary reads the elements of table 13.
-func (s *SecurityObject) UnmarshalBinary(value []byte) error {
-	var w wire.SecurityObject
-	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
-	}
-	if len(w.Mapping)%3 != 0 {
-		return fmt.Errorf("a mapping of %d bytes, not three for each object", len(w.Mapping))
-	}
-	*s = SecurityObject{SignedData: clone(w.SignedData)}
-	for g := range len(w.Mapping) / 3 {
-		b := w.Mapping[3*g:]
-		s.Mapping = append(s.Mapping, DataGroup{Number: b[0], Container: binary.BigEndian.Uint16(b[1:3])})
 	}
 	return nil
 }
@@ -328,21 +329,21 @@ type BiometricGroup struct {
 }
 
 // Tag is the BIT Group Template's.
-func (BiometricGroup) Tag() tlv.Tag { return ObjectBiometricGroup }
+func (BiometricGroup) Tag() Tag { return ObjectBiometricGroup }
 
 // MarshalBinary writes the elements of table 42.
 func (g BiometricGroup) MarshalBinary() ([]byte, error) {
 	if len(g.BITs) < 1 || len(g.BITs) > 2 {
-		return nil, fmt.Errorf("piv: a BIT group of %d BITs, not one or two", len(g.BITs))
+		return nil, errorf("a BIT group of %d BITs, not one or two", len(g.BITs))
 	}
-	return tlv.Marshal(wire.BiometricGroup{Fingers: g.Fingers, BITs: g.BITs})
+	return marshalTLV(wire.BiometricGroup{Fingers: g.Fingers, BITs: g.BITs})
 }
 
 // UnmarshalBinary reads the elements of table 42.
 func (g *BiometricGroup) UnmarshalBinary(value []byte) error {
 	var w wire.BiometricGroup
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	*g = BiometricGroup{Fingers: w.Fingers}
 	for _, b := range w.BITs {
@@ -361,15 +362,15 @@ type SecureMessagingSigner struct {
 }
 
 // Tag is the Secure Messaging Certificate Signer's.
-func (SecureMessagingSigner) Tag() tlv.Tag { return ObjectSecureMessagingSigner }
+func (SecureMessagingSigner) Tag() Tag { return ObjectSecureMessagingSigner }
 
 // MarshalBinary writes the elements of table 43, the certificate
 // uncompressed.
 func (s SecureMessagingSigner) MarshalBinary() ([]byte, error) {
 	if s.Certificate == nil {
-		return nil, errors.New("piv: a secure messaging signer without its certificate")
+		return nil, errorf("a secure messaging signer without its certificate")
 	}
-	return tlv.Marshal(wire.SecureMessagingSigner{Certificate: s.Certificate.Raw, IntermediateCVC: s.IntermediateCVC, ErrorDetection: empty})
+	return marshalTLV(wire.SecureMessagingSigner{Certificate: s.Certificate.Raw, IntermediateCVC: s.IntermediateCVC, ErrorDetection: empty})
 }
 
 // UnmarshalBinary reads the elements of table 43, inflating a compressed
@@ -377,11 +378,11 @@ func (s SecureMessagingSigner) MarshalBinary() ([]byte, error) {
 func (s *SecureMessagingSigner) UnmarshalBinary(value []byte) error {
 	var w wire.SecureMessagingSigner
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
-	cert, err := certificateOf(w.Certificate, w.CertInfo)
+	cert, err := certificateOf(w.Certificate, w.CertInfo&wire.CertInfoCompressed != 0)
 	if err != nil {
-		return err
+		return errorf("the certificate: %w", err)
 	}
 	*s = SecureMessagingSigner{Certificate: cert, IntermediateCVC: clone(w.IntermediateCVC)}
 	return nil
@@ -395,24 +396,24 @@ type PairingCode struct {
 }
 
 // Tag is the Pairing Code Reference Data Container's.
-func (PairingCode) Tag() tlv.Tag { return ObjectPairingCode }
+func (PairingCode) Tag() Tag { return ObjectPairingCode }
 
 // MarshalBinary writes the element of table 44.
 func (p PairingCode) MarshalBinary() ([]byte, error) {
 	if !pairingCode(p.Code) {
-		return nil, fmt.Errorf("%w: a pairing code is eight ASCII digits", ErrReferenceData)
+		return nil, errorf("%w: a pairing code is eight ASCII digits", ErrReferenceData)
 	}
-	return tlv.Marshal(wire.PairingCode{Code: p.Code, ErrorDetection: empty})
+	return marshalTLV(wire.PairingCode{Code: p.Code, ErrorDetection: empty})
 }
 
 // UnmarshalBinary reads the element of table 44.
 func (p *PairingCode) UnmarshalBinary(value []byte) error {
 	var w wire.PairingCode
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return err
+		return errorf("%w", err)
 	}
 	if !pairingCode(w.Code) {
-		return fmt.Errorf("a pairing code of %q, not eight ASCII digits", w.Code)
+		return errorf("a pairing code of %q, not eight ASCII digits", w.Code)
 	}
 	*p = PairingCode{Code: w.Code}
 	return nil
@@ -421,15 +422,7 @@ func (p *PairingCode) UnmarshalBinary(value []byte) error {
 // pairingCode reports whether s is a pairing code: eight ASCII digits, SP
 // 800-73-5 part 2 §2.4.3.
 func pairingCode(s string) bool {
-	if len(s) != 8 {
-		return false
-	}
-	for _, d := range []byte(s) {
-		if d < '0' || d > '9' {
-			return false
-		}
-	}
-	return true
+	return len(s) == lengthPairingCode && digits([]byte(s))
 }
 
 // Fingerprints is the Cardholder Fingerprints object, SP 800-73-5 part 1
@@ -450,13 +443,13 @@ type IrisImages struct {
 }
 
 // Tag is the Cardholder Fingerprints object's.
-func (Fingerprints) Tag() tlv.Tag { return ObjectFingerprints }
+func (Fingerprints) Tag() Tag { return ObjectFingerprints }
 
 // Tag is the Cardholder Facial Image object's.
-func (FacialImage) Tag() tlv.Tag { return ObjectFacialImage }
+func (FacialImage) Tag() Tag { return ObjectFacialImage }
 
 // Tag is the Cardholder Iris Images object's.
-func (IrisImages) Tag() tlv.Tag { return ObjectIrisImages }
+func (IrisImages) Tag() Tag { return ObjectIrisImages }
 
 // MarshalBinary writes the record.
 func (f Fingerprints) MarshalBinary() ([]byte, error) { return marshalBiometric(f.Record) }
@@ -486,13 +479,13 @@ func (i *IrisImages) UnmarshalBinary(value []byte) (err error) {
 }
 
 func marshalBiometric(record []byte) ([]byte, error) {
-	return tlv.Marshal(wire.Biometric{Record: orEmpty(record), ErrorDetection: empty})
+	return marshalTLV(wire.Biometric{Record: orEmpty(record), ErrorDetection: empty})
 }
 
 func unmarshalBiometric(value []byte) ([]byte, error) {
 	var w wire.Biometric
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return nil, errorf("%w", err)
 	}
 	return clone(w.Record), nil
 }

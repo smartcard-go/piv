@@ -1,9 +1,6 @@
 OSES := darwin linux windows
 
-.PHONY: generate vet test bench cover fuzz vuln licenses notices lint tidy release
-
-generate:
-	go generate ./...
+.PHONY: vet test bench cover fuzz vuln licenses notices lint tidy release
 
 # vet each platform the module is used on, as its callers' builds will.
 vet:
@@ -20,12 +17,12 @@ cover:
 
 # Each parser of what a card sends back, for FUZZTIME (a minute by default).
 FUZZTIME ?= 1m
+# Run every fuzz test of every package, each for FUZZTIME.
 fuzz:
-	@for f in FuzzParseApplication FuzzParseCertificate FuzzParseCHUID FuzzParseDiscovery; do \
-		go test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) . || exit 1; \
-	done
-	@for f in FuzzParse FuzzParseRecords; do \
-		go test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) ./biometric || exit 1; \
+	@for pkg in $$(go list ./...); do \
+		for f in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+			go test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) $$pkg || exit 1; \
+		done; \
 	done
 
 # Needs the network, for the vulnerability database.
