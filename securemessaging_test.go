@@ -2,6 +2,7 @@ package piv_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -18,10 +19,10 @@ import (
 	"github.com/smartcard-go/piv/pivtest"
 )
 
-func trusting(root *x509.Certificate) piv.SecureMessagingOptions {
+func trusting(root *x509.Certificate) *piv.SecureMessagingOptions {
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	return piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: roots}}
+	return &piv.SecureMessagingOptions{Verify: x509.VerifyOptions{Roots: roots}}
 }
 
 func secured(t *testing.T, card *pivtest.Card, root *x509.Certificate) *piv.SecureSession {
@@ -68,13 +69,13 @@ func TestSecureMessaging(t *testing.T) {
 			if !got.Equal(cert) {
 				t.Error("the certificate read under secure messaging is not the card's")
 			}
-			if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+			if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 				t.Fatal(err)
 			}
 			if !card.Verified(piv.ApplicationPIN) {
 				t.Error("the PIN verified under secure messaging is not verified")
 			}
-			if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("654321")); !errors.Is(err, iso7816.ErrVerificationFailed) {
+			if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("654321")); !errors.Is(err, iso7816.ErrVerificationFailed) {
 				t.Errorf("a wrong PIN: %v", err)
 			}
 			if s.Err() != nil || !card.SecureMessaging() {
@@ -90,10 +91,11 @@ func TestSecureMessagingChecksTheSigner(t *testing.T) {
 	other := pivtest.NewCard().SetUpSecureMessaging(piv.CipherSuite2, false)
 
 	c := selected(t, card)
-	if _, err := c.SecureMessaging(t.Context(), trusting(other)); !errors.Is(err, piv.ErrSecureMessaging) {
-		t.Errorf("a signer under another root: %v", err)
+	_, err := c.SecureMessaging(t.Context(), trusting(other))
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok || !errors.Is(err, piv.ErrSecureMessaging) {
+		t.Errorf("a signer under another root: %v, want ErrSecureMessaging and x509's UnknownAuthorityError", err)
 	}
-	s, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{SignerTrusted: true})
+	s, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{SignerTrusted: true})
 	if err != nil {
 		t.Fatalf("a signer trusted: %v", err)
 	}
@@ -117,10 +119,20 @@ func TestSecureMessagingChecksTheCVC(t *testing.T) {
 	if _, err := selected(t, stranger).SecureMessaging(t.Context(), opts); !errors.Is(err, piv.ErrSecureMessaging) {
 		t.Errorf("a CVC its signer did not sign: %v", err)
 	}
+
+	// An intermediate CVC that is none: what ParseCVC says of it stays in
+	// the chain.
+	bad := *signer
+	bad.IntermediateCVC = []byte{0x01, 0x02, 0x03}
+	opts.Signer = &bad
+	_, err = selected(t, card).SecureMessaging(t.Context(), opts)
+	if !errors.Is(err, piv.ErrSecureMessaging) || !errors.Is(err, piv.ErrCVC) {
+		t.Errorf("a malformed intermediate CVC: %v, want ErrSecureMessaging and ErrCVC", err)
+	}
 }
 
 func TestSecureMessagingNeedsASuite(t *testing.T) {
-	if _, err := selected(t, pivtest.NewCard()).SecureMessaging(t.Context(), piv.SecureMessagingOptions{}); !errors.Is(err, piv.ErrSecureMessaging) {
+	if _, err := selected(t, pivtest.NewCard()).SecureMessaging(t.Context(), nil); !errors.Is(err, piv.ErrSecureMessaging) {
 		t.Errorf("a card without a cipher suite: %v", err)
 	}
 }
@@ -133,7 +145,7 @@ func TestGenerateTheSecureMessagingKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{SignerTrusted: true}); err == nil {
+	if _, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{SignerTrusted: true}); err == nil {
 		t.Error("a key without its CVC established a session")
 	}
 
@@ -151,7 +163,7 @@ func TestGenerateTheSecureMessagingKey(t *testing.T) {
 	cert := certificate(t, "content signer")
 	cert.PublicKey, cert.SubjectKeyId = &signer.PublicKey, ski[:]
 	_ = root
-	s, err := c.SecureMessaging(t.Context(), piv.SecureMessagingOptions{
+	s, err := c.SecureMessaging(t.Context(), &piv.SecureMessagingOptions{
 		Suite: piv.CipherSuite7, Signer: &piv.SecureMessagingSigner{Certificate: cert}, SignerTrusted: true,
 	})
 	if err != nil {
@@ -205,7 +217,7 @@ func TestTheVirtualContactInterface(t *testing.T) {
 	card := pivtest.NewCard()
 	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
 	card.SetPairingCode("12345678", true)
-	card.Set(piv.PrintedInformation{Name: "Test Card"})
+	card.Set(piv.PrintedInformation{Name: "Test Card", Expiry: time.Now().AddDate(1, 0, 0)})
 	card.SetContactless(true)
 	ctx := t.Context()
 
@@ -213,31 +225,31 @@ func TestTheVirtualContactInterface(t *testing.T) {
 	if _, err := c.Get[piv.Discovery](ctx); err != nil {
 		t.Fatalf("the Discovery Object, always contactless: %v", err)
 	}
-	if err := c.Verify(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := c.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the PIN contactless, in the clear: %v", err)
 	}
-	if err := c.Verify(ctx, piv.PairingCodeReference, []byte("12345678")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := c.VerifyPIN(ctx, piv.PairingCodeReference, []byte("12345678")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the pairing code in the clear: %v", err)
 	}
 
 	s := secured(t, card, root)
-	if err := s.Verify(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+	if err := s.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
 		t.Errorf("the PIN under secure messaging, not paired: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("87654321")); !errors.Is(err, iso7816.ErrAuthenticationFailed) {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("87654321")); !errors.Is(err, iso7816.ErrAuthenticationFailed) {
 		t.Errorf("a wrong pairing code: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("1234567")); !errors.Is(err, piv.ErrReferenceData) {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("1234567")); !errors.Is(err, piv.ErrReferenceData) {
 		t.Errorf("a pairing code of 7 digits: %v", err)
 	}
-	if err := s.Verify(ctx, piv.PairingCodeReference, []byte("12345678")); err != nil {
+	if err := s.VerifyPIN(ctx, piv.PairingCodeReference, []byte("12345678")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Verify(ctx, piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := s.VerifyPIN(ctx, piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatalf("the PIN over the VCI: %v", err)
 	}
 	p, err := s.Get[piv.PrintedInformation](ctx)
-	if err != nil && !errors.Is(err, piv.ErrNonconformant) {
+	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Name != "Test Card" {
@@ -261,7 +273,7 @@ func TestTheVCIWithoutAPairingCode(t *testing.T) {
 	if !d.VCI || !d.VCIWithoutPairingCode {
 		t.Errorf("the Discovery Object: %+v", d)
 	}
-	if err := s.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := s.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Errorf("the PIN under secure messaging, no pairing code needed: %v", err)
 	}
 }
@@ -271,7 +283,7 @@ func TestOnCardComparison(t *testing.T) {
 	card := pivtest.NewCard()
 	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
 	card.SetFinger(piv.PrimaryFingerOCC, minutiae, 5, 12, 60)
-	card.Set(piv.PrintedInformation{Name: "Test Card"})
+	card.Set(piv.PrintedInformation{Name: "Test Card", Expiry: time.Now().AddDate(1, 0, 0)})
 	ctx := t.Context()
 
 	c := selected(t, card)
@@ -295,7 +307,7 @@ func TestOnCardComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "PIN or OCC": the printed information, not the facial image.
-	if _, err := c.Get[piv.PrintedInformation](ctx); err != nil && !errors.Is(err, piv.ErrNonconformant) {
+	if _, err := c.Get[piv.PrintedInformation](ctx); err != nil {
 		t.Errorf("printed information after OCC: %v", err)
 	}
 
@@ -306,7 +318,7 @@ func TestOnCardComparison(t *testing.T) {
 	if err := secured(t, card, root).VerifyFinger(ctx, piv.PrimaryFingerOCC, minutiae); err != nil {
 		t.Errorf("a finger contactless, under secure messaging: %v", err)
 	}
-	if err := c.Verify(ctx, piv.PrimaryFingerOCC, minutiae); err == nil {
+	if err := c.VerifyPIN(ctx, piv.PrimaryFingerOCC, minutiae); err == nil {
 		t.Error("Verify took a finger")
 	}
 }
@@ -315,7 +327,7 @@ func TestContactlessRefusesManagement(t *testing.T) {
 	card := pivtest.NewCard()
 	card.SetContactless(true)
 	c := selected(t, card)
-	if err := c.ResetRetryCounter(t.Context(), []byte("12345678"), []byte("123456")); !errors.Is(err, iso7816.ErrFunctionNotSupported) {
+	if err := c.UnblockPIN(t.Context(), []byte("12345678"), []byte("123456")); !errors.Is(err, iso7816.ErrFunctionNotSupported) {
 		t.Errorf("RESET RETRY COUNTER contactless: %v", err)
 	}
 	if err := c.AuthenticateAdministrator(t.Context(), piv.AES128, pivtest.DefaultAdministrationKey); err == nil {
@@ -336,5 +348,33 @@ func TestSecureMessagingAgainReplacesTheSession(t *testing.T) {
 	}
 	if _, err := first.Discovery(t.Context()); err == nil {
 		t.Error("the old session goes on, its keys replaced")
+	}
+}
+
+// transmitFunc is a Transmitter of a type Go cannot compare.
+type transmitFunc func(context.Context, []byte) ([]byte, error)
+
+func (f transmitFunc) Transmit(ctx context.Context, command []byte) ([]byte, error) {
+	return f(ctx, command)
+}
+
+// A Transmitter need not be comparable: a func type is one.
+func TestSecureMessagingOverAFuncTransmitter(t *testing.T) {
+	card := pivtest.NewCard()
+	root := card.SetUpSecureMessaging(piv.CipherSuite2, false)
+	c, err := piv.Select(t.Context(), transmitFunc(card.Transmit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.SecureMessaging(t.Context(), trusting(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SecureMessaging(t.Context(), trusting(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Discovery(t.Context()); err != nil {
+		t.Errorf("the session: %v", err)
 	}
 }

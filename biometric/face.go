@@ -1,6 +1,7 @@
 package biometric
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 )
@@ -105,15 +106,18 @@ func ParseFacial(b []byte) (*Facial, error) {
 		return nil, fmt.Errorf("%w: a facial record of %d bytes", ErrMalformed, len(b))
 	case h.Format != formatFacial || h.Version != versionFacial:
 		return nil, fmt.Errorf("%w: a record of format %q, version %q, not INCITS 385-2004", ErrMalformed, h.Format[:], h.Version[:])
-	case int(h.Length) != len(b):
+	case uint64(h.Length) != uint64(len(b)):
 		return nil, fmt.Errorf("%w: a record of %d bytes that says %d", ErrMalformed, len(b), h.Length)
 	}
 	f := &Facial{}
 	b = b[n:]
 	for range h.Images {
 		var info facialInformation
-		if _, err := binary.Decode(b, binary.BigEndian, &info); err != nil || int(info.BlockLength) > len(b) {
+		if _, err := binary.Decode(b, binary.BigEndian, &info); err != nil || uint64(info.BlockLength) > uint64(len(b)) {
 			return nil, fmt.Errorf("%w: a facial image is cut short", ErrMalformed)
+		}
+		if uint64(info.BlockLength) < uint64(binary.Size(info)) {
+			return nil, fmt.Errorf("%w: a facial image block of %d bytes, shorter than its own information", ErrMalformed, info.BlockLength)
 		}
 		block, rest := b[:info.BlockLength], b[info.BlockLength:]
 		img, err := parseFacialImage(block, info)
@@ -154,22 +158,31 @@ func parseFacialImage(block []byte, info facialInformation) (FacialImage, error)
 	img.Width, img.Height = ii.Width, ii.Height
 	img.ColorSpace, img.SourceType = ii.ColorSpace, ii.SourceType
 	img.DeviceType, img.Quality = ii.DeviceType, ii.Quality
-	img.Image = append([]byte(nil), b[n:]...)
+	img.Image = bytes.Clone(b[n:])
 	return img, nil
 }
 
 // MarshalBinary writes the record.
 func (f *Facial) MarshalBinary() ([]byte, error) {
+	if len(f.Images) > 0xFFFF {
+		return nil, fmt.Errorf("%w: %d facial images, at most 65535", ErrMalformed, len(f.Images))
+	}
 	var body []byte
 	for _, img := range f.Images {
+		if len(img.FeaturePoints) > 0xFFFF {
+			return nil, fmt.Errorf("%w: %d feature points, at most 65535", ErrMalformed, len(img.FeaturePoints))
+		}
 		info := facialInformation{
-			FeaturePoints: uint16(len(img.FeaturePoints)), //nolint:gosec // few
+			FeaturePoints: uint16(len(img.FeaturePoints)),
 			Gender:        img.Gender, EyeColor: img.EyeColor, HairColor: img.HairColor,
 			FeatureMask: img.FeatureMask, Expression: img.Expression,
 			Pose: img.Pose, PoseUncertainty: img.PoseUncertainty,
 		}
-		length := binary.Size(info) + len(img.FeaturePoints)*binary.Size(featurePoint{}) + binary.Size(imageInformation{}) + len(img.Image)
-		info.BlockLength = uint32(length) //nolint:gosec // within a card's container
+		length := uint64(binary.Size(info)) + uint64(len(img.FeaturePoints))*uint64(binary.Size(featurePoint{})) + uint64(binary.Size(imageInformation{})) + uint64(len(img.Image))
+		if length > 0xFFFFFFFF {
+			return nil, fmt.Errorf("%w: facial image block of %d bytes", ErrMalformed, length)
+		}
+		info.BlockLength = uint32(length)
 		var err error
 		if body, err = binary.Append(body, binary.BigEndian, info); err != nil {
 			return nil, err
@@ -187,8 +200,12 @@ func (f *Facial) MarshalBinary() ([]byte, error) {
 		}
 		body = append(body, img.Image...)
 	}
-	h := facialHeader{Format: formatFacial, Version: versionFacial, Images: uint16(len(f.Images))} //nolint:gosec // few
-	h.Length = uint32(binary.Size(h) + len(body))                                                  //nolint:gosec // within a card's container
+	h := facialHeader{Format: formatFacial, Version: versionFacial, Images: uint16(len(f.Images))}
+	total := uint64(binary.Size(h)) + uint64(len(body))
+	if total > 0xFFFFFFFF {
+		return nil, fmt.Errorf("%w: facial record of %d bytes", ErrMalformed, total)
+	}
+	h.Length = uint32(total)
 	b, err := binary.Append(nil, binary.BigEndian, h)
 	return append(b, body...), err
 }

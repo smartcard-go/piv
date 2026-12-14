@@ -95,7 +95,15 @@ func (c *Card) generalAuthenticate(cmd iso7816.Command) []byte {
 		return c.authenticateAdministrator(cmd)
 	case c.contactless && piv.Slot(cmd.P2) != piv.SlotCardAuthentication && !c.vci():
 		return status(iso7816.ErrSecurityNotSatisfied)
+	case piv.Slot(cmd.P2) == piv.SlotCardAuthentication && c.symCAK != nil && piv.Algorithm(cmd.P1) == c.symCAKAlg:
+		return c.authenticateCard(cmd)
 	}
+	return c.useKey(cmd)
+}
+
+// useKey answers GENERAL AUTHENTICATE with the asymmetric key in the slot P2
+// names: a challenge signed, or decrypted, or a point exponentiated.
+func (c *Card) useKey(cmd iso7816.Command) []byte {
 	s := piv.Slot(cmd.P2)
 	key, ok := c.keys[s]
 	if !ok {

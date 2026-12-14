@@ -13,9 +13,10 @@ import (
 	"crypto/sha512"
 	"encoding/asn1"
 	"errors"
-	"fmt"
 
 	"github.com/smartcard-go/iso7816/tlv"
+	"golang.org/x/crypto/cryptobyte"
+	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 )
 
 // CVC is a card verifiable certificate of SP 800-73-5 part 2 §4.1.5: the
@@ -62,19 +63,19 @@ const (
 
 // The elements of a CVC, tables 19 and 20, in the order they come.
 const (
-	tagCVC            tlv.Tag = 0x7F21
-	tagCVCProfile     tlv.Tag = 0x5F29
-	tagCVCIssuer      tlv.Tag = 0x42
-	tagCVCSubject     tlv.Tag = 0x5F20
-	tagCVCPublicKey   tlv.Tag = 0x7F49
-	tagCVCAlgorithm   tlv.Tag = 0x06
-	tagCVCPoint       tlv.Tag = 0x86
-	tagCVCRole        tlv.Tag = 0x5F4C
-	tagCVCSignature   tlv.Tag = 0x5F37
-	cvcProfile                = 0x80 // the credential profile identifier
-	cvcIssuerLength           = 8
-	cardSubjectLength         = 16 // the Card UUID
-	rootSubjectLength         = 8
+	tagCVC            Tag = 0x7F21
+	tagCVCProfile     Tag = 0x5F29
+	tagCVCIssuer      Tag = 0x42
+	tagCVCSubject     Tag = 0x5F20
+	tagCVCPublicKey   Tag = 0x7F49
+	tagCVCAlgorithm   Tag = 0x06
+	tagCVCPoint       Tag = 0x86
+	tagCVCRole        Tag = 0x5F4C
+	tagCVCSignature   Tag = 0x5F37
+	cvcProfile            = 0x80 // the credential profile identifier
+	cvcIssuerLength       = 8
+	cardSubjectLength     = 16 // the Card UUID
+	rootSubjectLength     = 8
 )
 
 var (
@@ -89,16 +90,7 @@ var (
 
 // ErrCVC is a card verifiable certificate that is not as SP 800-73-5 part 2
 // tables 19 and 20 lay it out, or whose signature does not verify.
-var ErrCVC = errors.New("piv: not a card verifiable certificate of SP 800-73-5")
-
-// digitalSignature is the DigitalSignature of tables 19 and 20.
-type digitalSignature struct {
-	Algorithm struct {
-		Algorithm  asn1.ObjectIdentifier
-		Parameters asn1.RawValue `asn1:"optional"`
-	}
-	Value asn1.BitString
-}
+var ErrCVC = errors.New("not a card verifiable certificate of SP 800-73-5")
 
 // ParseCVC reads a CVC, 7F21 and all, its elements in the order tables 19
 // and 20 give them.
@@ -106,102 +98,136 @@ func ParseCVC(b []byte) (*CVC, error) {
 	outer, rest, err := tlv.Decode(b)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrCVC, err)
+		return nil, errorf("%w: %w", ErrCVC, err)
 	case outer.Tag != tagCVC:
-		return nil, fmt.Errorf("%w: a %v, not 7F21", ErrCVC, outer.Tag)
+		return nil, errorf("%w: a %v, not 7F21", ErrCVC, outer.Tag)
 	case len(rest) > 0:
-		return nil, fmt.Errorf("%w: %d bytes after it", ErrCVC, len(rest))
+		return nil, errorf("%w: %d bytes after it", ErrCVC, len(rest))
 	}
 	c := &CVC{Raw: bytes.Clone(b)}
-	body := outer.Value
-	next := func(want tlv.Tag) ([]byte, error) {
-		t, after, err := tlv.Decode(body)
-		if err != nil {
-			return nil, err
-		}
-		if t.Tag != want {
-			return nil, fmt.Errorf("a %v where %v comes", t.Tag, want)
-		}
-		body = after
-		return t.Value, nil
+	e := &cvcElements{all: outer.Value, rest: outer.Value}
+	if err := c.parse(e); err != nil {
+		return nil, errorf("%w: %w", ErrCVC, err)
 	}
-	if err := c.parse(next, func() { c.signed = bytes.Clone(outer.Value[:len(outer.Value)-len(body)]) }); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCVC, err)
-	}
-	if len(body) > 0 {
-		return nil, fmt.Errorf("%w: %d bytes after its signature", ErrCVC, len(body))
+	if len(e.rest) > 0 {
+		return nil, errorf("%w: %d bytes after its signature", ErrCVC, len(e.rest))
 	}
 	return c, nil
 }
 
-func (c *CVC) parse(next func(tlv.Tag) ([]byte, error), signedEnd func()) error {
-	profile, err := next(tagCVCProfile)
+// cvcElements are a CVC's elements, read one after another.
+type cvcElements struct{ all, rest []byte }
+
+// next reads the next element, whose tag is want.
+func (e *cvcElements) next(want Tag) ([]byte, error) {
+	t, rest, err := tlv.Decode(e.rest)
+	if err != nil {
+		return nil, err
+	}
+	if t.Tag != want {
+		return nil, errorf("a %v where %v comes", t.Tag, want)
+	}
+	e.rest = rest
+	return t.Value, nil
+}
+
+// read is the elements next has read.
+func (e *cvcElements) read() []byte { return e.all[:len(e.all)-len(e.rest)] }
+
+// parse reads c's elements from e: those the signature is over, then the
+// signature.
+func (c *CVC) parse(e *cvcElements) error {
+	profile, err := e.next(tagCVCProfile)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(profile, []byte{cvcProfile}) {
-		return fmt.Errorf("a credential profile identifier of %X, not 80", profile)
+		return errorf("a credential profile identifier of %X, not 80", profile)
 	}
-	issuer, err := next(tagCVCIssuer)
+	issuer, err := e.next(tagCVCIssuer)
 	if err != nil {
 		return err
 	}
 	if len(issuer) != cvcIssuerLength {
-		return fmt.Errorf("an issuer identification number of %d bytes, not 8", len(issuer))
+		return errorf("an issuer identification number of %d bytes, not 8", len(issuer))
 	}
 	c.IssuerID = [8]byte(issuer)
-	if c.SubjectID, err = next(tagCVCSubject); err != nil {
+	if c.SubjectID, err = e.next(tagCVCSubject); err != nil {
 		return err
 	}
 	c.SubjectID = bytes.Clone(c.SubjectID)
-	key, err := next(tagCVCPublicKey)
+	key, err := e.next(tagCVCPublicKey)
 	if err != nil {
 		return err
 	}
 	if c.PublicKey, err = parseCVCKey(key); err != nil {
 		return err
 	}
-	role, err := next(tagCVCRole)
+	role, err := e.next(tagCVCRole)
 	if err != nil {
 		return err
 	}
 	if len(role) != 1 {
-		return fmt.Errorf("a role identifier of %d bytes", len(role))
+		return errorf("a role identifier of %d bytes", len(role))
 	}
 	c.Role = role[0]
 	switch {
 	case c.Role == CVCRoleCard && len(c.SubjectID) != cardSubjectLength:
-		return fmt.Errorf("a subject identifier of %d bytes, not the Card UUID's 16", len(c.SubjectID))
+		return errorf("a subject identifier of %d bytes, not the Card UUID's 16", len(c.SubjectID))
 	case c.Role == CVCRoleRoot && len(c.SubjectID) != rootSubjectLength:
-		return fmt.Errorf("an intermediate CVC's subject identifier of %d bytes, not 8", len(c.SubjectID))
+		return errorf("an intermediate CVC's subject identifier of %d bytes, not 8", len(c.SubjectID))
 	case c.Role != CVCRoleCard && c.Role != CVCRoleRoot:
-		return fmt.Errorf("a role identifier of %02X, not 00 or 12", c.Role)
+		return errorf("a role identifier of %02X, not 00 or 12", c.Role)
 	}
-	signedEnd()
-	sig, err := next(tagCVCSignature)
+	c.signed = bytes.Clone(e.read())
+	sig, err := e.next(tagCVCSignature)
 	if err != nil {
 		return err
 	}
-	var ds digitalSignature
-	if rest, err := asn1.Unmarshal(sig, &ds); err != nil || len(rest) > 0 {
-		return errors.New("a DigitalSignature that is not one")
+	alg, hasNull, hasExtra, value, err := parseCVCDigitalSignature(sig)
+	if err != nil {
+		return err
 	}
-	c.SignatureAlgorithm, c.Signature = ds.Algorithm.Algorithm, ds.Value.RightAlign()
-	return c.checkAlgorithm(ds.Algorithm.Parameters)
+	c.SignatureAlgorithm, c.Signature = alg, value
+	return c.checkAlgorithm(hasNull, hasExtra)
+}
+
+func parseCVCDigitalSignature(sig []byte) (alg asn1.ObjectIdentifier, hasNull, hasExtra bool, value []byte, err error) {
+	in := cryptobyte.String(sig)
+	var outer, algSeq cryptobyte.String
+	var bits asn1.BitString
+	if !in.ReadASN1(&outer, cbasn1.SEQUENCE) || !in.Empty() {
+		return nil, false, false, nil, errors.New("a DigitalSignature that is not one")
+	}
+	if !outer.ReadASN1(&algSeq, cbasn1.SEQUENCE) || !algSeq.ReadASN1ObjectIdentifier(&alg) {
+		return nil, false, false, nil, errors.New("a DigitalSignature that is not one")
+	}
+	if !algSeq.Empty() {
+		var nullVal cryptobyte.String
+		if algSeq.ReadASN1(&nullVal, cbasn1.NULL) && nullVal.Empty() && algSeq.Empty() {
+			hasNull = true
+		} else {
+			hasExtra = true
+		}
+	}
+	if !outer.ReadASN1BitString(&bits) || !outer.Empty() || bits.BitLength%8 != 0 {
+		return nil, false, false, nil, errors.New("a DigitalSignature that is not one")
+	}
+	return alg, hasNull, hasExtra, bits.RightAlign(), nil
 }
 
 // checkAlgorithm checks the signature's algorithm is the role's, with the
 // parameters tables 19 and 20 give it: none for ECDSA, NULL for RSA.
-func (c *CVC) checkAlgorithm(params asn1.RawValue) error {
+func (c *CVC) checkAlgorithm(hasNull, hasExtra bool) error {
 	isECDSA := c.SignatureAlgorithm.Equal(oidECDSAWithSHA256) || c.SignatureAlgorithm.Equal(oidECDSAWithSHA384)
 	switch {
 	case c.Role == CVCRoleCard && !isECDSA:
-		return fmt.Errorf("CICC signed with %v, not ECDSA", c.SignatureAlgorithm)
-	case c.Role == CVCRoleCard && len(params.FullBytes) > 0:
+		return errorf("CICC signed with %v, not ECDSA", c.SignatureAlgorithm)
+	case c.Role == CVCRoleCard && (hasNull || hasExtra):
 		return errors.New("ECDSA with parameters, which it has none of")
 	case c.Role == CVCRoleRoot && !c.SignatureAlgorithm.Equal(oidSHA256WithRSA):
-		return fmt.Errorf("an intermediate CVC signed with %v, not RSA with SHA-256", c.SignatureAlgorithm)
-	case c.Role == CVCRoleRoot && !bytes.Equal(params.FullBytes, asn1.NullBytes):
+		return errorf("an intermediate CVC signed with %v, not RSA with SHA-256", c.SignatureAlgorithm)
+	case c.Role == CVCRoleRoot && (!hasNull || hasExtra):
 		return errors.New("RSA with SHA-256 whose parameters are not NULL")
 	}
 	return nil
@@ -222,16 +248,17 @@ func parseCVCKey(b []byte) (*ecdh.PublicKey, error) {
 	}
 	pub, err := curve.NewPublicKey(point.Value) // partial public-key validation
 	if err != nil {
-		return nil, fmt.Errorf("the public key: %w", err)
+		return nil, errorf("the public key: %w", err)
 	}
 	return pub, nil
 }
 
 // curveOf is the curve of a CVC's algorithm OID, its contents encoded.
 func curveOf(oid []byte) (ecdh.Curve, error) {
+	s := cryptobyte.String(tlv.Append(nil, tagCVCAlgorithm, oid))
 	var id asn1.ObjectIdentifier
-	if _, err := asn1.Unmarshal(append([]byte{0x06, byte(len(oid))}, oid...), &id); err != nil { //nolint:gosec // a TLV's value: short
-		return nil, err
+	if !s.ReadASN1ObjectIdentifier(&id) || !s.Empty() {
+		return nil, errors.New("an invalid curve OID")
 	}
 	switch {
 	case id.Equal(oidCurveP256):
@@ -239,7 +266,7 @@ func curveOf(oid []byte) (ecdh.Curve, error) {
 	case id.Equal(oidCurveP384):
 		return ecdh.P384(), nil
 	}
-	return nil, fmt.Errorf("%w: %v", errCVCUnknownCurve, id)
+	return nil, errorf("%w: %v", errCVCUnknownCurve, id)
 }
 
 func curveOID(c ecdh.Curve) (asn1.ObjectIdentifier, error) {
@@ -253,8 +280,12 @@ func curveOID(c ecdh.Curve) (asn1.ObjectIdentifier, error) {
 }
 
 // Suite is the secure messaging cipher suite of the CVC's key:
-// [CipherSuite2] for a key on P-256, [CipherSuite7] for one on P-384.
+// [CipherSuite2] for a key on P-256, [CipherSuite7] for one on P-384, or 0
+// where the CVC has no public key.
 func (c *CVC) Suite() Algorithm {
+	if c == nil || c.PublicKey == nil {
+		return 0
+	}
 	if c.PublicKey.Curve() == ecdh.P384() {
 		return CipherSuite7
 	}
@@ -266,26 +297,29 @@ func (c *CVC) Suite() Algorithm {
 // intermediate CVC's, an *ecdh.PublicKey.
 func (c *CVC) CheckSignatureFrom(pub crypto.PublicKey) error {
 	if k, ok := pub.(*ecdh.PublicKey); ok {
+		if k == nil {
+			return errorf("%w: nil public key", ErrCVC)
+		}
 		var err error
 		if pub, err = ecdsaKey(k); err != nil {
-			return fmt.Errorf("%w: %w", ErrCVC, err)
+			return errorf("%w: %w", ErrCVC, err)
 		}
 	}
 	h, err := c.hash()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCVC, err)
+		return errorf("%w: %w", ErrCVC, err)
 	}
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
-		if c.SignatureAlgorithm.Equal(oidSHA256WithRSA) || !ecdsa.VerifyASN1(k, h, c.Signature) {
-			return fmt.Errorf("%w: its signature does not verify", ErrCVC)
+		if k == nil || c.SignatureAlgorithm.Equal(oidSHA256WithRSA) || !ecdsa.VerifyASN1(k, h, c.Signature) {
+			return errorf("%w: its signature does not verify", ErrCVC)
 		}
 	case *rsa.PublicKey:
-		if !c.SignatureAlgorithm.Equal(oidSHA256WithRSA) || rsa.VerifyPKCS1v15(k, crypto.SHA256, h, c.Signature) != nil {
-			return fmt.Errorf("%w: its signature does not verify", ErrCVC)
+		if k == nil || !c.SignatureAlgorithm.Equal(oidSHA256WithRSA) || rsa.VerifyPKCS1v15(k, crypto.SHA256, h, c.Signature) != nil {
+			return errorf("%w: its signature does not verify", ErrCVC)
 		}
 	default:
-		return fmt.Errorf("%w: a key of %T", ErrCVC, pub)
+		return errorf("%w: a key of %T", ErrCVC, pub)
 	}
 	return nil
 }
@@ -313,17 +347,22 @@ func ecdsaKey(k *ecdh.PublicKey) (*ecdsa.PublicKey, error) {
 }
 
 // IntermediateSubjectID is an intermediate CVC's subject identifier for pub,
-// part 2 table 20: the leftmost 8 bytes of the SHA-1 hash of its point.
+// part 2 table 20: the leftmost 8 bytes of the SHA-1 hash of its point, or
+// nil if pub is nil.
 func IntermediateSubjectID(pub *ecdh.PublicKey) []byte {
+	if pub == nil {
+		return nil
+	}
 	h := sha1.Sum(pub.Bytes()) //nolint:gosec // table 20's
 	return h[:rootSubjectLength]
 }
 
-// IssuerID is the issuer identification number a CVC that cert's key signs
-// carries: the leftmost 8 bytes of its subjectKeyIdentifier.
+// IssuerID is the issuer identification number a CVC carries where the key
+// of the certificate whose subjectKeyIdentifier is subjectKeyID signed it:
+// the identifier's leftmost 8 bytes.
 func IssuerID(subjectKeyID []byte) ([8]byte, error) {
 	if len(subjectKeyID) < cvcIssuerLength {
-		return [8]byte{}, fmt.Errorf("%w: a subjectKeyIdentifier of %d bytes, not 8 or more", ErrCVC, len(subjectKeyID))
+		return [8]byte{}, errorf("%w: a subjectKeyIdentifier of %d bytes, not 8 or more", ErrCVC, len(subjectKeyID))
 	}
 	return [8]byte(subjectKeyID), nil
 }
@@ -334,13 +373,19 @@ func IssuerID(subjectKeyID []byte) ([8]byte, error) {
 // signs CICC the issuer has the card prove it holds the private key, as part
 // 2 §4.1.5 has it.
 func NewCVC(template *CVC, signer crypto.Signer) (*CVC, error) {
+	if template == nil {
+		return nil, errorf("%w: nil template", ErrCVC)
+	}
+	if signer == nil {
+		return nil, errorf("%w: nil signer", ErrCVC)
+	}
 	c := *template
 	var h crypto.Hash
 	var opts crypto.SignerOpts
 	switch k := signer.Public().(type) {
 	case *ecdsa.PublicKey:
 		if c.Role != CVCRoleCard {
-			return nil, fmt.Errorf("%w: an intermediate CVC is signed with RSA", ErrCVC)
+			return nil, errorf("%w: an intermediate CVC is signed with RSA", ErrCVC)
 		}
 		h, c.SignatureAlgorithm = crypto.SHA256, oidECDSAWithSHA256
 		if k.Curve.Params().BitSize == 384 {
@@ -349,12 +394,12 @@ func NewCVC(template *CVC, signer crypto.Signer) (*CVC, error) {
 		opts = h
 	case *rsa.PublicKey:
 		if c.Role != CVCRoleRoot {
-			return nil, fmt.Errorf("%w: CICC is signed with ECDSA", ErrCVC)
+			return nil, errorf("%w: CICC is signed with ECDSA", ErrCVC)
 		}
 		h, c.SignatureAlgorithm = crypto.SHA256, oidSHA256WithRSA
 		opts = h
 	default:
-		return nil, fmt.Errorf("%w: a signer of %T", ErrCVC, k)
+		return nil, errorf("%w: a signer of %T", ErrCVC, k)
 	}
 	signed, err := c.appendSigned(nil)
 	if err != nil {
@@ -363,40 +408,50 @@ func NewCVC(template *CVC, signer crypto.Signer) (*CVC, error) {
 	d := h.New()
 	d.Write(signed)
 	if c.Signature, err = signer.Sign(rand.Reader, d.Sum(nil), opts); err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrCVC, err)
 	}
-	var ds digitalSignature
-	ds.Algorithm.Algorithm = c.SignatureAlgorithm
-	if c.Role == CVCRoleRoot {
-		ds.Algorithm.Parameters = asn1.NullRawValue
-	}
-	ds.Value = asn1.BitString{Bytes: c.Signature, BitLength: 8 * len(c.Signature)}
-	sig, err := asn1.Marshal(ds)
+	sig, err := marshalCVCDigitalSignature(c.SignatureAlgorithm, c.Role == CVCRoleRoot, c.Signature)
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrCVC, err)
 	}
 	body := tlv.Append(signed, tagCVCSignature, sig)
 	return ParseCVC(tlv.Append(nil, tagCVC, body))
 }
 
+func marshalCVCDigitalSignature(alg asn1.ObjectIdentifier, withNull bool, sig []byte) ([]byte, error) {
+	var b cryptobyte.Builder
+	b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+			b.AddASN1ObjectIdentifier(alg)
+			if withNull {
+				b.AddASN1NULL()
+			}
+		})
+		b.AddASN1BitString(sig)
+	})
+	return b.Bytes()
+}
+
 // appendSigned appends the elements the signature is over.
 func (c *CVC) appendSigned(b []byte) ([]byte, error) {
 	if c.PublicKey == nil {
-		return nil, fmt.Errorf("%w: no public key", ErrCVC)
+		return nil, errorf("%w: no public key", ErrCVC)
 	}
 	oid, err := curveOID(c.PublicKey.Curve())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCVC, err)
+		return nil, errorf("%w: %w", ErrCVC, err)
 	}
-	der, err := asn1.Marshal(oid)
+	var oidBuf cryptobyte.Builder
+	oidBuf.AddASN1ObjectIdentifier(oid)
+	derOID, err := oidBuf.Bytes()
 	if err != nil {
-		return nil, err
+		return nil, errorf("%w: %w", ErrCVC, err)
 	}
 	b = tlv.Append(b, tagCVCProfile, []byte{cvcProfile})
 	b = tlv.Append(b, tagCVCIssuer, c.IssuerID[:])
 	b = tlv.Append(b, tagCVCSubject, c.SubjectID)
 	b = tlv.AppendConstructed(b, tagCVCPublicKey, func(b []byte) []byte {
-		b = tlv.Append(b, tagCVCAlgorithm, der[2:])
+		b = append(b, derOID...)
 		return tlv.Append(b, tagCVCPoint, c.PublicKey.Bytes())
 	})
 	return tlv.Append(b, tagCVCRole, []byte{c.Role}), nil
@@ -405,7 +460,7 @@ func (c *CVC) appendSigned(b []byte) ([]byte, error) {
 // MarshalBinary is the CVC as it came, or was signed: Raw.
 func (c *CVC) MarshalBinary() ([]byte, error) {
 	if len(c.Raw) == 0 {
-		return nil, fmt.Errorf("%w: not signed", ErrCVC)
+		return nil, errorf("%w: not signed", ErrCVC)
 	}
 	return bytes.Clone(c.Raw), nil
 }

@@ -37,13 +37,6 @@ func Sum(b cipher.Block, msg []byte) []byte {
 	return c
 }
 
-// Equal reports, in constant time, whether tag is the leading bytes of
-// CMAC(b, msg), as a truncated tag is compared, §6.3.
-func Equal(b cipher.Block, msg, tag []byte) bool {
-	full := Sum(b, msg)
-	return len(tag) > 0 && len(tag) <= len(full) && subtle.ConstantTimeCompare(full[:len(tag)], tag) == 1
-}
-
 // subkeys are K1 and K2, §6.1: L = CIPH(0), each doubled in GF(2^128).
 func subkeys(b cipher.Block) (k1, k2 []byte) {
 	l := make([]byte, b.BlockSize())

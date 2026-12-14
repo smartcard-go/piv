@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"reflect"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/smartcard-go/piv/biometric"
 )
@@ -44,8 +45,8 @@ func TestMinutiae(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Views[1].Extended = nil // no extended data reads as none
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -68,8 +69,8 @@ func TestFacial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -92,8 +93,8 @@ func TestIris(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(in, out) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", out, in)
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -189,8 +190,11 @@ func TestBIT(t *testing.T) {
 		t.Errorf("% X", b)
 	}
 	out, err := biometric.ParseBIT(b)
-	if err != nil || !reflect.DeepEqual(in, out) {
-		t.Errorf("ParseBIT = %+v, %v", out, err)
+	if err != nil {
+		t.Fatalf("ParseBIT: %v", err)
+	}
+	if diff := cmp.Diff(in, out); diff != "" {
+		t.Errorf("ParseBIT mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -214,11 +218,49 @@ func TestMalformedRecords(t *testing.T) {
 	}
 }
 
+func TestDateAndBoundsValidation(t *testing.T) {
+	r := record(t)
+	b, err := r.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// CreationDate sits at offset 18..25 in the 88-byte CBEFF header:
+	// [0]=century, [1]=year(0..99), [2]=month, [3]=day, [4]=hour, [5]=min, [6]=sec, [7]=0x5A.
+	for name, patch := range map[string]func([]byte){
+		"year offset 100": func(d []byte) { d[18+1] = 100 },
+		"minute 60":       func(d []byte) { d[18+5] = 60 },
+		"second 60":       func(d []byte) { d[18+6] = 60 },
+	} {
+		bad := bytes.Clone(b)
+		patch(bad)
+		if _, err := biometric.Parse(bad); !errors.Is(err, biometric.ErrMalformed) {
+			t.Errorf("%s: Parse = %v, want ErrMalformed", name, err)
+		}
+	}
+
+	if _, err := biometric.ParseBIT([]byte{0xFF, 0xFF}); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("ParseBIT garbage = %v, want ErrMalformed", err)
+	}
+
+	tooManyMinutiae := &biometric.Minutiae{
+		Views: []biometric.FingerView{{Minutiae: make([]biometric.Minutia, 256)}},
+	}
+	if _, err := tooManyMinutiae.MarshalBinary(); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("256 minutiae: %v, want ErrMalformed", err)
+	}
+	tooManyViews := &biometric.Minutiae{
+		Views: make([]biometric.FingerView, 256),
+	}
+	if _, err := tooManyViews.MarshalBinary(); !errors.Is(err, biometric.ErrMalformed) {
+		t.Errorf("256 views: %v, want ErrMalformed", err)
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	r := &biometric.Record{Data: []byte("data"), SignatureBlock: []byte("sig")}
 	b, _ := r.MarshalBinary()
 	f.Add(b)
-	f.Fuzz(func(t *testing.T, b []byte) {
+	f.Fuzz(func(_ *testing.T, b []byte) {
 		r, err := biometric.Parse(b)
 		if err != nil {
 			return
@@ -232,9 +274,48 @@ func FuzzParse(f *testing.F) {
 func FuzzParseRecords(f *testing.F) {
 	m, _ := minutiae().MarshalBinary()
 	f.Add(m)
-	f.Fuzz(func(t *testing.T, b []byte) {
+	for _, b := range facialAndIris() {
+		f.Add(b)
+	}
+	f.Fuzz(func(_ *testing.T, b []byte) {
 		_, _ = biometric.ParseMinutiae(b)
 		_, _ = biometric.ParseFacial(b)
 		_, _ = biometric.ParseIris(b)
 	})
+}
+
+// facialAndIris are a facial record and an iris record, each of one image.
+func facialAndIris() [][]byte {
+	face, _ := (&biometric.Facial{Images: []biometric.FacialImage{{DataType: biometric.ImageJPEG2000, Image: []byte("face")}}}).MarshalBinary()
+	iris, _ := (&biometric.Iris{Images: []biometric.IrisImage{{ImageFormat: biometric.ImageFormatJPEG2000, Image: []byte("iris")}}}).MarshalBinary()
+	return [][]byte{face, iris}
+}
+
+// A facial image block, or an iris representation, whose length is less than
+// its own header's is malformed, and does not panic: a card's biometric is
+// read from what the card sends.
+func TestABlockShorterThanItsHeader(t *testing.T) {
+	for i, b := range facialAndIris() {
+		// The block's length is the 4 bytes that give the length of the rest
+		// of the record, the one block's.
+		at := -1
+		for k := 8; k+4 <= len(b); k++ {
+			if int(binary.BigEndian.Uint32(b[k:])) == len(b)-k {
+				at = k
+			}
+		}
+		if at < 0 {
+			t.Fatalf("record %d: no block length found", i)
+		}
+		bad := bytes.Clone(b)
+		binary.BigEndian.PutUint32(bad[at:], 4)
+		for _, parse := range []func([]byte) error{
+			func(b []byte) error { _, err := biometric.ParseFacial(b); return err },
+			func(b []byte) error { _, err := biometric.ParseIris(b); return err },
+		} {
+			if err := parse(bad); err == nil {
+				t.Errorf("record %d with a 4-byte block parsed", i)
+			}
+		}
+	}
 }

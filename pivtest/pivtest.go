@@ -5,6 +5,7 @@
 //	card.SetCertificate(piv.SlotAuthentication, cert)
 //
 //	c, err := piv.Select(ctx, card) // as an iso7816.Transmitter
+//	v, err := piv.Do(ctx, card, fn) // as a piv.Transport
 //
 // or behind package pcsc's own fake, for code that finds the card through
 // pcsc:
@@ -55,6 +56,8 @@ var _ iso7816.Transmitter = (*Card)(nil)
 
 // Card is a PIV card. It is safe for concurrent use.
 type Card struct {
+	tx chan struct{} // holds a token for the length of a Transact
+
 	mu       sync.Mutex
 	objects  map[tlv.Tag][]byte // each object as GET DATA answers it, wrapper included
 	template []byte             // the application property template SELECT answers with
@@ -72,6 +75,8 @@ type Card struct {
 	// witness or challenge it last gave.
 	adminAlg       piv.Algorithm
 	adminKey       []byte
+	symCAKAlg      piv.Algorithm // the symmetric card authentication key's, where the card has one
+	symCAK         []byte
 	administrator  bool
 	adminWitness   []byte
 	adminChallenge []byte
@@ -97,6 +102,10 @@ type Card struct {
 	fingers            map[piv.Reference]*finger
 
 	contactless bool
+
+	// fresh reports that no transaction has begun since the card was made
+	// or reset; freshTx, that the one under way is the first.
+	fresh, freshTx bool
 }
 
 // secret is reference data: a PIN or the PUK, as the card command interface
@@ -135,6 +144,8 @@ func NewCard() *Card {
 		adminKey: bytes.Clone(DefaultAdministrationKey),
 		pin:      newSecret(padPIN("123456"), 3),
 		puk:      newSecret([]byte("12345678"), 3),
+		fresh:    true,
+		tx:       make(chan struct{}, 1),
 	}
 	c.SetAlgorithms()
 	c.setDiscovery()
@@ -171,9 +182,9 @@ func (c *Card) SetPUK(puk []byte, retries int) {
 // Object: first, before the application PIN, if primary.
 func (c *Card) SetGlobalPIN(pin string, retries int, primary bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.globalPIN = newSecret(padPIN(pin), retries)
 	c.globalFirst = primary
-	c.mu.Unlock()
 	c.setDiscovery()
 }
 
@@ -182,7 +193,6 @@ func (c *Card) SetGlobalPIN(pin string, retries int, primary bool) {
 // the card has fingers; the virtual contact interface where it has a pairing
 // code, and whether it needs it.
 func (c *Card) setDiscovery() {
-	c.mu.Lock()
 	d := wire.Discovery{AID: aid, PINPolicy: [2]byte{wire.PolicyApplicationPIN, 0x00}}
 	if c.globalPIN != nil {
 		d.PINPolicy[0] |= wire.PolicyGlobalPIN
@@ -200,8 +210,7 @@ func (c *Card) setDiscovery() {
 			d.PINPolicy[0] |= wire.PolicyNoPairingCode
 		}
 	}
-	c.mu.Unlock()
-	c.SetObject(piv.ObjectDiscovery, marshal(d))
+	c.setObject(piv.ObjectDiscovery, marshal(d))
 }
 
 // Verified reports whether ref's security status is set, as a test checks
@@ -289,6 +298,8 @@ func (c *Card) setObject(object tlv.Tag, value []byte) {
 
 // SetCertificate puts cert in slot s, as a certificate object of SP 800-73-4.
 func (c *Card) SetCertificate(s piv.Slot, cert *x509.Certificate) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.setCertificate(s, cert.Raw, 0)
 }
 
@@ -300,15 +311,13 @@ func (c *Card) SetCompressedCertificate(s piv.Slot, cert *x509.Certificate) {
 	zw := gzip.NewWriter(&b)
 	_, _ = zw.Write(cert.Raw) // a bytes.Buffer does not fail
 	_ = zw.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.setCertificate(s, b.Bytes(), wire.CertInfoCompressed)
 }
 
 func (c *Card) setCertificate(s piv.Slot, der []byte, info byte) {
-	object, ok := s.CertificateObject()
-	if !ok {
-		panic(fmt.Sprintf("pivtest: slot %v holds no certificate", s))
-	}
-	c.SetObject(object, marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request}))
+	c.setObject(certificateObject(s), marshal(wire.Certificate{Certificate: der, CertInfo: info, ErrorDetection: wire.Request}))
 }
 
 // SetCHUID gives the card ch as its CHUID, laid out as SP 800-73-5 part 1
@@ -318,11 +327,34 @@ func (c *Card) SetCHUID(ch piv.CHUID) { c.Set(ch) }
 // Set gives the card v, any of package piv's data objects, as its
 // MarshalBinary has it. It panics where v cannot be written.
 func (c *Card) Set(v piv.DataObject) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.set(v)
+}
+
+func (c *Card) set(v piv.DataObject) {
 	value, err := v.MarshalBinary()
 	if err != nil {
 		panic(fmt.Sprintf("pivtest: %v", err))
 	}
-	c.SetObject(v.Tag(), value)
+	c.setObject(v.Tag(), value)
+}
+
+// certificateObject is the data object holding slot s's certificate.
+func certificateObject(s piv.Slot) tlv.Tag {
+	object, ok := s.CertificateObject()
+	if !ok {
+		panic(fmt.Sprintf("pivtest: slot %v holds no certificate", s))
+	}
+	return object
+}
+
+// must is v, where err is a test's setup failing, which panics.
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 // marshal is v's encoding, which a struct of package wire always has.
@@ -332,6 +364,58 @@ func marshal(v any) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// Transact runs fn with the card in one transaction, as a reader holds a
+// card for one: no other Transact runs meanwhile, and one that waits for
+// another stops waiting when ctx ends. It makes the card a
+// piv.Transport, for piv.Do and piv.NewSigner.
+func (c *Card) Transact(ctx context.Context, fn func(*Card) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select { // wait for any other transaction, as long as ctx lets
+	case c.tx <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.tx }()
+	c.mu.Lock()
+	c.freshTx, c.fresh = c.fresh, false
+	c.mu.Unlock()
+	return fn(c)
+}
+
+// Fresh reports whether the transaction under way is the first since the
+// card was made or [Card.Reset], as pcsc's Tx.Fresh does.
+func (c *Card) Fresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.freshTx
+}
+
+// Reset resets the card, as another program or the reader may between
+// transactions: no application is selected, no PIN, finger or pairing code
+// is verified, the administrator is not authenticated, and a secure
+// messaging session is over. What the card holds, and its retry counters,
+// are kept. The next transaction is Fresh.
+func (c *Card) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.selected, c.administrator = false, false
+	c.pending, c.chained = nil, nil
+	c.adminWitness, c.adminChallenge = nil, nil
+	c.justVerified, c.verifiedNow = false, false
+	c.session, c.secure = nil, false
+	for _, s := range []*secret{c.pin, c.puk, c.globalPIN, c.pairing} {
+		if s != nil {
+			s.verified = false
+		}
+	}
+	for _, f := range c.fingers {
+		f.verified = false
+	}
+	c.fresh = true
 }
 
 // Transmit answers command, as a card would.
@@ -428,12 +512,12 @@ func (c *Card) getData(cmd iso7816.Command) []byte {
 		return status(iso7816.ErrIncorrectP1P2)
 	}
 	var req wire.GetData
-	if err := tlv.Unmarshal(cmd.Data, &req); err != nil || len(req.Tag) == 0 || len(req.Tag) > 3 {
+	if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
 		return status(iso7816.ErrIncorrectData)
 	}
-	var object tlv.Tag
-	for _, b := range req.Tag {
-		object = object<<8 | tlv.Tag(b)
+	object, ok := objectTag(req.Tag)
+	if !ok {
+		return status(iso7816.ErrIncorrectData)
 	}
 	answer, ok := c.objects[object]
 	orOCC, isGuarded := guarded[object]
@@ -517,7 +601,7 @@ func (c *Card) verify(cmd iso7816.Command) []byte {
 	case !wellFormedPIN(cmd.Data):
 		return status(iso7816.ErrIncorrectData)
 	}
-	answer := c.compare(s, cmd.Data, s)
+	answer := c.compare(s, cmd.Data)
 	c.verifiedNow = s.verified
 	return answer
 }
@@ -544,17 +628,17 @@ func (c *Card) comparePairingCode(code []byte) []byte {
 	return status(iso7816.StatusOK)
 }
 
-// compare checks presented against against's reference data. A match sets
-// status's security status and resets against's counter; a mismatch clears the
-// status and costs against a try.
-func (c *Card) compare(against *secret, presented []byte, holder *secret) []byte {
-	if !bytes.Equal(presented, against.value) {
-		against.retries--
-		holder.verified = false
-		return status(iso7816.ErrVerificationFailed | iso7816.Status(against.retries))
+// compare checks presented against s's reference data. A match sets s's
+// security status and resets its counter; a mismatch clears the status and
+// costs a try.
+func (*Card) compare(s *secret, presented []byte) []byte {
+	if !bytes.Equal(presented, s.value) {
+		s.retries--
+		s.verified = false
+		return status(iso7816.ErrVerificationFailed | iso7816.Status(s.retries))
 	}
-	against.retries = against.reset
-	holder.verified = true
+	s.retries = s.reset
+	s.verified = true
 	return status(iso7816.StatusOK)
 }
 
@@ -583,7 +667,7 @@ func (c *Card) changeReferenceData(cmd iso7816.Command) []byte {
 	case !wellFormed(current) || (bytes.Equal(current, s.value) && !wellFormed(next)):
 		return status(iso7816.ErrIncorrectData) // no try is spent on a malformed value
 	}
-	answer := c.compare(s, current, s)
+	answer := c.compare(s, current)
 	if bytes.Equal(answer, status(iso7816.StatusOK)) {
 		s.value = bytes.Clone(next)
 	}

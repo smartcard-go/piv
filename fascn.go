@@ -2,7 +2,7 @@ package piv
 
 import (
 	"errors"
-	"fmt"
+	"math/bits"
 	"strings"
 )
 
@@ -59,19 +59,19 @@ var fascnLayout = []struct {
 // ErrFASCN is 25 bytes that are not a FASC-N: a character of even parity, a
 // sentinel or separator out of place, a digit that is not one, or a
 // longitudinal redundancy character that does not match.
-var ErrFASCN = errors.New("piv: not a FASC-N")
+var ErrFASCN = errors.New("not a FASC-N")
 
 // ParseFASCN reads a FASC-N, as the CHUID's 30 or a pivFASC-N holds it.
 func ParseFASCN(b []byte) (FASCN, error) {
 	if len(b) != fascnLength {
-		return FASCN{}, fmt.Errorf("%w: %d bytes, not %d", ErrFASCN, len(b), fascnLength)
+		return FASCN{}, errorf("%w: %d bytes, not %d", ErrFASCN, len(b), fascnLength)
 	}
 	chars := make([]byte, fascnCharacters)
 	var lrc byte
 	for i := range chars {
 		c := fascnCharacter(b, i)
-		if bitsSet(c)%2 != 1 {
-			return FASCN{}, fmt.Errorf("%w: character %d has even parity", ErrFASCN, i+1)
+		if bits.OnesCount8(c)%2 != 1 {
+			return FASCN{}, errorf("%w: character %d has even parity", ErrFASCN, i+1)
 		}
 		chars[i] = c & 0x0F
 		if i < fascnCharacters-1 {
@@ -79,14 +79,14 @@ func ParseFASCN(b []byte) (FASCN, error) {
 		}
 	}
 	if chars[fascnCharacters-1] != lrc {
-		return FASCN{}, fmt.Errorf("%w: its longitudinal redundancy character is %X, not %X", ErrFASCN, chars[fascnCharacters-1], lrc)
+		return FASCN{}, errorf("%w: its longitudinal redundancy character is %X, not %X", ErrFASCN, chars[fascnCharacters-1], lrc)
 	}
 	var f FASCN
 	i := 0
 	for _, l := range fascnLayout {
 		if l.field == nil {
 			if chars[i] != l.sep {
-				return FASCN{}, fmt.Errorf("%w: character %d is %X, not a %s", ErrFASCN, i+1, chars[i], separatorName(l.sep))
+				return FASCN{}, errorf("%w: character %d is %X, not a %s", ErrFASCN, i+1, chars[i], separatorName(l.sep))
 			}
 			i++
 			continue
@@ -94,7 +94,7 @@ func ParseFASCN(b []byte) (FASCN, error) {
 		var digits strings.Builder
 		for range l.digits {
 			if chars[i] > 9 {
-				return FASCN{}, fmt.Errorf("%w: character %d is %X, not a digit", ErrFASCN, i+1, chars[i])
+				return FASCN{}, errorf("%w: character %d is %X, not a digit", ErrFASCN, i+1, chars[i])
 			}
 			digits.WriteByte('0' + chars[i])
 			i++
@@ -105,7 +105,15 @@ func ParseFASCN(b []byte) (FASCN, error) {
 }
 
 func separatorName(sep byte) string {
-	return map[byte]string{fascnStartSentinel: "start sentinel", fascnFieldSeparator: "field separator", fascnEndSentinel: "end sentinel"}[sep]
+	switch sep {
+	case fascnStartSentinel:
+		return "start sentinel"
+	case fascnFieldSeparator:
+		return "field separator"
+	case fascnEndSentinel:
+		return "end sentinel"
+	}
+	return ""
 }
 
 // fascnCharacter is the i-th 5-bit character of b, its bits in the order
@@ -122,18 +130,10 @@ func fascnCharacter(b []byte, i int) byte {
 	return c
 }
 
-func bitsSet(c byte) int {
-	n := 0
-	for ; c != 0; c &= c - 1 {
-		n++
-	}
-	return n
-}
-
 // MarshalBinary writes the FASC-N's 25 bytes, its fields' digits framed by
 // the sentinels and separators, each character with its parity, and the
 // longitudinal redundancy character.
-func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) MarshalBinary() ([]byte, error) {
 	chars := make([]byte, 0, fascnCharacters)
 	for _, l := range fascnLayout {
 		if l.field == nil {
@@ -142,7 +142,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 		}
 		v := *l.field(&f)
 		if len(v) != l.digits || strings.Trim(v, "0123456789") != "" {
-			return nil, fmt.Errorf("%w: a field of %q, not %d digits", ErrFASCN, v, l.digits)
+			return nil, errorf("%w: a field of %q, not %d digits", ErrFASCN, v, l.digits)
 		}
 		for _, d := range []byte(v) {
 			chars = append(chars, d-'0')
@@ -155,7 +155,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 	chars = append(chars, lrc)
 	b := make([]byte, fascnLength)
 	for i, c := range chars {
-		if bitsSet(c)%2 == 0 {
+		if bits.OnesCount8(c)%2 == 0 {
 			c |= 0x10 // odd parity
 		}
 		for k := range 5 {
@@ -171,7 +171,7 @@ func (f FASCN) MarshalBinary() ([]byte, error) { //nolint:gocritic // a value, a
 // Identifier is the FASC-N Identifier: the Agency Code, System Code and
 // Credential Number, which together name the card, SP 800-73-5 part 1
 // §3.1.2.
-func (f FASCN) Identifier() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
+func (f FASCN) Identifier() string {
 	return f.AgencyCode + f.SystemCode + f.CredentialNumber
 }
 
@@ -184,19 +184,41 @@ func (f FASCN) String() string {
 }
 
 // OrganizationalCategory is the OC field in words, TIG SCEPACS §6.
-func (f FASCN) OrganizationalCategory() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
-	return map[string]string{
-		"1": "federal government agency", "2": "state government agency",
-		"3": "commercial enterprise", "4": "foreign government",
-	}[f.OrgCategory]
+func (f FASCN) OrganizationalCategory() string {
+	switch f.OrgCategory {
+	case "1":
+		return "federal government agency"
+	case "2":
+		return "state government agency"
+	case "3":
+		return "commercial enterprise"
+	case "4":
+		return "foreign government"
+	default:
+		return ""
+	}
 }
 
 // PersonAssociation is the POA field in words, TIG SCEPACS §6.
-func (f FASCN) PersonAssociation() string { //nolint:gocritic // a value, as a FASC-N is: it prints as one
-	return map[string]string{
-		"1": "employee", "2": "civil", "3": "executive staff", "4": "uniformed service",
-		"5": "contractor", "6": "organizational affiliate", "7": "organizational beneficiary",
-	}[f.Association]
+func (f FASCN) PersonAssociation() string {
+	switch f.Association {
+	case "1":
+		return "employee"
+	case "2":
+		return "civil"
+	case "3":
+		return "executive staff"
+	case "4":
+		return "uniformed service"
+	case "5":
+		return "contractor"
+	case "6":
+		return "organizational affiliate"
+	case "7":
+		return "organizational beneficiary"
+	default:
+		return ""
+	}
 }
 
 // The FASC-N Identifier of a card that a federal agency did not issue: a
@@ -208,14 +230,14 @@ const nonFederalIdentifier = "99999999999999"
 // NonFederal reports whether the FASC-N is a non-federal issuer's, a PIV-I
 // card's: agency code 9999, system code 9999 and credential number 999999.
 // Its FASC-N Identifier then names no card, and the Card UUID does.
-func (f FASCN) NonFederal() bool { return f.Identifier() == nonFederalIdentifier } //nolint:gocritic // a value, as a FASC-N is
+func (f FASCN) NonFederal() bool { return f.Identifier() == nonFederalIdentifier }
 
 // Characters are the FASC-N's 40 characters, as TIG SCEPACS §6 lays them out,
 // each its 4-bit value without its parity bit: the start sentinel (B), the
 // fields' digits and the separators (D) between them, the end sentinel (F),
 // and the longitudinal redundancy character, the exclusive or of the 39
 // before it.
-func (f FASCN) Characters() ([]byte, error) { //nolint:gocritic // a value, as a FASC-N is
+func (f FASCN) Characters() ([]byte, error) {
 	b, err := f.MarshalBinary()
 	if err != nil {
 		return nil, err

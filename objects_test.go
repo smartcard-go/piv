@@ -2,8 +2,8 @@ package piv_test
 
 import (
 	"bytes"
-	"encoding"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,17 +17,13 @@ import (
 
 // roundTrip puts v on a card, as the administrator, and reads it back with
 // Get, the PIN verified for the objects it guards.
-func roundTrip[T any, P interface {
-	*T
-	piv.DataObject
-	encoding.BinaryUnmarshaler
-}](t *testing.T, v P) *T {
+func roundTrip[T any, P piv.DataObjectPtr[T]](t *testing.T, v P) *T {
 	t.Helper()
 	c := administered(t, pivtest.NewCard())
 	if err := c.Put(t.Context(), v); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.Get[T, P](t.Context())
@@ -60,7 +56,7 @@ func TestCapabilityContainer(t *testing.T) {
 		}
 	}
 	in.CardIdentifier = in.CardIdentifier[:20]
-	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrTooLong) {
+	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
 		t.Errorf("a card identifier of 20 bytes: %v", err)
 	}
 }
@@ -87,7 +83,7 @@ func TestPrintedInformation(t *testing.T) {
 		t.Errorf("Get = %+v", got)
 	}
 	in.IssuerIdentification = "an issuer of more than fifteen bytes"
-	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrTooLong) {
+	if _, err := in.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
 		t.Errorf("a long issuer: %v", err)
 	}
 }
@@ -199,19 +195,37 @@ func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
 	card.SetObject(piv.ObjectPrintedInformation, tlv.Append(tlv.Append(nil, 0x01, []byte("A. Person")), 0x04, []byte("2030JAN01")))
 	card.SetObject(piv.ObjectKeyHistory, tlv.Append(nil, 0xC1, []byte{2}))
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	p, err := c.Get[piv.PrintedInformation](t.Context())
-	if !errors.Is(err, piv.ErrNonconformant) || p == nil || p.Name != "A. Person" || p.Expiry.Year() != 2030 {
+	if err != nil || p.Name != "A. Person" || p.Expiry.Year() != 2030 {
 		t.Fatalf("Get = %+v, %v", p, err)
 	}
-	if nc, ok := errors.AsType[*piv.NonconformantError](err); !ok || len(nc.Problems) != 3 || !strings.Contains(nc.Problems[0], "employee affiliation (02)") {
+	err = piv.Conformance(p)
+	if nc, ok := errors.AsType[*piv.NonconformantError](err); !ok || !errors.Is(err, piv.ErrNonconformant) ||
+		len(nc.Problems) != 3 || !strings.Contains(nc.Problems[0], "employee affiliation (02)") {
 		t.Errorf("the problems: %v", err)
 	}
 	kh, err := c.Get[piv.KeyHistory](t.Context())
-	if !errors.Is(err, piv.ErrNonconformant) || kh == nil || kh.OnCardCerts != 2 {
-		t.Errorf("Key History = %+v, %v", kh, err)
+	if err != nil || kh.OnCardCerts != 2 || !errors.Is(piv.Conformance(kh), piv.ErrNonconformant) {
+		t.Errorf("Key History = %+v, %v, %v", kh, err, piv.Conformance(kh))
+	}
+	// A CHUID with its card UUID alone lacks its FASC-N, expiry and
+	// signature.
+	guid := make([]byte, 16)
+	guid[0] = 0x42
+	card.SetObject(piv.ObjectCHUID, tlv.Append(nil, 0x34, guid))
+	ch, err := c.CHUID(t.Context())
+	if err != nil || ch.CardUUID[0] != 0x42 {
+		t.Fatalf("CHUID = %+v, %v", ch, err)
+	}
+	if nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(ch)); !ok || len(nc.Problems) != 3 {
+		t.Errorf("the CHUID's problems: %v", piv.Conformance(ch))
+	}
+	// One made, not read, is as made.
+	if err := piv.Conformance(&piv.PrintedInformation{}); err != nil {
+		t.Errorf("Conformance of a new object = %v", err)
 	}
 	// What is written is whole: every element table 15 requires.
 	value, err := (piv.PrintedInformation{Name: "A. Person", Expiry: time.Now()}).MarshalBinary()
@@ -222,5 +236,95 @@ func TestANonconformingObjectIsReadAndSaidSo(t *testing.T) {
 		if _, ok := tlv.Find(value, tag); !ok {
 			t.Errorf("no %v written", tag)
 		}
+	}
+}
+
+// The expiration date is mandatory, table 15: none is not written as the
+// year 1.
+func TestPrintedInformationWithoutAnExpiryFails(t *testing.T) {
+	if b, err := (piv.PrintedInformation{Name: "A. Person"}).MarshalBinary(); err == nil {
+		t.Errorf("MarshalBinary = %q, want an error", b)
+	}
+}
+
+// How the card stores a certificate: compressed or not.
+func TestAStoredCertificate(t *testing.T) {
+	cert := certificate(t, "stored")
+	card := pivtest.NewCard()
+	card.SetCertificate(piv.SlotAuthentication, cert)
+	card.SetCompressedCertificate(piv.SlotSignature, cert)
+	c := selected(t, card)
+	for _, tc := range []struct {
+		slot       piv.Slot
+		compressed bool
+	}{{piv.SlotAuthentication, false}, {piv.SlotSignature, true}} {
+		tag, _ := tc.slot.CertificateObject()
+		value, err := c.Object(t.Context(), tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := piv.ParseStoredCertificate(value)
+		if err != nil || s.Compressed != tc.compressed {
+			t.Fatalf("%v: %+v, %v", tc.slot, s, err)
+		}
+		if got, err := s.Certificate(); err != nil || !got.Equal(cert) {
+			t.Errorf("%v: the certificate: %v", tc.slot, err)
+		}
+	}
+	if _, err := piv.ParseStoredCertificate(nil); !errors.Is(err, piv.ErrEmpty) {
+		t.Errorf("an empty object: %v", err)
+	}
+}
+
+// The PIN usage policy says which PINs the card has, and which to ask for
+// first, part 1 §3.3.2.
+func TestDiscoveryPINs(t *testing.T) {
+	for _, tc := range []struct {
+		d    piv.Discovery
+		want []piv.Reference
+	}{
+		{piv.Discovery{ApplicationPIN: true}, []piv.Reference{piv.ApplicationPIN}},
+		{piv.Discovery{ApplicationPIN: true, GlobalPIN: true}, []piv.Reference{piv.ApplicationPIN, piv.GlobalPIN}},
+		{piv.Discovery{ApplicationPIN: true, GlobalPIN: true, GlobalPINPrimary: true}, []piv.Reference{piv.GlobalPIN, piv.ApplicationPIN}},
+	} {
+		if got := tc.d.PINs(); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: PINs = %v, want %v", tc.d, got, tc.want)
+		}
+	}
+}
+
+// TestALengthBeyondPart1IsNoted is an element longer than part 1 lets it
+// be, as a card may hold one: read, and noted, where writing it is refused.
+func TestALengthBeyondPart1IsNoted(t *testing.T) {
+	var v []byte
+	v = tlv.Append(v, 0x01, []byte("A. Person"))
+	v = tlv.Append(v, 0x02, []byte("Employee"))
+	v = tlv.Append(v, 0x04, []byte("2032SEP09"))
+	v = tlv.Append(v, 0x05, []byte("1234"))
+	v = tlv.Append(v, 0x06, []byte("Issuer"))
+	v = tlv.Append(v, 0x07, []byte("Gavlegatan 22 113 30 Stockholm")) // 30 bytes, of 20
+	v = tlv.Append(v, 0xFE, nil)
+	var p piv.PrintedInformation
+	if err := p.UnmarshalBinary(v); err != nil {
+		t.Fatal(err)
+	}
+	if p.OrganizationAffiliation1 != "Gavlegatan 22 113 30 Stockholm" {
+		t.Errorf("read as %q", p.OrganizationAffiliation1)
+	}
+	nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(&p))
+	if !ok || len(nc.Problems) != 1 || nc.Problems[0] != "the organization affiliation (07) is 30 bytes, at most 20" {
+		t.Errorf("Conformance = %v", piv.Conformance(&p))
+	}
+	if _, err := p.MarshalBinary(); !errors.Is(err, piv.ErrLength) {
+		t.Errorf("written: %v, want ErrLength", err)
+	}
+
+	var c piv.CapabilityContainer
+	cc := tlv.Append(tlv.Append(nil, 0xF0, []byte{1, 2, 3}), 0xF5, []byte{0x10})
+	if err := c.UnmarshalBinary(cc); err != nil {
+		t.Fatal(err)
+	}
+	if nc, ok := errors.AsType[*piv.NonconformantError](piv.Conformance(&c)); !ok || nc.Problems[0] != "the card identifier (F0) is 3 bytes, not 21" {
+		t.Errorf("a card identifier of 3 bytes: %v", piv.Conformance(&c))
 	}
 }

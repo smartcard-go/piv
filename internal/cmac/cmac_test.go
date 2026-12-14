@@ -44,9 +44,6 @@ func TestVectors(t *testing.T) {
 			if got := Sum(b, message[:n]); !bytes.Equal(got, want) {
 				t.Errorf("%s, %d bytes: % x, want % x", tc.name, n, got, want)
 			}
-			if !Equal(b, message[:n], want[:8]) || Equal(b, message[:n], append([]byte{want[0] ^ 1}, want[1:8]...)) {
-				t.Errorf("%s, %d bytes: Equal of a truncated tag", tc.name, n)
-			}
 		}
 	}
 }

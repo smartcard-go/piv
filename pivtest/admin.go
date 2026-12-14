@@ -36,6 +36,39 @@ func (c *Card) SetAdministrationKey(alg piv.Algorithm, key []byte) {
 	c.adminAlg, c.adminKey = alg, bytes.Clone(key)
 }
 
+// SetSymmetricCardAuthenticationKey gives the card a symmetric card
+// authentication key, in 9E beside the asymmetric one: alg is 3DES or AES, and
+// key the right length for it. FIPS 201-3 deprecates it.
+func (c *Card) SetSymmetricCardAuthenticationKey(alg piv.Algorithm, key []byte) {
+	if _, err := blockCipher(alg, key); err != nil {
+		panic(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.symCAKAlg, c.symCAK = alg, bytes.Clone(key)
+}
+
+// authenticateCard answers SYM-CAK: GENERAL AUTHENTICATE for 9E with the
+// symmetric key's algorithm, the challenge (81) encrypted in the response
+// (82). It needs no PIN.
+func (c *Card) authenticateCard(cmd iso7816.Command) []byte {
+	block, err := blockCipher(c.symCAKAlg, c.symCAK)
+	if err != nil {
+		return status(iso7816.ErrConditionsNotSatisfied)
+	}
+	var req wire.Authentication[wire.AuthenticationTemplate]
+	if err := tlv.Unmarshal(cmd.Data, &req); err != nil {
+		return status(iso7816.ErrIncorrectData)
+	}
+	t := req.Template
+	if len(t.Challenge) != block.BlockSize() || t.Response == nil || len(t.Response) != 0 {
+		return status(iso7816.ErrIncorrectData)
+	}
+	out := make([]byte, block.BlockSize())
+	block.Encrypt(out, t.Challenge)
+	return c.answer(marshal(wire.Authentication[wire.AuthenticationTemplate]{Template: wire.AuthenticationTemplate{Response: out}}))
+}
+
 // Administrator reports whether the administrator is authenticated, as a test
 // checks what the card was left with.
 func (c *Card) Administrator() bool {
@@ -134,6 +167,19 @@ func random(n int) []byte {
 	return b
 }
 
+// objectTag is the data object GET DATA's and PUT DATA's tag list (5C)
+// names: a tag of 1 to 3 bytes.
+func objectTag(b []byte) (tlv.Tag, bool) {
+	if len(b) == 0 || len(b) > 3 {
+		return 0, false
+	}
+	var object tlv.Tag
+	for _, x := range b {
+		object = object<<8 | tlv.Tag(x)
+	}
+	return object, true
+}
+
 // writable reports whether PUT DATA may write object: one of SP 800-73-5
 // part 1 table 3's.
 func writable(object tlv.Tag) bool {
@@ -179,12 +225,12 @@ func (c *Card) putData(cmd iso7816.Command) []byte {
 	object, value := obj.Tag, obj.Value
 	if object != piv.ObjectDiscovery && object != piv.ObjectBiometricGroup {
 		var put wire.PutData
-		if err := tlv.Unmarshal(cmd.Data, &put); err != nil || len(put.Tag) == 0 || len(put.Tag) > 3 {
+		if err := tlv.Unmarshal(cmd.Data, &put); err != nil {
 			return status(iso7816.ErrIncorrectData)
 		}
-		object = 0
-		for _, b := range put.Tag {
-			object = object<<8 | tlv.Tag(b)
+		var ok bool
+		if object, ok = objectTag(put.Tag); !ok {
+			return status(iso7816.ErrIncorrectData)
 		}
 		value = put.Data
 	}

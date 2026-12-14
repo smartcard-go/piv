@@ -2,7 +2,6 @@ package piv
 
 import (
 	"context"
-	"slices"
 
 	"github.com/smartcard-go/iso7816/tlv"
 
@@ -31,13 +30,27 @@ type Discovery struct {
 	GlobalPINPrimary bool
 }
 
+// PINs are the PINs that satisfy the application's access rules, as the PIN
+// usage policy names them, SP 800-73-5 part 1 §3.3.2, the one to ask the
+// cardholder for first: the application PIN, which every card has, and the
+// Global PIN where the card has one, first where GlobalPINPrimary says so.
+func (d Discovery) PINs() []Reference {
+	switch {
+	case d.GlobalPIN && d.GlobalPINPrimary:
+		return []Reference{GlobalPIN, ApplicationPIN}
+	case d.GlobalPIN:
+		return []Reference{ApplicationPIN, GlobalPIN}
+	}
+	return []Reference{ApplicationPIN}
+}
+
 // Discovery reads the card's Discovery Object: Get[Discovery].
 func (c *Card) Discovery(ctx context.Context) (*Discovery, error) {
 	return c.Get[Discovery](ctx)
 }
 
 // Tag is the Discovery Object's.
-func (Discovery) Tag() tlv.Tag { return ObjectDiscovery }
+func (Discovery) Tag() Tag { return ObjectDiscovery }
 
 // MarshalBinary writes the AID and the PIN usage policy, SP 800-73-5 part 1
 // table 19 and §3.3.2.
@@ -63,34 +76,25 @@ func (d Discovery) MarshalBinary() ([]byte, error) {
 			w.PINPolicy[1] = wire.PolicyGlobalPINFirst
 		}
 	}
-	return tlv.Marshal(w)
+	return marshalTLV(w)
 }
 
-// UnmarshalBinary reads the AID and the PIN usage policy.
+// UnmarshalBinary reads the AID and the PIN usage policy of SP 800-73-5 part
+// 1 §3.3.2.
 func (d *Discovery) UnmarshalBinary(value []byte) error {
-	v, err := parseDiscovery(value)
-	if err != nil {
-		return err
-	}
-	*d = *v
-	return nil
-}
-
-// parseDiscovery reads the AID and the PIN usage policy of SP 800-73-5 part 1
-// §3.3.2.
-func parseDiscovery(value []byte) (*Discovery, error) {
 	var w wire.Discovery
 	if err := tlv.Unmarshal(value, &w); err != nil {
-		return nil, err
+		return errorf("%w", err)
 	}
 	which, first := w.PINPolicy[0], w.PINPolicy[1]
-	return &Discovery{
-		AID:                   slices.Clone(w.AID),
+	*d = Discovery{
+		AID:                   clone(w.AID),
 		ApplicationPIN:        which&wire.PolicyApplicationPIN != 0,
 		GlobalPIN:             which&wire.PolicyGlobalPIN != 0,
 		OnCardComparison:      which&wire.PolicyOCC != 0,
 		VCI:                   which&wire.PolicyVCI != 0,
 		VCIWithoutPairingCode: which&wire.PolicyNoPairingCode != 0,
 		GlobalPINPrimary:      first == wire.PolicyGlobalPINFirst,
-	}, nil
+	}
+	return nil
 }

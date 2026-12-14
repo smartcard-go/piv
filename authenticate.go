@@ -2,93 +2,108 @@ package piv
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/x509"
 	"errors"
-	"fmt"
-
-	"github.com/smartcard-go/iso7816"
-	"github.com/smartcard-go/iso7816/tlv"
 
 	"github.com/smartcard-go/piv/internal/wire"
 )
 
-// generalAuthenticate sends GENERAL AUTHENTICATE, SP 800-73-5 part 2 §3.2.4,
-// for the key ref with the algorithm alg, and returns the template the card
-// answers request with: empty where the card answers with no data, as it does
-// a response it checks.
-func (c *Card) generalAuthenticate[T any](ctx context.Context, alg Algorithm, ref byte, request T) (wire.AuthenticationTemplate, error) {
-	data, err := tlv.Marshal(wire.Authentication[T]{Template: request})
+// ErrCardNotAuthenticated is a card that failed SYM-CAK: its answer to the
+// challenge was not the challenge encrypted with the symmetric card
+// authentication key.
+var ErrCardNotAuthenticated = errors.New("the card's answer to the challenge is not the card authentication key's")
+
+// Authenticate authenticates the card as FIPS 201-3 §6.2.3 does with a key
+// that has a certificate: PKI-AUTH with the PIV authentication key (9A), for
+// which the cardholder's PIN is verified, and PKI-CAK with the card
+// authentication key (9E), which needs none.
+//
+// It reads the slot's certificate and validates it with verify, whose Roots
+// are the PKI's trust anchors and whose CertificatePolicies, KeyUsages and
+// CurrentTime are the relying party's to set; then it has the card sign a
+// random challenge and checks the signature with the certificate's public
+// key, as SP 800-73-5 part 2 Appendix A.3 has it. It returns the certificate
+// and its chains. Revocation is the caller's to check, with the chains.
+func (c *Card) Authenticate(ctx context.Context, s Slot, verify x509.VerifyOptions) (cert *x509.Certificate, chains [][]*x509.Certificate, err error) {
+	if s != SlotAuthentication && s != SlotCardAuthentication {
+		return nil, nil, errorf("%w: authentication is with %v or %v, not %v", ErrNotForSlot, SlotAuthentication, SlotCardAuthentication, s)
+	}
+	if verify.Roots == nil {
+		return nil, nil, errorf("authenticate with %v: no trust anchors (VerifyOptions.Roots) supplied", s)
+	}
+	cert, err = c.Certificate(ctx, s)
 	if err != nil {
-		return wire.AuthenticationTemplate{}, err
+		return nil, nil, err
 	}
-	defer clear(data)
-	resp, err := c.ch.Send(ctx, iso7816.Command{INS: wire.INSGeneralAuthenticate, P1: byte(alg), P2: ref, Data: data, Ne: iso7816.MaxNe})
+	chains, err = cert.Verify(verify)
 	if err != nil {
-		return wire.AuthenticationTemplate{}, err
+		return nil, nil, errorf("the certificate in %v: %w", s, err)
 	}
-	if len(resp.Data) == 0 {
-		return wire.AuthenticationTemplate{}, nil
+	key, err := c.KeyFor(s, cert.PublicKey)
+	if err != nil {
+		return nil, nil, err
 	}
-	var answer wire.Authentication[wire.AuthenticationTemplate]
-	if err := tlv.Unmarshal(resp.Data, &answer); err != nil {
-		clear(resp.Data)
-		return wire.AuthenticationTemplate{}, fmt.Errorf("the card's answer: %w", err)
+	// The card signs a random challenge, a digest of the hash's size; Sign
+	// checks the signature against the certificate's key. A registered
+	// algorithm signs it as a message.
+	h := challengeHash(cert.PublicKey)
+	challenge := make([]byte, h.Size())
+	_, _ = rand.Read(challenge)
+	opts := crypto.SignerOpts(h)
+	if key.registered != nil {
+		opts = crypto.Hash(0)
 	}
-	return answer.Template, nil
+	if _, err := key.Sign(ctx, challenge, opts); err != nil {
+		return nil, nil, err
+	}
+	return cert, chains, nil
 }
 
-// response is the response (82) the card answered a key's request with.
-func (c *Card) response(ctx context.Context, alg Algorithm, ref byte, request wire.KeyTemplate) ([]byte, error) {
-	request.Response = wire.Request
-	answer, err := c.generalAuthenticate(ctx, alg, ref, request)
-	if err != nil {
-		return nil, err
+// challengeHash is the hash whose size a challenge takes for public: SHA-384
+// for P-384, SHA-256 otherwise.
+func challengeHash(public crypto.PublicKey) crypto.Hash {
+	if pub, ok := public.(*ecdsa.PublicKey); ok && pub.Curve == elliptic.P384() {
+		return crypto.SHA384
 	}
-	if answer.Response == nil {
-		return nil, errors.New("the card's answer holds no response (7C 82)")
-	}
-	return answer.Response, nil
+	return crypto.SHA256
 }
 
-// Option is an option of an operation with a key.
-type Option func(*options)
-
-type options struct {
-	pin func(Reference) ([]byte, error)
-}
-
-// WithPIN gives the PIN when the card wants it for a key: pin is called with
-// the PIN to ask for, the Global PIN where the Discovery Object puts it first,
-// only when the card answers that its security status is not satisfied. The
-// PIN it returns is verified, cleared, and the operation tried once more. A
-// key that needs no PIN, or whose PIN is already verified, never calls it; one
-// whose PIN must be verified right before each use, such as the digital
-// signature key's, calls it every time.
-func WithPIN(pin func(Reference) ([]byte, error)) Option {
-	return func(o *options) { o.pin = pin }
-}
-
-// withPIN runs op and, where the card wants a PIN that WithPIN can give,
-// verifies it and runs op again.
-func (c *Card) withPIN(ctx context.Context, o []Option, op func() ([]byte, error)) ([]byte, error) {
-	var opts options
-	for _, f := range o {
-		f(&opts)
-	}
-	out, err := op()
-	if opts.pin == nil || !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
-		return out, err
-	}
-	ref, err := c.PrimaryPIN(ctx)
+// AuthenticateSymmetric authenticates the card with the symmetric card
+// authentication key (9E), FIPS 201-3's SYM-CAK, as SP 800-73-5 part 1
+// Appendix B.1.3 figure 5 has it: the card encrypts a random challenge with
+// the key, in GENERAL AUTHENTICATE's dynamic authentication template, and
+// the answer is checked with key. It needs no PIN. alg is the key's,
+// [TripleDES] or AES; key is the caller's to clear.
+//
+// FIPS 201-3 deprecates the symmetric card authentication key, and a future
+// version may remove it. A card that has one has the asymmetric card
+// authentication key too, in the same key reference, which
+// [Card.Authenticate] uses with its certificate: prefer it.
+//
+// A card without a symmetric key of alg fails with [ErrIncorrectP1P2]; one
+// whose answer is not the challenge encrypted with key, with
+// [ErrCardNotAuthenticated].
+func (c *Card) AuthenticateSymmetric(ctx context.Context, alg Algorithm, key []byte) error {
+	block, err := symmetricCipher(alg, key)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	pin, err := opts.pin(ref)
-	defer clear(pin)
+	challenge := make([]byte, block.BlockSize())
+	_, _ = rand.Read(challenge)
+	answer, err := c.generalAuthenticate(ctx, alg, byte(SlotCardAuthentication),
+		wire.KeyTemplate{Challenge: challenge, Response: wire.Request})
 	if err != nil {
-		return nil, fmt.Errorf("piv: the %v: %w", ref, err)
+		return errorf("authenticate the card with %v: %w", SlotCardAuthentication, err)
 	}
-	if err := c.Verify(ctx, ref, pin); err != nil {
-		return nil, err
+	want := make([]byte, block.BlockSize())
+	block.Encrypt(want, challenge)
+	if subtle.ConstantTimeCompare(answer.Response, want) != 1 {
+		return errorf("authenticate the card with %v: %w", SlotCardAuthentication, ErrCardNotAuthenticated)
 	}
-	return op()
+	return nil
 }

@@ -7,6 +7,7 @@
 package pkcs1
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -60,8 +61,8 @@ var hashOIDs = map[crypto.Hash]asn1.ObjectIdentifier{
 	crypto.SHA3_512:   {2, 16, 840, 1, 101, 3, 4, 2, 10},
 }
 
-// Signs reports whether h is a hash this package signs with.
-func Signs(h crypto.Hash) bool {
+// signs reports whether h is a hash this package signs with.
+func signs(h crypto.Hash) bool {
 	_, ok := hashOIDs[h]
 	return ok && h.Available()
 }
@@ -108,7 +109,7 @@ func EncodeSignature(h crypto.Hash, digest []byte, k int) ([]byte, error) {
 // EncodePSS is EMSA-PSS-ENCODE, RFC 8017 §9.1.1, of digest, a hash by h, into
 // emBits bits, with MGF1 over h and a random salt of saltLen bytes.
 func EncodePSS(h crypto.Hash, digest []byte, emBits, saltLen int) ([]byte, error) {
-	if !Signs(h) {
+	if !signs(h) {
 		return nil, fmt.Errorf("PSS with %v, which this package does not sign with", h)
 	}
 	hLen := h.Size()
@@ -189,7 +190,7 @@ func DecodeEncryption(em []byte) ([]byte, error) {
 	if valid == 0 {
 		return nil, rsa.ErrDecryption
 	}
-	return append([]byte(nil), em[index:]...), nil
+	return bytes.Clone(em[index:]), nil
 }
 
 // DecodeSessionKey is the message in em where it is well padded and n bytes
@@ -222,8 +223,8 @@ func DecodeOAEP(em []byte, h, mgfHash crypto.Hash, label []byte) ([]byte, error)
 	lHash := lh.Sum(nil)
 
 	// EM = Y ‖ maskedSeed ‖ maskedDB
-	seed := append([]byte(nil), em[1:1+hLen]...)
-	db := append([]byte(nil), em[1+hLen:]...)
+	seed := bytes.Clone(em[1 : 1+hLen])
+	db := bytes.Clone(em[1+hLen:])
 	defer clear(seed)
 	defer clear(db)
 	mgf1XOR(seed, mgfHash.New(), db)
@@ -245,5 +246,5 @@ func DecodeOAEP(em []byte, h, mgfHash crypto.Hash, label []byte) ([]byte, error)
 	if first&labelled&(invalid^1)&(looking^1) != 1 {
 		return nil, rsa.ErrDecryption
 	}
-	return append([]byte(nil), rest[index+1:]...), nil
+	return bytes.Clone(rest[index+1:]), nil
 }

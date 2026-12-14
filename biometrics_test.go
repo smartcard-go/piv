@@ -120,7 +120,7 @@ func TestReadABiometricRecordFromTheCard(t *testing.T) {
 	}
 	card := issuedCardWith(t, chuid, piv.FacialImage{Record: raw})
 	c := selected(t, card)
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte("123456")); err != nil {
 		t.Fatal(err)
 	}
 	face, err := c.Get[piv.FacialImage](t.Context())
