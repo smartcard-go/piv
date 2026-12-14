@@ -168,6 +168,7 @@ func (a *App) checkSignaturesCmd() *cobra.Command {
 
 type checkResult struct {
 	render.SignatureStatus
+
 	object  string
 	present bool
 	hashes  []string
@@ -178,9 +179,9 @@ func (c *checkResult) summary() string {
 	case !c.present:
 		return "none"
 	case c.Valid && len(c.hashes) > 0:
-		return c.SignatureStatus.String() + "; hashes match " + strings.Join(c.hashes, ", ")
+		return c.String() + "; hashes match " + strings.Join(c.hashes, ", ")
 	}
-	return c.SignatureStatus.String()
+	return c.String()
 }
 
 func (a *App) runCheckSignatures(cmd *cobra.Command, verify x509.VerifyOptions, rev pki.RevocationOptions) error {
@@ -329,7 +330,7 @@ func (a *App) authenticateSM(cmd *cobra.Command, verify x509.VerifyOptions, rev 
 	return a.reportRevocation(cmd, s.Chains, rev)
 }
 
-func (a *App) reportRevocation(cmd *cobra.Command, chains [][]*x509.Certificate, rev pki.RevocationOptions) error {
+func (*App) reportRevocation(cmd *cobra.Command, chains [][]*x509.Certificate, rev pki.RevocationOptions) error {
 	res, err := pki.CheckRevocation(cmd.Context(), chains, rev)
 	if err != nil {
 		return err

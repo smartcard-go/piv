@@ -192,9 +192,9 @@ func (ir *Iris) MarshalBinary() ([]byte, error) {
 		c := img.Captured.UTC()
 		rh := representationHeader{
 			Captured: captureTime{
-				Year: uint16(c.Year()), Month: uint8(c.Month()), Day: uint8(c.Day()), //nolint:gosec // a date
-				Hour: uint8(c.Hour()), Min: uint8(c.Minute()), Sec: uint8(c.Second()), //nolint:gosec // a time
-				Millisecond: uint16(c.Nanosecond() / int(time.Millisecond)), //nolint:gosec // below 1000
+				Year: uint16(c.Year()), Month: uint8(c.Month()), Day: uint8(c.Day()),
+				Hour: uint8(c.Hour()), Min: uint8(c.Minute()), Sec: uint8(c.Second()),
+				Millisecond: uint16(c.Nanosecond() / int(time.Millisecond)),
 			},
 			Technology: img.Technology, Vendor: img.Vendor, DeviceType: img.DeviceType,
 			QualityBlocks: uint8(len(img.Quality)),

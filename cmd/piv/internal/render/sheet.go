@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/smartcard-go/clikit/sheet"
+
 	"github.com/smartcard-go/piv"
 )
 

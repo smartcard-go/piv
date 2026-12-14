@@ -345,8 +345,9 @@ func extKeyUsageName(u x509.ExtKeyUsage) string {
 		return "time stamping"
 	case x509.ExtKeyUsageOCSPSigning:
 		return "OCSP signing"
+	default:
+		return ""
 	}
-	return ""
 }
 
 func subjectAltNames(c *x509.Certificate) []Node {

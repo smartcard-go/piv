@@ -190,10 +190,13 @@ linters:
       - std-error-handling
     rules:
       # Encoding a tag or a length is taking its bytes, so byte(x) keeps the
-      # low eight bits on purpose.
-      - path: card\.go|pivtest/pivtest\.go|biometric/cbeff\.go
+      # low eight bits on purpose; biometric headers encode bounded wire lengths.
+      - path: card\.go|pivtest/pivtest\.go|biometric/
         linters: [ gosec ]
         text: "G115"
+      # Explained is a type alias for github.com/smartcard-go/clikit/clierr.Explained.
+      - path: cmd/piv/internal/clierr/errors\.go$
+        linters: [ errname ]
       # SP 800-73-5 part 2 Appendix A.5.1 decrypts with the key management key
       # as PKCS #1 v1.5 or OAEP, so PKCS #1 v1.5 stays, deprecated in Go or not.
       - path: key(_test|establishment)?\.go
@@ -206,7 +209,7 @@ linters:
       - path: example(_transport)?_test\.go
         linters: [ testableexamples ]
       - path: _test\.go
-        linters: [ gocognit ]
+        linters: [ gocognit, gocyclo, dupword ]
       - path: _test\.go|pivtest/
         linters: [ gosec, forcetypeassert, unparam, gocritic ]
 

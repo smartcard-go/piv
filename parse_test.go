@@ -9,6 +9,15 @@ import (
 	"github.com/smartcard-go/iso7816/tlv"
 )
 
+func parseCertificate(value []byte) error {
+	s, err := ParseStoredCertificate(value)
+	if err != nil {
+		return err
+	}
+	_, err = s.Certificate()
+	return err
+}
+
 // A certificate that inflates past any certificate's size is refused, so that
 // a card cannot have a reader inflate one without end.
 func TestACompressionBombIsRefused(t *testing.T) {
@@ -22,14 +31,14 @@ func TestACompressionBombIsRefused(t *testing.T) {
 	}
 	value := tlv.Append(nil, 0x70, b.Bytes())
 	value = tlv.Append(value, 0x71, []byte{0x01})
-	if _, err := parseCertificate(value); err == nil {
+	if err := parseCertificate(value); err == nil {
 		t.Error("a certificate inflating to 2 MiB was accepted")
 	}
 }
 
 func TestAnObjectWithoutACertificateIsEmpty(t *testing.T) {
 	for _, value := range [][]byte{tlv.Append(nil, 0x71, []byte{0}), tlv.Append(nil, 0x70, nil)} {
-		if _, err := parseCertificate(value); !errors.Is(err, ErrEmpty) {
+		if err := parseCertificate(value); !errors.Is(err, ErrEmpty) {
 			t.Errorf("% X: %v, want ErrEmpty", value, err)
 		}
 	}
@@ -52,7 +61,7 @@ func FuzzParseApplication(f *testing.F) {
 
 func FuzzParseCertificate(f *testing.F) {
 	f.Add(tlv.Append(tlv.Append(nil, 0x70, []byte{0x30, 0x00}), 0x71, []byte{0x01}))
-	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = parseCertificate(b) })
+	f.Fuzz(func(_ *testing.T, b []byte) { _ = parseCertificate(b) })
 }
 
 func FuzzParseCHUID(f *testing.F) {

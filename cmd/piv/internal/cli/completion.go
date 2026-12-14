@@ -97,8 +97,8 @@ func registerCompletions(root *cobra.Command) {
 		"management-algorithm": completeSymAlgs,
 		"sym-algorithm":        completeSymAlgs,
 		"finger": cobrax.CompleteStatic(
-			"primary\tprimary finger OCC",
-			"secondary\tsecondary finger OCC",
+			"primary\tprimary finger OCC",     //nolint:dupword // Cobra "value\tdescription" completion syntax
+			"secondary\tsecondary finger OCC", //nolint:dupword // Cobra "value\tdescription" completion syntax
 		),
 		"subject": cobra.NoFileCompletions,
 		"days":    cobra.NoFileCompletions,

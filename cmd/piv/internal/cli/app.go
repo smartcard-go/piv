@@ -74,7 +74,7 @@ func Main(args []string) int {
 
 // Execute builds a fresh Cobra command tree for a and runs args.
 func (a *App) Execute(ctx context.Context, args []string) error {
-	return cobrax.Execute(ctx, a.NewRootCmd(), args, a.Err)
+	return cobrax.Execute(ctx, a.NewRootCmd(), args, a.Err) //nolint:contextcheck // Cobra binds ctx via ExecuteContext; pcsc.Readers takes no context
 }
 
 // NewRootCmd constructs a fresh Cobra command tree bound to a.
@@ -153,7 +153,7 @@ func (a *App) syncSession() {
 	}
 }
 
-func (a *App) output(cmd *cobra.Command, outPath string, b []byte) error {
+func (*App) output(cmd *cobra.Command, outPath string, b []byte) error {
 	return termio.Output(cmd.OutOrStdout(), outPath, b)
 }
 
@@ -165,6 +165,6 @@ func (a *App) outputEncoded(cmd *cobra.Command, outPath string, asDER bool, pemT
 	return termio.OutputEncoded(cmd.OutOrStdout(), a.Session.IsTerminal, outPath, asDER, pemType, der)
 }
 
-func (a *App) input(cmd *cobra.Command, path string) ([]byte, error) {
+func (*App) input(cmd *cobra.Command, path string) ([]byte, error) {
 	return termio.Input(cmd.InOrStdin(), cmd.CommandPath(), path)
 }

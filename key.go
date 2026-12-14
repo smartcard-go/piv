@@ -11,6 +11,7 @@ import (
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
+
 	"github.com/smartcard-go/piv/internal/wire"
 )
 

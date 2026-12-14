@@ -45,8 +45,8 @@ func testContentSigner(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
 func TestSecurityObjectRejectsStrippedOrDuplicateMapping(t *testing.T) {
 	cert, key := testContentSigner(t)
 	objs := map[piv.Tag][]byte{
-		piv.ObjectCHUID:      []byte{0x01, 0x02},
-		piv.ObjectCapability: []byte{0x03, 0x04},
+		piv.ObjectCHUID:      {0x01, 0x02},
+		piv.ObjectCapability: {0x03, 0x04},
 	}
 	so, err := piv.NewSecurityObject(objs, cert, key, crypto.SHA256)
 	if err != nil {

@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto"
 	"encoding/hex"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -56,7 +55,7 @@ type hashFlag struct {
 func newHashFlag() *hashFlag { return &hashFlag{name: "sha256", val: crypto.SHA256} }
 
 func (f *hashFlag) String() string { return f.name }
-func (f *hashFlag) Type() string   { return "HASH" }
+func (*hashFlag) Type() string     { return "HASH" }
 func (f *hashFlag) Set(s string) error {
 	h, ok := hashMap[s]
 	if !ok {
@@ -75,7 +74,7 @@ type keyAlgFlag struct {
 func newKeyAlgFlag() *keyAlgFlag { return &keyAlgFlag{name: "eccp256", val: piv.ECCP256} }
 
 func (f *keyAlgFlag) String() string { return f.name }
-func (f *keyAlgFlag) Type() string   { return "ALGORITHM" }
+func (*keyAlgFlag) Type() string     { return "ALGORITHM" }
 func (f *keyAlgFlag) Set(s string) error {
 	alg, ok := keyAlgMap[s]
 	if !ok {
@@ -95,7 +94,7 @@ type symAlgFlag struct {
 func newSymAlgFlag(flagName string) *symAlgFlag { return &symAlgFlag{flagName: flagName} }
 
 func (f *symAlgFlag) String() string { return f.name }
-func (f *symAlgFlag) Type() string   { return "ALGORITHM" }
+func (*symAlgFlag) Type() string     { return "ALGORITHM" }
 func (f *symAlgFlag) Set(s string) error {
 	if s == "" {
 		f.name, f.val = "", 0
@@ -118,7 +117,7 @@ type fingerFlag struct {
 func newFingerFlag() *fingerFlag { return &fingerFlag{name: "primary", ref: piv.PrimaryFingerOCC} }
 
 func (f *fingerFlag) String() string { return f.name }
-func (f *fingerFlag) Type() string   { return "FINGER" }
+func (*fingerFlag) Type() string     { return "FINGER" }
 func (f *fingerFlag) Set(s string) error {
 	switch s {
 	case "primary":
@@ -194,6 +193,6 @@ func flagUsageError(cmd *cobra.Command, err error) error {
 
 func bindHashFlag(cmd *cobra.Command) *hashFlag {
 	hf := newHashFlag()
-	cmd.Flags().Var(hf, "hash", fmt.Sprintf("the HASH: %s", sortedNames(hashMap)))
+	cmd.Flags().Var(hf, "hash", "the HASH: "+sortedNames(hashMap))
 	return hf
 }

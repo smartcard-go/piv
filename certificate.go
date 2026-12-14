@@ -119,16 +119,6 @@ func (s *StoredCertificate) Certificate() (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// parseCertificate reads a certificate object: the certificate, and its
-// CertInfo, which says whether it is gzip-compressed.
-func parseCertificate(value []byte) (*x509.Certificate, error) {
-	s, err := ParseStoredCertificate(value)
-	if err != nil {
-		return nil, err
-	}
-	return s.Certificate()
-}
-
 // certificateOf is the certificate in der, inflated where compressed, SP
 // 800-73-5 part 1 Appendix A.
 func certificateOf(der []byte, compressed bool) (*x509.Certificate, error) {
