@@ -113,7 +113,6 @@ linters:
         # receivers, as encoding's interfaces on them have it: copying one is
         # the design, not an oversight.
         - hugeParam
-      settings:
     revive:
       rules:
         - name: blank-imports
