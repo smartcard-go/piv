@@ -1,6 +1,9 @@
 OSES := darwin linux windows
 
-.PHONY: vet test bench cover fuzz vuln licenses notices lint tidy release
+.PHONY: generate vet test bench cover fuzz vuln licenses notices lint tidy release
+
+generate:
+	go generate ./...
 
 # vet each platform the module is used on, as its callers' builds will.
 vet:
