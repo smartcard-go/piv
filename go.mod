@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/google/go-cmp v0.7.0
-	github.com/smartcard-go/clikit v0.1.0
+	github.com/smartcard-go/clikit v0.1.2
 	github.com/smartcard-go/cms v0.1.0
 	github.com/smartcard-go/iso7816 v0.1.0
 	github.com/smartcard-go/jpeg2000 v0.1.0
