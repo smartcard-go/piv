@@ -1,6 +1,6 @@
 module github.com/smartcard-go/piv
 
-go 1.27
+go 1.27.5
 
 require (
 	github.com/google/go-cmp v0.7.0
@@ -31,3 +31,5 @@ require (
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+godebug tlskex=no256ecc
