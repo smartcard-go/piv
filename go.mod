@@ -10,7 +10,7 @@ require (
 	github.com/smartcard-go/jpeg2000 v0.1.0
 	github.com/smartcard-go/pcsc v0.1.0
 	github.com/spf13/cobra v1.10.2
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 )
 
 require (
